@@ -283,9 +283,6 @@ final class TrailRenderer {
         float beat = e.visualBeat();
         if (Float.isNaN(beat)) return;
         geo.setShift(painter.hitShift()); // copies follow the live notes' VISUAL HIT POINT
-        // the quality budget, lowered when the live notes leave less room in the shared batch
-        liveQuads = painter.quadsBound(e) + Math.max(0, extraQuads);
-        budget = TrailPlan.frameBudget(!lowQuality, liveQuads);
         if (!(beat >= lastBeat)) ts = 0; // first frame or a seek backwards
         lastBeat = beat;
         if (entry.generation() != entryGen) entryTable(); // a resize moved the edge entries
@@ -352,6 +349,11 @@ final class TrailRenderer {
             cQuads[k] = tQuads[c];
         }
         if (cands == 0) return;
+        // the quality budget, lowered when the live notes leave less room in the shared batch: asked for only when a
+        // trail shows, the live notes' bound walking every note in the window (Kelvin 2026-11-22, weaker devices), and
+        // only as far as the batch has room: past that the budget is nothing whatever the count
+        liveQuads = painter.quadsBound(e, TrailPlan.BATCH_QUADS - TrailPlan.BATCH_RESERVE) + Math.max(0, extraQuads);
+        budget = TrailPlan.frameBudget(!lowQuality, liveQuads);
         int g = TrailPlan.budgetStride(cands, cFirst, cLast, cCopies, cQuality, cQuads, budget);
         if (g < globalStride) {
             // hysteresis: step back down only with some room, so a trail does not flicker at the edge
@@ -470,7 +472,7 @@ final class TrailRenderer {
             f = space.keyFrame(lay, n);
         } else {
             JudgementLine lines = chart.lineEvents();
-            f = space.pastFrame(geo.layoutAt(s, lay), n, Field.y(lines.yAt(Line.LOWER, s)),
+            f = space.pastFrame(geo.layoutFor(n, s, lay), n, Field.y(lines.yAt(Line.LOWER, s)),
                 Field.y(lines.yAt(Line.UPPER, s)));
         }
         if (f == shown) return;
@@ -610,7 +612,7 @@ final class TrailRenderer {
         float h = painter.noteHeight();
         float a = TrailPlan.copyAlpha(seg[cNote[k]], j, stride, opacity, cLive[k]);
         boolean drag = n.type() == NoteType.DRAG;
-        Color base = drag ? Theme.DRAG : up ? Theme.SKY_SIG : Theme.GROUND_NOTE;
+        Color base = drag ? (up ? Theme.DRAG : Theme.DRAG_GROUND) : up ? Theme.SKY_SIG : Theme.GROUND_NOTE;
         float headMul = 1f;
         float ribHead = NoteShapes.ribbonHeadAlpha(false);
         float ribTail = NoteShapes.ribbonTailAlpha(false);
@@ -633,7 +635,7 @@ final class TrailRenderer {
             col.set(base);
         }
         if (a <= NoteRenderer.MIN_ALPHA) return 0;
-        if (drag) return painter.paintDrag(g.x, g.y, w, h, g.rot, col, a);
+        if (drag) return painter.paintDrag(g.x, g.y, w, h, g.rot, col, a, !up);
         float rw = hold ? NoteShapes.ribbonWidth(g.laneWidth, up) : 0f;
         return painter.paintLaneNote(g.x, g.y, w, h, g.rot, col, a, headMul, ribHead, ribTail, tail, rw,
             NoteShapes.ribbonEdge(rw, up), lost);
@@ -737,12 +739,12 @@ final class TrailRenderer {
         return globalStride;
     }
 
-    /** @return the trail budget of the last frame (quality budget, lowered by the batch room). */
+    /** @return the trail budget of the last frame a trail showed in (quality budget, lowered by the batch room). */
     int budget() {
         return budget;
     }
 
-    /** @return the live notes' quad bound the last frame's budget was computed with. */
+    /** @return the live notes' quad bound that budget was computed with. */
     int liveQuads() {
         return liveQuads;
     }

@@ -20,6 +20,7 @@ import java.nio.ByteBuffer;
  * 共用绘图服务：全游戏唯一的 {@link SpriteBatch}、
  * 程序生成的 1024² 图集（界面、背景和粒子的全部小图）、{@link ShapeDrawer} 和着色器用的噪声贴图。
  * 还提供矩形、圆、圆角矩形和面板等不分配内存的绘制方法；由 Main 持有，只释放一次。
+ * GL 上下文丢失后 libGDX 自己漏掉的重建由 {@link ContextRestore} 补上。
  *
  * <p>Shared drawing service (DESIGN §1.6, §2.1, ARCHITECTURE §3): the one {@link SpriteBatch},
  * a procedurally generated, mipmapped 1024² atlas holding every UI / backdrop / particle sprite, the
@@ -29,7 +30,8 @@ import java.nio.ByteBuffer;
  * <p>Context loss: the atlas and noise textures are uploaded from retained pixmaps as
  * <em>managed</em> textures, so libGDX re-uploads them automatically after an Android context
  * loss; every {@link TextureRegion} stays valid. {@link #resume()} is a hook Main calls from
- * {@code resume()} for completeness.
+ * {@code resume()} for completeness. What libGDX itself leaves broken then (the meshes under OpenGL ES 3, the
+ * frame buffers) is repaired by the {@link ContextRestore} this service owns.
  *
  * <p>Owned by Main (never static); dispose once.
  */
@@ -82,6 +84,8 @@ public final class Draw implements Disposable {
     private static final int NOISE_SIZE = 128;
     private static final float RING_THIN_R = 0.48f;
 
+    /** Repairs the meshes and frame buffers when the GL context is made again; made before any of them. */
+    private final ContextRestore restore = new ContextRestore();
     private final SpaceBatch batch;
     private final PixmapPacker packer;
     private final Texture atlasTexture;
@@ -745,6 +749,7 @@ public final class Draw implements Disposable {
         packer.dispose(); // disposes the retained page pixmap
         noise.dispose();
         noisePixmap.dispose();
+        restore.dispose();
     }
 
     /** Nine-slice source description: a region whose corner radius equals its split size. */

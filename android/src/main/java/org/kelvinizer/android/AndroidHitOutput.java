@@ -38,7 +38,7 @@ import org.kelvinizer.audio.SongClock;
 final class AndroidHitOutput extends HitMixer implements Runnable, MusicOutput {
     private static final String TAG = "HitOutput";
     /** Smallest queue (in bursts) while a song plays. */
-    private static final int SONG_BURSTS = 4;
+    private static final int SONG_BURSTS = 2; // Kelvin 2026-11-21: hit sounds felt late (was 4)
     /** How long {@link #open} waits for a song's first decoded audio (ms). */
     private static final long DECODE_WAIT_MS = 2000L;
     private static final SongClock.TimeSource NANO_TIME = new SongClock.TimeSource() {
@@ -154,7 +154,8 @@ final class AndroidHitOutput extends HitMixer implements Runnable, MusicOutput {
         final SongDecoder d = SongDecoder.start(file, rate(), DECODE_WAIT_MS);
         if (d == null) return null;
         int size = Math.min(burst * SONG_BURSTS, track.getBufferCapacityInFrames());
-        if (track.getBufferSizeInFrames() < size) track.setBufferSizeInFrames(size);
+        // each song starts from the small queue again (underrun growth does not carry over)
+        track.setBufferSizeInFrames(size);
         return new MixerMusic(this, d.pcm(), new Runnable() {
             @Override
             public void run() {

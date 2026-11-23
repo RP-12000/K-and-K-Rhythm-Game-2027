@@ -67,12 +67,98 @@ public final class Channels {
     private final List<List<Events>> events;
     /** True for a v7 set ({@link #held}): a value holds after its segment, not back to the base. */
     private final boolean held;
+    /**
+     * A {@link #held} set's segments again, each channel's as an array (null for the other sets): {@link #at} finds
+     * its segment without a call per step (Kelvin 2026-11-21, weaker devices: My Soul Deep reads the channels of
+     * some 2 700 moving lanes every frame). The lists never change ({@link Events#sortedCopy}).
+     */
+    private final Events[][] heldEvents;
+    private static final Events[] NONE = new Events[0];
+    /**
+     * Where {@link #at} found each channel of a {@link #held} set last (Kelvin 2026-11-21, weaker devices: a moving
+     * lane's eighteen channels are read every frame, and looking every one's segment up afresh was a third of a
+     * frame of My Soul Deep). A channel with segments has a slot ({@code slot}; −1 without), and its slot keeps the
+     * segment found ({@code found}: its index, −1 for the time before the first one) and what
+     * {@link Events#valueAt} reads of it, {@link #SEG} floats in {@code seg}: the beat it decides from and the beat
+     * up to which it does (the next one's start), its end, its two values and its exponent (NaN with an ease of its
+     * own). The next beat asked for is nearly always in the same segment, or in the one after it. Not for two
+     * threads at once.
+     */
+    private final byte[] slot;
+    private final int[] found;
+    private final float[] seg;
+    private static final int SEG = 6, FROM = 0, UPTO = 1, END = 2, FIRST = 3, LAST = 4, EXP = 5;
 
     private Channels(String[] keys, float[] base, List<List<Events>> events) {
         this.keys = keys;
         this.base = base;
         this.events = events;
         this.held = keys == LANE7 || keys == CAMERA7;
+        if (held) {
+            heldEvents = new Events[keys.length][];
+            slot = new byte[keys.length];
+            int slots = 0;
+            for (int c = 0; c < keys.length; c++) {
+                List<Events> e = events.get(c);
+                heldEvents[c] = e.isEmpty() ? NONE : e.toArray(new Events[0]);
+                slot[c] = (byte) (e.isEmpty() ? -1 : slots++);
+            }
+            found = new int[slots];
+            seg = new float[slots * SEG];
+            for (int c = 0; c < keys.length; c++) {
+                if (slot[c] >= 0) keep(c, slot[c], -1);
+            }
+        } else {
+            heldEvents = null;
+            slot = null;
+            found = null;
+            seg = null;
+        }
+    }
+
+    /** Keeps segment k of channel c (−1: the time before its first one, its base) in its slot s. */
+    private void keep(int c, int s, int k) {
+        Events[] e = heldEvents[c];
+        int o = s * SEG;
+        found[s] = k;
+        seg[o + UPTO] = k + 1 < e.length ? e[k + 1].startTime : Float.POSITIVE_INFINITY;
+        if (k < 0) {
+            seg[o + FROM] = seg[o + END] = Float.NEGATIVE_INFINITY; // read as one past its end: its last value
+            seg[o + FIRST] = seg[o + LAST] = base[c];
+            seg[o + EXP] = 1f;
+            return;
+        }
+        Events v = e[k];
+        seg[o + FROM] = v.startTime;
+        seg[o + END] = v.endTime();
+        seg[o + FIRST] = v.initialValue();
+        seg[o + LAST] = v.finalValue();
+        seg[o + EXP] = v.hasCurve() ? Float.NaN : v.exponent();
+    }
+
+    /**
+     * {@link #at} once {@code beat} has left the segment kept in slot s of channel c: the one after it when that
+     * one decides at {@code beat}, else the last segment that began by {@code beat} (as {@link Events#heldValue}).
+     */
+    private float find(int c, int s, float beat) {
+        Events[] e = heldEvents[c];
+        int n = e.length;
+        int k = found[s] + 1;
+        if (!(k < n && e[k].startTime <= beat && (k + 1 == n || beat < e[k + 1].startTime))) {
+            int low = 0;
+            int high = n;
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                if (e[mid].startTime <= beat) {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            k = low - 1;
+        }
+        keep(c, s, k);
+        return k < 0 ? base[c] : e[k].valueAt(beat);
     }
 
     /**
@@ -120,6 +206,8 @@ public final class Channels {
         if (keys == LANE) return LANE_DEFAULTS[c];
         if (keys == LANE7) return LANE7_DEFAULTS[c];
         if (keys == CAMERA7) return c == 2 ? -Chart7.CAMERA_DIST : 0f;
+        if (keys == SOLID) return c >= 3 ? 1f : 0f; // scaleX, scaleY (no string test: every key, every frame)
+        if (keys == POINT) return 0f;
         return keys[c].startsWith("scale") ? 1f : 0f;
     }
 
@@ -135,13 +223,46 @@ public final class Channels {
 
     /** @return channel c at {@code beat} */
     public float at(int c, float beat) {
-        if (held) return Events.heldValue(events.get(c), beat, base[c]);
-        return Events.calculateValue(events.get(c), beat, base[c]);
+        if (!held) return Events.calculateValue(events.get(c), beat, base[c]);
+        int s = slot[c];
+        if (s < 0) return base[c]; // no segments
+        float[] q = seg;
+        int o = s * SEG;
+        float from = q[o + FROM];
+        if (!(beat >= from && beat < q[o + UPTO])) return find(c, s, beat);
+        float end = q[o + END];
+        if (end == from || beat > end) return q[o + LAST]; // from here on as Events.valueAt
+        float exp = q[o + EXP];
+        if (exp != exp) return heldEvents[c][found[s]].valueAt(beat); // a custom ease: the segment itself
+        float p = (beat - from) / (end - from);
+        if (exp == 1f) return (float) (q[o + FIRST] + (q[o + LAST] - q[o + FIRST]) * (double) p);
+        return (float) (q[o + FIRST] + (q[o + LAST] - q[o + FIRST]) * Math.pow(p, exp));
     }
 
     /** @return channel c ({@code channels} null: its default) at {@code beat} */
     public static float at(Channels channels, String[] keys, int c, float beat) {
         return channels != null ? channels.at(c, beat) : defaultOf(keys, c);
+    }
+
+    /**
+     * Where every channel of a {@link #held} set holds still round {@code beat} ({@link Events#heldStill}:
+     * {@code span} narrowed and −∞, or the beat up to which some channel goes on changing); a set that is not held
+     * is not looked into (it counts as changing: {@code beat}).
+     */
+    float still(float beat, float[] span) {
+        if (!held) return beat;
+        float until = Float.NEGATIVE_INFINITY;
+        for (int c = 0; c < keys.length; c++) {
+            Events[] e = heldEvents[c];
+            if (e.length != 0) until = Math.max(until, Events.heldStill(e, beat, span));
+        }
+        return until;
+    }
+
+    /** {@link #still(float, float[])} for channel c alone. */
+    float still(int c, float beat, float[] span) {
+        if (!held) return beat;
+        return Events.heldStill(heldEvents[c], beat, span);
     }
 
     /** @return the keys, in channel order ({@link #SOLID}, {@link #POINT} or {@link #LANE}) */

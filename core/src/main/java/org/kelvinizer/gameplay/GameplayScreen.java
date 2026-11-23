@@ -16,6 +16,7 @@ import org.kelvinizer.elements.Lane;
 import org.kelvinizer.elements.LaneLayout;
 import org.kelvinizer.elements.Line;
 import org.kelvinizer.elements.Note;
+import org.kelvinizer.elements.NoteType;
 import org.kelvinizer.fx.HitFx;
 import org.kelvinizer.library.Difficulty;
 import org.kelvinizer.library.SongMeta;
@@ -103,6 +104,8 @@ public class GameplayScreen extends KkScreen<Main> {
     protected Difficulty difficulty;
     /** True for an autoplay run (never recorded). */
     protected boolean autoplay;
+    /** True when the chart in play keeps its proportions on every screen ({@code Chart.spatial()}, {@link Field}). */
+    private boolean evenFit;
     /** Song times (ms, ascending) autoplay sounds a hit at, when the output can time them; else null. */
     private double[] autoHitMs;
     /** The next of {@link #autoHitMs} to hand to the output. */
@@ -275,8 +278,10 @@ public class GameplayScreen extends KkScreen<Main> {
         // session), so the first judgement never waits for a load
         if (game.audio() != null) game.audio().hitSound();
         applyOffsets();
-        // the playfield fills the screen (Kelvin 16:17): fit the stretch before the engine and the edge entries use it
-        Field.fit(Ui.worldW(), Ui.worldH());
+        // the playfield fills the screen (Kelvin 16:17), a scene in space in proportion (2026-11-20): fit the stretch
+        // before the engine and the edge entries use it
+        evenFit = chart.spatial();
+        Field.fit(Ui.worldW(), Ui.worldH(), evenFit);
         engine.load(chart, autoplay);
         autoHitMs = autoplay && game.audio() != null && game.audio().timesHits() ? hitTimes(chart) : null;
         autoHitNext = 0;
@@ -470,7 +475,7 @@ public class GameplayScreen extends KkScreen<Main> {
         time += delta;
         if (chart == null) return;
         // a resize stretches the field anew; the engine re-evaluates its frame geometry even while it waits
-        if (Field.fit(Ui.worldW(), Ui.worldH())) engine.refreshGeometry();
+        if (Field.fit(Ui.worldW(), Ui.worldH(), evenFit)) engine.refreshGeometry();
         if (!started && !inputLocked() && !menuOpen) {
             started = true; // t = 0: the pre-roll starts, the song clock waits (DESIGN §5.11)
             preroll = 0f;
@@ -1200,7 +1205,8 @@ public class GameplayScreen extends KkScreen<Main> {
         int r = engine.touchDown(pointer, f.x, f.y, s[0], s[1], fieldLane, veiled, ns);
         marks.down(pointer, x, y, r == GameEngine.INPUT_VEILED, time);
         if (r == GameEngine.INPUT_JUDGED) {
-            game.audio().playHit(engine.lastInputJudgement(), ns);
+            if (engine.lastInputTide()) game.audio().playTide(engine.lastInputJudgement(), ns); // hit_tide
+            else game.audio().playHit(engine.lastInputJudgement(), ns);
             if (settings.haptics == Settings.HAPTICS_ALL) Haptics.light();
         } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
             game.audio().playHit(null);
@@ -1365,16 +1371,33 @@ public class GameplayScreen extends KkScreen<Main> {
         countIn = engine.startCountIn(COUNT_IN_MS);
     }
 
-    /** @return the song times (ms, ascending, one per instant) of every note but mines: autoplay's hit sounds */
+    /**
+     * @return the song times (ms, ascending, one per instant and sound) of every note but mines: autoplay's hit sounds.
+     *         Each time carries its sound in its lowest bits: see {@link #hitKind} (Kelvin 2026-11-21: DRAG and TIDE
+     *         have their own sounds under autoplay too).
+     */
     private static double[] hitTimes(Chart chart) {
         Note[] notes = chart.notes();
         double[] t = new double[notes.length];
         int n = 0;
-        for (Note note : notes) if (note.type().judged() && !note.fake()) t[n++] = note.judgementMs();
+        for (Note note : notes) {
+            if (!note.type().judged() || note.fake()) continue;
+            int kind = note.type() == NoteType.DRAG ? 1 : note.type() == NoteType.UNIVERSAL ? 2 : 0;
+            t[n++] = Math.floor(note.judgementMs() * 4.0) / 4.0 + kind / 16.0; // quarter-ms time + kind in 1/16 ms
+        }
         Arrays.sort(t, 0, n);
         int u = 0;
-        for (int i = 0; i < n; i++) if (u == 0 || t[i] - t[u - 1] >= 1.0) t[u++] = t[i];
+        for (int i = 0; i < n; i++) {
+            boolean dup = false;
+            for (int k = u - 1; k >= 0 && t[i] - t[k] < 1.0; k--) if (hitKind(t[k]) == hitKind(t[i])) dup = true;
+            if (!dup) t[u++] = t[i];
+        }
         return Arrays.copyOf(t, u);
+    }
+
+    /** @return the sound of an {@link #hitTimes} entry: 0 the hit sound, 1 DRAG, 2 TIDE */
+    private static int hitKind(double entry) {
+        return (int) Math.round((entry - Math.floor(entry * 4.0) / 4.0) * 16.0);
     }
 
     /**
@@ -1388,7 +1411,12 @@ public class GameplayScreen extends KkScreen<Main> {
         long now = clock.nanoTime();
         double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
         while (autoHitNext < autoHitMs.length && autoHitMs[autoHitNext] <= t + AUTO_HIT_AHEAD_MS) {
-            game.audio().playHit(Judgement.RESONANCE, now + (long) ((autoHitMs[autoHitNext++] - t) * 1e6));
+            double e = autoHitMs[autoHitNext++];
+            long at = now + (long) ((e - t) * 1e6);
+            int kind = hitKind(e);
+            if (kind == 1) game.audio().playDrag(at);
+            else if (kind == 2) game.audio().playTide(Judgement.RESONANCE, at);
+            else game.audio().playHit(Judgement.RESONANCE, at);
         }
     }
 
@@ -1401,7 +1429,7 @@ public class GameplayScreen extends KkScreen<Main> {
         SongClock clock = engine.clock();
         long now = clock.nanoTime();
         double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
-        game.audio().playHit(Judgement.RESONANCE, ms <= t ? now : now + (long) ((ms - t) * 1e6));
+        game.audio().playDrag(ms <= t ? now : now + (long) ((ms - t) * 1e6)); // DRAG only (hit_drag, Kelvin 2026-11-21)
     }
 
     /**

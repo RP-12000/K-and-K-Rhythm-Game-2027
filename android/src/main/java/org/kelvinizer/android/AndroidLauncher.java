@@ -38,6 +38,8 @@ public class AndroidLauncher extends AndroidApplication implements EdgeGuard {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AndroidApplicationConfiguration configuration = new AndroidApplicationConfiguration();
+        // GLES 3 where the phone has it: the lanes are placed on the GPU (LaneMesh); GLES 2 phones draw as before
+        configuration.useGL30 = true;
         configuration.useImmersiveMode = true;
         configuration.renderUnderCutout = true;   // backgrounds fill the cutout; content uses safe insets
         configuration.useAccelerometer = false;   // unused: saves battery and sensor wake-ups

@@ -4,6 +4,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.NinePatch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
+import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Matrix4;
 import org.kelvinizer.elements.Channels;
@@ -137,6 +138,16 @@ final class NoteRenderer {
      * leading-edge centre, gw × gh its box, gpad its opacity.
      */
     private static final byte G_DRAG = 6;
+    /** {@link #G_DRAG} for a ground DRAG (golden, {@link Theme#DRAG_GROUND}). */
+    private static final byte G_DRAG_GROUND = 7;
+    /**
+     * The hexagon mesh over a sync key's front ({@link View3D#hexMesh}; Kelvin 2026-11-20 02:15 「覆盖在表面上的网状结构」,
+     * 02:19 「六边形吧」): gx, gy its middle, gw × gh its box, gpad its cell.
+     */
+    private static final byte G_MESH = 8;
+    /** Segments of the mesh being drawn ({@link #drawMesh}). */
+    private final float[] meshSegs = new float[4 * View3D.MESH_MAX];
+    private final Color meshC = new Color();
     /** Most ground TIDE line glows in one frame (two sides each), and most points along them. */
     private static final int CREST_MAX = 128, CREST_PTS = 8192;
     /**
@@ -239,6 +250,27 @@ final class NoteRenderer {
     private final EdgeEntry entry = new EdgeEntry();
     private int start;
     private int end;
+    /**
+     * 已经画完的键（1）：之后每一遍都不再看它。窗口从第一个没画完的键开始，一个一直留到谱面结尾的键（装饰键、很长的水雷）
+     * 会把它后面所有的键都留在窗口里，每一遍都要走一次。
+     * The notes found {@link #done} since the last {@link #rewind} (1): no pass looks at one again. The window starts
+     * at the first note that is not done, and one that stays to the chart's end (a decoration, a long LANE MINE) kept
+     * every note after it in the window, walked by every pass long after it had gone (Kelvin 2026-11-22 「即便发热也要
+     * 达到至少45帧」: the stress chart's 3 600 keys, four passes a frame).
+     */
+    private byte[] gone = new byte[0];
+    /**
+     * 要画的键的键号，按种类分好（载入时算好）：红色轨道生成的键（{@link Note#fromLane}）从来不画，每一遍都不用再走它们。
+     * The indices of the notes that are ever drawn, ascending, worked out at {@link #begin}: all of them
+     * ({@code drawIdx}: every note but a red lane's stretches, {@link Note#fromLane}, whose
+     * {@link EdgeEntry#drawFrom} is +∞) and those of each kind, so a pass walks only the notes it can draw
+     * (Kelvin 2026-11-20, weaker devices: My Soul Deep has 1 900 keys and 182 000 red stretches, and every pass
+     * walked them all).
+     */
+    private int[] drawIdx = new int[0], tideIdx = new int[0], bandIdx = new int[0], mineColIdx = new int[0],
+        skyHoldIdx = new int[0];
+    /** The visual beat {@link #end} was found at (NaN: search from {@link #start}). */
+    private float endBeat = Float.NaN;
     private float noteSize = 1f;
     /** {@link Settings#hitPointPx} of this frame (0 = its line through a key's middle at the judgement time). */
     private float hitPoint = Settings.HIT_POINT_DEFAULT;
@@ -336,6 +368,11 @@ final class NoteRenderer {
      * height factors and how its depth shrinks it towards the eye.
      */
     private float pz, prx, pry, pwk = 1f, phk = 1f, pk = 1f;
+    /**
+     * The body height {@link #geometry} gives a key of the usual thickness ({@link #sh} before
+     * {@link Note#thicknessAt}).
+     */
+    private float shBase;
     /** The key's column's base's length ({@link LaneLayout#keyLength}): its box is this deep, reference units. */
     private float plen = LaneLayout.DEFAULT_LENGTH;
     /** The 3D view of this frame ({@link #collectBoxes}), for the keys' depth; null while flat. */
@@ -388,6 +425,14 @@ final class NoteRenderer {
     private float gapHi = Float.NaN;
     private float visLo;
     private float visHi;
+    /**
+     * True while the shared batch draws through {@link MineStripes} (the LANE MINE columns of {@link #drawBands} in
+     * the 3D view): a polygon's texture coordinates are then its pattern, the phase at world (x, y)
+     * {@code patX · (x − patOx) + patY · (y − patOy) + pat0} with {@code patOn} of each period on (a plain one: phase
+     * 0 and all of it on, {@link #patternOff}).
+     */
+    private boolean striped;
+    private float patX, patY, pat0, patOx, patOy, patOn = 1f;
 
     /** Creates the renderer over the shared atlas. */
     NoteRenderer(Draw draw) {
@@ -417,11 +462,17 @@ final class NoteRenderer {
         if (suffixVis.length < count) {
             suffixVis = new float[count];
             spawnPos = new float[count];
+            gone = new byte[count];
         }
         for (int i = count - 1; i >= 0; i--) {
             Note n = notes[i];
             spawnPos[i] = position(n, n.visibleFrom());
         }
+        drawIdx = kindIdx(-1);
+        tideIdx = kindIdx(0);
+        bandIdx = kindIdx(1);
+        mineColIdx = kindIdx(2);
+        skyHoldIdx = kindIdx(3);
         entry.begin(chart);
         entry.update(Ui.bottom(), Ui.top(), Ui.worldW(), noteSize);
         windowTable();
@@ -436,9 +487,40 @@ final class NoteRenderer {
     void rewind() {
         start = 0;
         end = 0;
+        java.util.Arrays.fill(gone, 0, Math.min(count, gone.length), (byte) 0);
+        endBeat = Float.NaN;
         glows = 0;
         crests = 0;
         crestPts = 0;
+    }
+
+    /**
+     * @return the indices of the drawn notes (not {@link Note#fromLane}) of kind k: −1 all, 0 TIDE heads (not in a
+     *         lane), 1 TIDE STREAM bands, 2 LANE MINEs, 3 sky holds
+     */
+    private int[] kindIdx(int k) {
+        int[] out = new int[count];
+        int m = 0;
+        for (int i = 0; i < count; i++) {
+            Note n = notes[i];
+            if (n.fromLane()) continue;
+            boolean in = k < 0 || (k == 0 ? !n.type().inLane() : k == 1 ? n.hasTideBand() : k == 2 ? n.isLaneMine()
+                : n.type() == NoteType.HOLD && n.isUpper());
+            if (in) out[m++] = i;
+        }
+        return java.util.Arrays.copyOf(out, m);
+    }
+
+    /** @return the first position of ascending {@code idx} whose note index is at least {@code i} */
+    private static int from(int[] idx, int i) {
+        int lo = 0;
+        int hi = idx.length;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (idx[mid] < i) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
     }
 
     /** Culling table: suffix minimum of each note's first drawable beat ({@link EdgeEntry#drawFrom}). */
@@ -641,11 +723,18 @@ final class NoteRenderer {
         if (entry.update(Ui.bottom(), Ui.top(), Ui.worldW(), noteSize)) windowTable(); // a resize, a new note size
         if (start > count) start = 0;
         while (start < count && done(e, start, vis)) start++;
-        end = start;
+        // suffixVis ascends: going on from the last frame's end while the beat does not go back finds the same end
+        if (!(beat >= endBeat) || end < start) end = start;
+        endBeat = beat;
         while (end < count && suffixVis[end] <= beat) end++;
+        for (int ki = from(drawIdx, start), k1 = from(drawIdx, end); ki < k1; ki++) {
+            int i = drawIdx[ki];
+            if (gone[i] == 0 && done(e, i, vis)) gone[i] = 1;
+        }
         if (!approach) return;
-        for (int i = start; i < end; i++) {
-            if (e.noteState(i) != GameEngine.STATE_PENDING) continue;
+        for (int ki = from(drawIdx, start), k1 = from(drawIdx, end); ki < k1; ki++) {
+            int i = drawIdx[ki];
+            if (gone[i] != 0 || e.noteState(i) != GameEngine.STATE_PENDING) continue;
             Note n = notes[i];
             if (n.fake() || n.fromLane()) continue; // a decoration or a mine lane's mine lights no lane
             double dt = n.judgementMs() - vis;
@@ -682,6 +771,17 @@ final class NoteRenderer {
      * trails never force an extra flush (ARCHITECTURE §17). No allocation.
      */
     int quadsBound(GameEngine e) {
+        return quadsBound(e, Integer.MAX_VALUE);
+    }
+
+    /**
+     * {@link #quadsBound(GameEngine)} for a caller with no use of a count past {@code enough}: the walk ends once the
+     * count is there (a forest of LANE MINE columns, each one a dry run of its own, Kelvin 2026-11-22 04:52
+     * 「即便发热也要达到至少45帧」).
+     *
+     * @return the bound; when that is {@code enough} or more, some count that is {@code enough} or more
+     */
+    int quadsBound(GameEngine e, int enough) {
         float beat = e.visualBeat();
         LaneLayout lay = e.layout();
         int lanes = lay.count();
@@ -691,9 +791,11 @@ final class NoteRenderer {
         int skyHolds = 0;
         int groundBands = 0;
         int skyBandCount = 0;
-        for (int i = start; i < end; i++) {
+        for (int ki = from(drawIdx, start), k1 = from(drawIdx, end); ki < k1; ki++) {
+            if (q >= enough) return q;
+            int i = drawIdx[ki];
             Note n = notes[i];
-            if (entry.drawFrom(i) > beat) continue;
+            if (entry.drawFrom(i) > beat) continue; // also the notes that are done, as before: the trails' room
             float lb = entry.look(i, beat);
             byte st = e.noteState(i);
             boolean up = n.isUpper();
@@ -883,9 +985,10 @@ final class NoteRenderer {
         int frame = (int) (now * 60f);
         collectSkyRibbons(e, beat);
         // TIDE heads first (T4 drops and TIDE STREAM heads): lane notes and mines read on top of them
-        for (int i = end - 1; i >= start; i--) {
+        for (int ki = from(tideIdx, end) - 1, k0 = from(tideIdx, start); ki >= k0; ki--) {
+            int i = tideIdx[ki];
             Note n = notes[i];
-            if (n.type().inLane() || entry.drawFrom(i) > beat) continue;
+            if (gone[i] != 0 || n.type().inLane() || entry.drawFrom(i) > beat) continue;
             keyBegin(e, n, beat);
             boolean g = glitchBegin(e, i, n, beat);
             drawTide(e, i, n, beat, frame);
@@ -893,9 +996,10 @@ final class NoteRenderer {
             tideTurnEnd();
             keyEnd();
         }
-        for (int i = end - 1; i >= start; i--) {
+        for (int ki = from(drawIdx, end) - 1, k0 = from(drawIdx, start); ki >= k0; ki--) {
+            int i = drawIdx[ki];
             Note n = notes[i];
-            if (entry.drawFrom(i) > beat || !n.type().inLane()) continue;
+            if (gone[i] != 0 || entry.drawFrom(i) > beat || !n.type().inLane()) continue;
             keyBegin(e, n, beat);
             boolean g = glitchBegin(e, i, n, beat);
             if (n.type() == NoteType.MINE) drawMine(e, i, n, beat, now, frame);
@@ -929,23 +1033,26 @@ final class NoteRenderer {
         boxes = view;
         space = view;
         try {
-            for (int i = end - 1; i >= start; i--) {
+            for (int ki = from(tideIdx, end) - 1, k0 = from(tideIdx, start); ki >= k0; ki--) {
+                int i = tideIdx[ki];
                 Note n = notes[i];
-                if (n.type().inLane() || entry.drawFrom(i) > beat) continue;
+                if (gone[i] != 0 || n.type().inLane() || entry.drawFrom(i) > beat) continue;
                 keyBegin(e, n, beat);
                 drawTide(e, i, n, beat, frame);
                 keyEnd();
             }
-            for (int i = end - 1; i >= start; i--) {
+            for (int ki = from(mineColIdx, end) - 1, k0 = from(mineColIdx, start); ki >= k0; ki--) {
+                int i = mineColIdx[ki];
                 Note n = notes[i];
-                if (!n.isLaneMine() || entry.drawFrom(i) > beat) continue;
+                if (gone[i] != 0 || !n.isLaneMine() || entry.drawFrom(i) > beat) continue;
                 keyBegin(e, n, beat);
                 laneMineBody(e, i, n, beat, frame, true);
                 keyEnd();
             }
-            for (int i = end - 1; i >= start; i--) {
+            for (int ki = from(drawIdx, end) - 1, k0 = from(drawIdx, start); ki >= k0; ki--) {
+                int i = drawIdx[ki];
                 Note n = notes[i];
-                if (entry.drawFrom(i) > beat || !n.type().inLane()) continue;
+                if (gone[i] != 0 || entry.drawFrom(i) > beat || !n.type().inLane()) continue;
                 keyBegin(e, n, beat);
                 if (n.type() == NoteType.MINE) drawMine(e, i, n, beat, now, frame);
                 else drawLaneNote(e, i, n, beat, now, frame);
@@ -1101,13 +1208,17 @@ final class NoteRenderer {
         pose(lay, n, lb);
         if (!(pk > 0f)) return false;
         sw = headWidth(lw) * pwk;
-        sh = NOTE_H * noteSize * phk;
+        float h0 = NOTE_H * noteSize * phk;
+        // a thicker key (Kelvin 2026-11-19 23:11) is placed as a usual one, so its front face meets the line as one
+        // does, and reaches back along its path
+        sh = h0 * n.thicknessAt(lb, NOTE_H) / NOTE_H;
         srot = angle(n, lb) + (up ? 180f : 0f);
-        float x = NoteShapes.anchorX(n, lb, sx, sy, pos, NOTE_H, sh, srot);
-        sy = sinkY(NoteShapes.anchorY(n, lb, sx, sy, pos, NOTE_H, sh, srot));
+        float x = NoteShapes.anchorX(n, lb, sx, sy, pos, NOTE_H, h0, srot);
+        sy = sinkY(NoteShapes.anchorY(n, lb, sx, sy, pos, NOTE_H, h0, srot));
         sx = sinkX(x);
         sw *= pk;
         sh *= pk;
+        shBase = h0 * pk;
         return true;
     }
 
@@ -1206,9 +1317,10 @@ final class NoteRenderer {
     private void collectSkyRibbons(GameEngine e, float beat) {
         skyRibs = 0;
         LaneLayout lay = e.layout();
-        for (int i = start; i < end && skyRibs < MAX_SKY; i++) {
+        for (int ki = from(skyHoldIdx, start), k1 = from(skyHoldIdx, end); ki < k1 && skyRibs < MAX_SKY; ki++) {
+            int i = skyHoldIdx[ki];
             Note n = notes[i];
-            if (n.type() != NoteType.HOLD || !n.isUpper() || entry.drawFrom(i) > beat) continue;
+            if (gone[i] != 0 || n.type() != NoteType.HOLD || !n.isUpper() || entry.drawFrom(i) > beat) continue;
             if (n.fake() && beat >= n.endBeat()) continue; // as drawLaneNote
             byte st = e.noteState(i);
             if (st == GameEngine.STATE_HIT || st == GameEngine.STATE_COMPLETED) continue;
@@ -1272,6 +1384,8 @@ final class NoteRenderer {
         // Tails longer than any screen (Abyss has 100000-unit holds) are drawn screen-sized.
         float tail = hold ? tailDraw(n, lb) * pk : 0f;
         if (hold && st != GameEngine.STATE_PENDING && tail <= 0f && beat > n.endBeat()) return;
+        // a thick head goes no further than its tail
+        if (hold && sh > shBase) sh = Math.max(shBase, Math.min(sh, tail));
         // cull (generous margin for rotation); a note sliding in from the screen edge also keeps
         // what its turned body reaches, as its slide starts beyond that
         float far = sh + tail + LANE_CULL;
@@ -1285,7 +1399,7 @@ final class NoteRenderer {
         if (keyFrame < 0 && offScreen(up, sy, far, near)) return;
         float alpha = n.shownOpacityAt(lb) * fadeIn(i, lineY, up);
         if (alpha <= MIN_ALPHA) return;
-        Color base = drag ? Theme.DRAG : up ? Theme.SKY_SIG : Theme.GROUND_NOTE;
+        Color base = drag ? (up ? Theme.DRAG : Theme.DRAG_GROUND) : up ? Theme.SKY_SIG : Theme.GROUND_NOTE;
         float x = sx;
         float headMul = 1f;
         boolean heldNow = hold && e.isHoldHeld(i);
@@ -1327,6 +1441,8 @@ final class NoteRenderer {
             }
             boxes.turn(pz, prx, pry, h * 0.5f, plen);
             boolean framed = !drag && NoteShapes.showsPearl(n, st) && syncHalo();
+            if (drag) boxes.style(View3D.BOX_DRAG); // a glass plate and a gem (Kelvin 2026-11-20 02:59)
+            else if (up) boxes.style(View3D.BOX_SKY); // its white lit where it looks at the eye (Kelvin 2026-11-21)
             if (framed && up) {
                 boxes.box(x, y, w, h, rot, col, a, Theme.SYNC_HIGHLIGHT_SKY, HL_SKY_BAND_A * a, HL_SKY_HALO_A * a);
             } else if (framed) {
@@ -1335,11 +1451,14 @@ final class NoteRenderer {
                 boxes.box(x, y, w, h, rot, col, a);
             }
             boxes.turn(pz, 0f, pry, 0f, plen); // the ribbon turns about its own axis only
-            if (tail > 0f && rw > 0f) boxes.box(x, y, rw, tail, rot, col, ribHead * alpha);
+            if (tail > 0f && rw > 0f) {
+                if (up && !drag) boxes.style(View3D.BOX_SKY);
+                boxes.box(x, y, rw, tail, rot, col, ribHead * alpha);
+            }
             return;
         }
         if (hold && !up) ribbonHoles(n, x, y, rot, tail);
-        if (drag) paintDrag(x, y, w, h, rot, col, alpha);
+        if (drag) paintDrag(x, y, w, h, rot, col, alpha, !up, glassDrag());
         else paintLaneNote(x, y, w, h, rot, col, alpha, headMul, ribHead, ribTail, tail, rw,
             NoteShapes.ribbonEdge(rw, up), lost);
         holes = 0;
@@ -1353,7 +1472,7 @@ final class NoteRenderer {
         float gcx = x - sin * h * 0.5f;
         float gcy = y + cos * h * 0.5f;
         if (sync && syncHalo()) {
-            if (drag) dragLight(x, y, w, h, rot, a);
+            if (drag) dragLight(x, y, w, h, rot, a, !n.isUpper());
             else syncFrame(gcx, gcy, w, h, rot, n.isUpper(), a);
         }
         float pr = NoteShapes.headPearlRadius(NoteShapes.pearlRadius(noteSize), w);
@@ -1473,11 +1592,35 @@ final class NoteRenderer {
      * @return quads submitted ({@link #DRAG_QUADS} at most)
      */
     int paintDrag(float x, float y, float w, float h, float rot, Color c, float alpha) {
+        return paintDrag(x, y, w, h, rot, c, alpha, false);
+    }
+
+    /** {@link #paintDrag(float, float, float, float, float, Color, float)}; a ground DRAG's diamond runs golden. */
+    int paintDrag(float x, float y, float w, float h, float rot, Color c, float alpha, boolean ground) {
+        return paintDrag(x, y, w, h, rot, c, alpha, ground, false);
+    }
+
+    /**
+     * @return true while a DRAG's front is its glass plate's (Kelvin 2026-11-20 02:59, the mock-up's A 「水晶片+宝石」):
+     *         in 3D with depth, where the view draws the plate and its gem ({@link View3D#BOX_DRAG})
+     */
+    private boolean glassDrag() {
+        return space != null && space.boxed();
+    }
+
+    /**
+     * {@link #paintDrag(float, float, float, float, float, Color, float, boolean)}; as the front of its glass plate
+     * ({@code glass}, {@link #glassDrag}) the bar only, see-through ({@link #DRAG_GLASS_FRONT_A}), with its white edge
+     * and no diamond: the view draws the gem.
+     */
+    int paintDrag(float x, float y, float w, float h, float rot, Color c, float alpha, boolean ground, boolean glass) {
+        Color light = ground ? Theme.DRAG_GROUND_LIGHT : Theme.DRAG_LIGHT;
+        Color deep = ground ? Theme.DRAG_GROUND_DEEP : Theme.DRAG_DEEP;
         frame(rot);
         int quads = 0;
         float bh = DRAG_BAR * h;
         float by = 0.5f * (h - bh);
-        batch.setColor(c.r, c.g, c.b, alpha);
+        batch.setColor(c.r, c.g, c.b, glass ? DRAG_GLASS_FRONT_A * alpha : alpha);
         if (w >= 24f && bh >= 16f) {
             nine.draw(batch, x - 0.5f * w, y + by, 0.5f * w, -by, w, bh, 1f, 1f, rot);
             quads += 9;
@@ -1490,15 +1633,15 @@ final class NoteRenderer {
             local(core, x, y, -0.5f * w + 6f, by + 1f, w - 12f, 2.5f);
             quads++;
         }
+        if (glass) return quads;
         float hw = 0.5f * DRAG_DIAMOND * w;
         float hh = 0.5f * h;
         float rim = 2.5f;
         float white = Color.toFloatBits(1f, 1f, 1f, alpha);
         diamond(x, y, hh, hw + rim * 1.8f, hh + rim, white, white, white);
-        diamond(x, y, hh, hw, hh - rim * 0.6f, Color.toFloatBits(Theme.DRAG_LIGHT.r, Theme.DRAG_LIGHT.g,
-                Theme.DRAG_LIGHT.b, alpha),
+        diamond(x, y, hh, hw, hh - rim * 0.6f, Color.toFloatBits(light.r, light.g, light.b, alpha),
             Color.toFloatBits(c.r, c.g, c.b, alpha),
-            Color.toFloatBits(Theme.DRAG_DEEP.r, Theme.DRAG_DEEP.g, Theme.DRAG_DEEP.b, alpha));
+            Color.toFloatBits(deep.r, deep.g, deep.b, alpha));
         float inner = Color.toFloatBits(1f, 1f, 1f, 0.95f * alpha);
         diamond(x, y, hh, 0.36f * hw, 0.45f * hh, inner, inner, inner);
         return quads + 3;
@@ -1508,6 +1651,8 @@ final class NoteRenderer {
     static final float DRAG_BAR = 0.4f;
     /** Width of a DRAG's diamond as a share of the box width (72 of 200). */
     static final float DRAG_DIAMOND = 0.36f;
+    /** A DRAG's bar's α as its glass plate's front ({@link #glassDrag}), of its key's. */
+    static final float DRAG_GLASS_FRONT_A = 0.4f;
 
     /**
      * One diamond in the current local frame, centred {@code cy} from the leading edge: half width {@code hw}, half
@@ -1867,8 +2012,10 @@ final class NoteRenderer {
             if (!dry) {
                 Color m = Theme.MINE;
                 batch.setColor(m.r, m.g, m.b, NoteShapes.LANE_MINE_VEIL_A * b);
-                batch.draw(core, lay.keyCentre(n, beat) - 0.5f * lw, lineY - Field.zoneHalf(), lw,
-                    2f * Field.zoneHalf());
+                float vx = lay.keyCentre(n, beat) - 0.5f * lw;
+                float vy = lineY - Field.zoneHalf();
+                if (striped) plainRect(vx, vy, lw, 2f * Field.zoneHalf(), batch.getPackedColor());
+                else batch.draw(core, vx, vy, lw, 2f * Field.zoneHalf());
             }
             q++;
         }
@@ -1937,7 +2084,17 @@ final class NoteRenderer {
         float cFill = Color.toFloatBits(mc.r, mc.g, mc.b, NoteShapes.LANE_MINE_FILL_A * alpha);
         float cMine = Color.toFloatBits(m.r, m.g, m.b, alpha);
         int q = rectPoly(ox, oy, -hw, lo, hw, hi, cFill, dry);
-        if (detail) {
+        boolean one = striped && !dry; // through MineStripes: all its stripes one quad, each rim's studs one
+        if (detail && one) {
+            float cStripe = Color.toFloatBits(m.r, m.g, m.b, NoteShapes.STRIPE_A * alpha);
+            float p = NoteShapes.stripeAxisPeriod();
+            // stripe k lies between the 45° lines y = x + c and y = x + c + sw, c = off + k·p: where (y − x − off) / p
+            // is no more than sw / p past a whole number
+            pattern(ox, oy, -(fsin + fcos) / p, (fcos - fsin) / p, -NoteShapes.stripeOffset(seconds) / p,
+                NoteShapes.stripeAxisWidth() / p);
+            q += rectPoly(ox, oy, -hw, lo, hw, hi, cStripe, false);
+            patternOff();
+        } else if (detail) {
             float cStripe = Color.toFloatBits(m.r, m.g, m.b, NoteShapes.STRIPE_A * alpha);
             float p = NoteShapes.stripeAxisPeriod();
             float sw = NoteShapes.stripeAxisWidth();
@@ -1967,13 +2124,26 @@ final class NoteRenderer {
             float half = NoteShapes.STUD * 0.5f;
             float step = NoteShapes.STUD_STEP;
             int j0 = Math.max(0, (int) Math.ceil((lo - half) / step - 0.5f));
+            float l = -hw + rim * 0.5f;
+            float r = hw - rim * 0.5f;
+            int j1 = j0 - 1; // the last stud there is
             for (int j = j0; ; j++) {
                 float yc = step * (j + 0.5f);
                 if (yc + half > tail || yc - half > hi) break;
-                float l = -hw + rim * 0.5f;
-                float r = hw - rim * 0.5f;
+                j1 = j;
+                if (one) continue;
                 q += rectPoly(ox, oy, l - half, yc - half, l + half, yc + half, cMine, dry);
                 q += rectPoly(ox, oy, r - half, yc - half, r + half, yc + half, cMine, dry);
+            }
+            if (one && j1 >= j0) {
+                // stud j lies along the column from step · (j + ½) − half for twice half: where
+                // (y − step / 2 + half) / step is no more than 2 · half / step past a whole number
+                float y0 = step * (j0 + 0.5f) - half;
+                float y1 = step * (j1 + 0.5f) + half;
+                pattern(ox, oy, -fsin / step, fcos / step, (half - 0.5f * step) / step, 2f * half / step);
+                q += rectPoly(ox, oy, l - half, y0, l + half, y1, cMine, false);
+                q += rectPoly(ox, oy, r - half, y0, r + half, y1, cMine, false);
+                patternOff();
             }
         }
         float cap = Math.min(NoteShapes.LANE_MINE_CAP, tail);
@@ -2075,11 +2245,70 @@ final class NoteRenderer {
 
     private void worldVert(int k, float[] p, int v, float c) {
         float[] q = verts;
-        q[k] = p[2 * v];
-        q[k + 1] = p[2 * v + 1];
+        float x = p[2 * v];
+        float y = p[2 * v + 1];
+        q[k] = x;
+        q[k + 1] = y;
         q[k + 2] = c;
-        q[k + 3] = coreU;
-        q[k + 4] = coreV;
+        if (striped) { // its pattern in the place of the atlas's white (MineStripes)
+            q[k + 3] = patX * (x - patOx) + patY * (y - patOy) + pat0;
+            q[k + 4] = patOn;
+        } else {
+            q[k + 3] = coreU;
+            q[k + 4] = coreV;
+        }
+    }
+
+    /**
+     * The polygons that follow carry a pattern ({@link MineStripes}): in the local frame from {@code (ox, oy)} the
+     * phase at world (x, y) is {@code ax · (x − ox) + ay · (y − oy) + a0}, and {@code on} of each period is drawn.
+     */
+    private void pattern(float ox, float oy, float ax, float ay, float a0, float on) {
+        patOx = ox;
+        patOy = oy;
+        patX = ax;
+        patY = ay;
+        pat0 = a0;
+        patOn = on;
+    }
+
+    /** The polygons that follow are plain again: all of them drawn. */
+    private void patternOff() {
+        patX = 0f;
+        patY = 0f;
+        pat0 = 0f;
+        patOn = 1f;
+    }
+
+    /**
+     * Turns the shared batch's drawing through {@link MineStripes} on or off (each a flush of what it holds). On only
+     * where the 3D view has the shader, in the batch's space mode with its own shader (not while the chart fades in).
+     */
+    private void striping(boolean on) {
+        if (on == striped) return;
+        ShaderProgram p = null;
+        if (on) {
+            if (space == null || !space.active() || !draw.batch().inSpace() || !draw.batch().plain()) return;
+            p = space.stripes();
+            if (p == null) return;
+        }
+        atlas.setShader(p);
+        if (on) p.setUniformf("u_white", coreU, coreV);
+        striped = on;
+        patternOff();
+    }
+
+    /** The rect from (x, y), w by h, in packed colour c: a plain quad of {@link MineStripes}, the batch's corners. */
+    private void plainRect(float x, float y, float w, float h, float c) {
+        float[] q = verts;
+        for (int k = 0; k < 20; k += 5) {
+            q[k] = k < 10 ? x : x + w;
+            q[k + 1] = k == 0 || k == 15 ? y : y + h;
+            q[k + 2] = c;
+            q[k + 3] = 0f;
+            q[k + 4] = 1f;
+        }
+        batch.draw(core.getTexture(), q, 0, 20);
     }
 
     /**
@@ -2335,6 +2564,43 @@ final class NoteRenderer {
     private void syncFrame(float cx, float cy, float w, float h, float rot, boolean sky, float a) {
         if (sky) frameGlow(cx, cy, w, h, rot, Theme.SYNC_HIGHLIGHT_SKY, HL_SKY_BAND_A * a, HL_SKY_HALO_A * a);
         else frameGlow(cx, cy, w, h, rot, Theme.SYNC_HIGHLIGHT, HL_BAND_A * a, HL_HALO_A * a);
+        // and a hexagon mesh over its face, as over the box's other faces (View3D#drawFrames)
+        int k = glows;
+        addGlow(G_MESH, cx, cy, w, h, rot, sky ? Theme.SYNC_HIGHLIGHT_SKY : Theme.SYNC_HIGHLIGHT,
+            View3D.MESH_A * View3D.FRAME_A * (sky ? HL_SKY_BAND_A : HL_BAND_A) * a);
+        if (glows > k) gpad[k] = w / View3D.MESH_CELLS;
+    }
+
+    /**
+     * Draws mesh glow k ({@link #G_MESH}): each segment a line {@link View3D#MESH_LINE} each side in its colour, in a
+     * soft edge {@link View3D#MESH_SOFT} further out at {@link View3D#MESH_SOFT_A} of it.
+     */
+    private void drawMesh(int k) {
+        int segs = View3D.hexMesh(gw[k], gh[k], gpad[k], meshSegs);
+        if (segs == 0) return;
+        Color.abgr8888ToColor(meshC, gcol[k]);
+        float core = gcol[k];
+        float soft = Color.toFloatBits(meshC.r, meshC.g, meshC.b, meshC.a * View3D.MESH_SOFT_A);
+        float cos = MathUtils.cosDeg(grot[k]);
+        float sin = MathUtils.sinDeg(grot[k]);
+        float ox = gx[k];
+        float oy = gy[k];
+        for (int j = 0; j < segs; j++) {
+            float lx0 = meshSegs[4 * j], ly0 = meshSegs[4 * j + 1];
+            float lx1 = meshSegs[4 * j + 2], ly1 = meshSegs[4 * j + 3];
+            float ax = ox + lx0 * cos - ly0 * sin, ay = oy + lx0 * sin + ly0 * cos;
+            float bx = ox + lx1 * cos - ly1 * sin, by = oy + lx1 * sin + ly1 * cos;
+            float dx = bx - ax, dy = by - ay;
+            float len = (float) Math.sqrt(dx * dx + dy * dy);
+            if (!(len > 1e-3f)) continue;
+            float nx = -dy / len, ny = dx / len;
+            float l = View3D.MESH_LINE;
+            float o = l + View3D.MESH_SOFT;
+            flatQuad(ax - nx * o, ay - ny * o, bx - nx * o, by - ny * o, bx + nx * o, by + ny * o, ax + nx * o,
+                ay + ny * o, soft);
+            flatQuad(ax - nx * l, ay - ny * l, bx - nx * l, by - ny * l, bx + nx * l, by + ny * l, ax + nx * l,
+                ay + ny * l, core);
+        }
     }
 
     /** One world quad (four corners in order) in packed colour c. */
@@ -2862,27 +3128,32 @@ final class NoteRenderer {
         glitchQuads = 0;
         glitchedNotes = 0;
         collectSkyBands(e, beat);
-        for (int i = end - 1; i >= start; i--) {
+        for (int ki = from(bandIdx, end) - 1, k0 = from(bandIdx, start); ki >= k0; ki--) {
+            int i = bandIdx[ki];
             Note n = notes[i];
-            if (!n.hasTideBand() || entry.drawFrom(i) > beat) continue;
+            if (gone[i] != 0 || !n.hasTideBand() || entry.drawFrom(i) > beat) continue;
             boolean g = glitchBegin(e, i, n, beat);
             drawBand(e, i, n, beat, now, false);
             if (g) glitchEnd();
             tideTurnEnd();
         }
         int frame = (int) (now * 60f);
-        for (int i = end - 1; i >= start; i--) {
+        for (int ki = from(mineColIdx, end) - 1, k0 = from(mineColIdx, start); ki >= k0; ki--) {
+            int i = mineColIdx[ki];
             Note n = notes[i];
-            if (!n.isLaneMine() || entry.drawFrom(i) > beat) continue;
+            if (gone[i] != 0 || !n.isLaneMine() || entry.drawFrom(i) > beat) continue;
             keyBegin(e, n, beat); // on a turned lane through its frame, as its cap (draw)
             boolean g = glitchBegin(e, i, n, beat);
+            striping(true); // a glitching one too: what it records carries the pattern, and its replay is drawn here
             laneMineBody(e, i, n, beat, frame, false);
             if (g) glitchEnd();
             keyEnd();
         }
-        for (int i = end - 1; i >= start; i--) {
+        striping(false);
+        for (int ki = from(bandIdx, end) - 1, k0 = from(bandIdx, start); ki >= k0; ki--) {
+            int i = bandIdx[ki];
             Note n = notes[i];
-            if (!n.hasTideBand() || entry.drawFrom(i) > beat) continue;
+            if (gone[i] != 0 || !n.hasTideBand() || entry.drawFrom(i) > beat) continue;
             boolean g = glitchBegin(e, i, n, beat);
             drawBand(e, i, n, beat, now, true);
             if (g) glitchEnd();
@@ -2894,9 +3165,10 @@ final class NoteRenderer {
     /** Collects the world rows of this frame's sky TIDE STREAM bands, for the ground bands' knock-out. */
     private void collectSkyBands(GameEngine e, float beat) {
         skyBands = 0;
-        for (int i = start; i < end && skyBands < MAX_SKY; i++) {
+        for (int ki = from(bandIdx, start), k1 = from(bandIdx, end); ki < k1 && skyBands < MAX_SKY; ki++) {
+            int i = bandIdx[ki];
             Note n = notes[i];
-            if (!n.hasTideBand() || !n.isUpper() || entry.drawFrom(i) > beat) continue;
+            if (gone[i] != 0 || !n.hasTideBand() || !n.isUpper() || entry.drawFrom(i) > beat) continue;
             if (n.fake() && beat >= n.endBeat()) continue; // as drawBand
             byte st = e.noteState(i);
             if (st == GameEngine.STATE_HIT || st == GameEngine.STATE_COMPLETED) continue;
@@ -3318,9 +3590,9 @@ final class NoteRenderer {
      * bar and diamond again in the additive block at {@link #DRAG_LIGHT_A} of {@code a}, so it is a little brighter,
      * with no frame round the box.
      */
-    private void dragLight(float x, float y, float w, float h, float rot, float a) {
+    private void dragLight(float x, float y, float w, float h, float rot, float a, boolean ground) {
         int k = glows;
-        addGlow(G_DRAG, x, y, w, h, rot, Theme.WHITE, DRAG_LIGHT_A * a);
+        addGlow(ground ? G_DRAG_GROUND : G_DRAG, x, y, w, h, rot, Theme.WHITE, DRAG_LIGHT_A * a);
         if (glows > k) gpad[k] = DRAG_LIGHT_A * a;
     }
 
@@ -3432,8 +3704,14 @@ final class NoteRenderer {
         byte g = greg[k];
         float w = gw[k];
         float h = gh[k];
-        if (g == G_DRAG) {
-            paintDrag(gx[k], gy[k], w, h, grot[k], Theme.DRAG, gpad[k]);
+        if (g == G_DRAG || g == G_DRAG_GROUND) {
+            boolean ground = g == G_DRAG_GROUND;
+            paintDrag(gx[k], gy[k], w, h, grot[k], ground ? Theme.DRAG_GROUND : Theme.DRAG, gpad[k], ground,
+                glassDrag());
+            return;
+        }
+        if (g == G_MESH) {
+            drawMesh(k);
             return;
         }
         if (g == G_FRAME || g == G_BAND) {

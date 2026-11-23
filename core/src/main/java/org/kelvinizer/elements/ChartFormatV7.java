@@ -27,21 +27,25 @@ import java.util.regex.Pattern;
  *
  * <p>Reads and writes chart format v7 (Kelvin 2026-11-09 18:44–18:45; model {@link Chart7}):
  * <pre>
- * {"format": "2.2", "charter": "…", "constant": 12.5,
+ * {"format": "2.5", "charter": "…", "constant": 12.5,
  *  "groups":  [{"id": 1, "name": "…", "p": 2, "P": {"x","y","z"}, "R": {"x","y","z"}, "K", "o"}],
  *  "lanes":   [{"id": 1, "g": 1, "u": {"x","y","z"}, "n": {"x","y","z"}, "R": {"x","y","z"}, "v": {"x","y","z"},
- *               "a": {"w","h"}, "S", "s", "F", "f", "o", "l", "m"}],
- *  "keys":    [{"type": "tap", "lane": 1, "face": "sky", "fake": true, "h": […], "o": …,
+ *               "a": {"w","h"}, "S", "s", "F", "f", "o", "l", "m", "trails": […], "glitches": […],
+ *               "distortions": […]}],
+ *  "keys":    [{"type": "tap", "lane": 1, "face": "sky", "fake": true, "h": […], "o": …, "t": …,
  *               "trails": […], "glitches": […], "distortions": […]},
  *              {"type": "tide", "lanes": [1, 2], "h": […], "H": […]}],
  *  "volumes": [{"kind": "veil" | "curtain", "shape": "box" | "ellipsoid", "V": {"w","h","d"}, "p": {"x","y","z"},
  *               "o": {"x","y","z"}, "b": …, "distortions": […], "glitches": […]}],
+ *  "hiddenFullScreen": [{"ti": …, "tf": …}],
  *  "camera":  {"P": {"x","y","z"}, "fov": …},
  *  "editor":  {…}}
  * </pre>
- * A function is a number (a constant) or a list of segments {@code {"ti", "tf", "xi", "xf", "e"}}; a key's
- * {@code trails}, {@code glitches} and {@code distortions} and a volume's {@code distortions} and {@code glitches} are
- * read and written as in format v5 ({@link ChartFormatV5}), left out when there are none. The writer leaves
+ * A function is a number (a constant) or a list of segments {@code {"ti", "tf", "xi", "xf", "e"}}; a key's and a
+ * lane's {@code trails}, {@code glitches} and {@code distortions} (a lane's since chart version 2.5, Kelvin 2026-11-23;
+ * a lane's trails have no {@code mode}: always as the lane was) and a volume's {@code distortions} and
+ * {@code glitches} are read and written as in format v5 ({@link ChartFormatV5}), left out when there are none. The
+ * writer leaves
  * out a function at its default constant with no segments ({@code e} when it is 1, {@code face} for the ground,
  * {@code fake} when false, {@code H} for the kinds without a height, {@code volumes} and {@code camera} when there are
  * none or it is at its default; {@code groups}, a group's {@code name} and {@code p} and a lane's {@code g} when there
@@ -50,13 +54,20 @@ import java.util.regex.Pattern;
  * or in a lane id the chart does not have (a wave or tide keeps the lanes that exist), and a wave or tide mine is never
  * fake; a lane without an id, or with one used before, gets a new id, and so does a group (never 0); a group in a
  * group the chart does not have, or in a ring of groups, and a lane in a group the chart does not have are in none
- * ({@link Group7}). Keys and objects not listed here are skipped, so they are lost on the next write.
+ * ({@link Group7}). {@code hiddenFullScreen} (chart version 2.5) is the unseen full-screen judging time
+ * ({@link Chart7#hiddenFullScreen}): beat ranges from {@code ti} to {@code tf}, written only when there are any. Keys
+ * and objects not listed here are skipped, so they are lost on the next write.
  */
 public final class ChartFormatV7 {
     /** The first format this reads ({@code "format"} 7 or more, chart version 2.0). */
     public static final int FORMAT = 7;
     /**
-     * The format this writes: 9, chart version 2.2 (Kelvin 2026-11-10 06:45 「谱面版本为2.0，以后谱面版本更改都是0.1 0.1的改」;
+     * The format this writes: 12, chart version 2.5 (Kelvin 2026-11-22 23:06 「直接调到2.5吧，因为这次更新还是蛮大的」;
+     * format 11, chart version 2.4, is left out), which adds the unseen full-screen judging time
+     * {@code hiddenFullScreen} ({@link Chart7#hiddenFullScreen}; Kelvin 2026-11-22 22:29) and a lane's
+     * {@code trails}, {@code glitches} and {@code distortions} ({@link Lane7#trails}; Kelvin 2026-11-23, still 2.5) to
+     * chart version 2.3 (format 10), which adds a key's thickness {@code t} ({@link Key7#t}; Kelvin 2026-11-19 23:11)
+     * to chart version 2.2 (format 9; Kelvin 2026-11-10 06:45 「谱面版本为2.0，以后谱面版本更改都是0.1 0.1的改」;
      * 2.0 is format 7), which adds a lane's own turn {@code R} (Kelvin 2026-11-13 「这个关键帧只能调动位置不能调动角度」,
      * 7.244) to chart version 2.1 (format 8: a lane's {@code n} (7.234), {@code m} (Kelvin 2026-11-10 23:01) and
      * {@code l} (2026-11-11 02:12), and groups ({@link Group7}, 7.242)). It is written as its chart version,
@@ -64,8 +75,8 @@ public final class ChartFormatV7 {
      * two always the same (Kelvin 2026-11-12 06:03 「制谱器版本号，format都放在2.1」「这两个要始终同步的」). Files of
      * 7.234–7.238 say 8 or 9, both read as 2.1.
      */
-    public static final int WRITE_FORMAT = 9;
-    /** The chart version this writes, {@link #version} of {@link #WRITE_FORMAT}: "2.2" (the editor shows it). */
+    public static final int WRITE_FORMAT = 12;
+    /** The chart version this writes, {@link #version} of {@link #WRITE_FORMAT}: "2.5" (the editor shows it). */
     public static final String VERSION = version(WRITE_FORMAT);
 
     private static final JsonFactory FACTORY = new JsonFactory();
@@ -91,13 +102,29 @@ public final class ChartFormatV7 {
      *         {@link #WRITE_FORMAT}); NaN for none or unreadable JSON
      */
     public static float formatOf(byte[] json) {
-        if (json == null) return Float.NaN;
-        try (JsonParser p = FACTORY.createParser(json)) {
+        return json == null ? Float.NaN : formatOf(json, json.length, true);
+    }
+
+    /**
+     * {@link #formatOf(byte[])} for the first {@code length} bytes of a file, read before the rest to tell how to read
+     * it (Kelvin 2026-11-21 「轨道上限15000+150万事件」: a chart of format 7 is then read as it comes in, not held
+     * whole): NaN also when the {@code "format"} is not whole within them.
+     */
+    public static float formatAtHead(byte[] json, int length) {
+        return json == null ? Float.NaN : formatOf(json, length, false);
+    }
+
+    /** @param whole false: the bytes may end anywhere, so a {@code "format"} counts only with something after it */
+    private static float formatOf(byte[] json, int length, boolean whole) {
+        try (JsonParser p = FACTORY.createParser(json, 0, length)) {
             if (p.nextToken() != JsonToken.START_OBJECT) return Float.NaN;
             while (p.nextToken() == JsonToken.FIELD_NAME) {
                 String name = p.currentName();
                 JsonToken v = p.nextToken();
-                if ("format".equals(name)) return format(p, v);
+                if ("format".equals(name)) {
+                    float f = format(p, v);
+                    return whole || p.nextToken() != null ? f : Float.NaN;
+                }
                 p.skipChildren();
             }
         } catch (IOException e) {
@@ -180,6 +207,9 @@ public final class ChartFormatV7 {
                             else p.skipChildren();
                         }
                         break;
+                    case "hiddenFullScreen":
+                        readRanges(p, v, c.hiddenFullScreen);
+                        break;
                     case "camera":
                         if (v != JsonToken.START_OBJECT) p.skipChildren();
                         else while (p.nextToken() == JsonToken.FIELD_NAME) {
@@ -235,6 +265,9 @@ public final class ChartFormatV7 {
                 case "o": readFn(p, v, l.o); break;
                 case "l": readFn(p, v, l.l); break;
                 case "m": readFn(p, v, l.m); break;
+                case "trails": l.trails = path(orNone(effects(p, v, name).trails)); break;
+                case "glitches": l.glitches = orNone(effects(p, v, name).glitches); break;
+                case "distortions": l.distortions = orNone(effects(p, v, name).distortions); break;
                 default: p.skipChildren(); break;
             }
         }
@@ -328,6 +361,7 @@ public final class ChartFormatV7 {
                 case "h": readFn(p, v, k.h); break;
                 case "H": readFn(p, v, k.H); break;
                 case "o": readFn(p, v, k.o); break;
+                case "t": readFn(p, v, k.t); break;
                 case "trails": k.trails = orNone(effects(p, v, name).trails); break;
                 case "glitches": k.glitches = orNone(effects(p, v, name).glitches); break;
                 case "distortions": k.distortions = orNone(effects(p, v, name).distortions); break;
@@ -354,6 +388,18 @@ public final class ChartFormatV7 {
     /** @return {@code l}, or an empty list for null (none) */
     private static <T> List<T> orNone(List<T> l) {
         return l != null ? l : new ArrayList<>();
+    }
+
+    /** @return {@code trails} each placed as the lane was ({@link NoteTrail.Mode#PATH}: a lane has no level) */
+    private static List<NoteTrail> path(List<NoteTrail> trails) {
+        for (int i = 0; i < trails.size(); i++) {
+            NoteTrail t = trails.get(i);
+            if (t.mode() != NoteTrail.Mode.PATH) {
+                trails.set(i, NoteTrail.of(t.length(), t.density(), t.alpha(), t.fade(), NoteTrail.Mode.PATH,
+                    t.from(), t.to()));
+            }
+        }
+        return trails;
     }
 
     /** @return true when {@code k} is kept; sets its lane or lanes to ones in {@code ids} */
@@ -459,6 +505,30 @@ public final class ChartFormatV7 {
         if (!Float.isFinite(ti) || !Float.isFinite(tf) || !Float.isFinite(xi) || !Float.isFinite(xf)) return null;
         if (!(e > 0f) || !Float.isFinite(e)) e = 1f;
         return new Seg(ti, Math.max(ti, tf), xi, xf, e);
+    }
+
+    /** Reads beat ranges {@code [{"ti": …, "tf": …}]} into {@code out}: those whose ti is before their tf. */
+    private static void readRanges(JsonParser p, JsonToken v, List<float[]> out) throws IOException {
+        if (v != JsonToken.START_ARRAY) {
+            p.skipChildren();
+            return;
+        }
+        JsonToken t;
+        while ((t = p.nextToken()) != null && t != JsonToken.END_ARRAY) {
+            if (t != JsonToken.START_OBJECT) {
+                p.skipChildren();
+                continue;
+            }
+            float ti = Float.NaN, tf = Float.NaN;
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
+                String field = p.currentName();
+                JsonToken fv = p.nextToken();
+                if ("ti".equals(field)) ti = number(p, fv);
+                else if ("tf".equals(field)) tf = number(p, fv);
+                else p.skipChildren();
+            }
+            if (ti < tf) out.add(new float[] {ti, tf});
+        }
     }
 
     /** @return a number or numeric string's value, else NaN (structures are skipped) */
@@ -574,6 +644,19 @@ public final class ChartFormatV7 {
                 for (Volume7 o : c.volumes) writeVolume(g, o);
                 g.writeEndArray();
             }
+            if (!c.hiddenFullScreen.isEmpty()) {
+                g.writeArrayFieldStart("hiddenFullScreen");
+                for (float[] r : c.hiddenFullScreen) {
+                    if (r == null || r.length != 2) continue;
+                    g.writeStartObject();
+                    g.writeFieldName("ti");
+                    num(g, r[0]);
+                    g.writeFieldName("tf");
+                    num(g, r[1]);
+                    g.writeEndObject();
+                }
+                g.writeEndArray();
+            }
             if (!isDefault(c.camera.x) || !isDefault(c.camera.y) || !isDefault(c.camera.z) || !isDefault(c.fov)) {
                 g.writeObjectFieldStart("camera");
                 writeGroup(g, "P", XYZ, null, c.camera.x, c.camera.y, c.camera.z);
@@ -617,6 +700,7 @@ public final class ChartFormatV7 {
         writeFn(g, "o", l.o, false);
         writeFn(g, "l", l.l, false);
         writeFn(g, "m", l.m, false);
+        writeEffects(g, l.trails, l.glitches, l.distortions);
         g.writeEndObject();
     }
 
@@ -635,14 +719,21 @@ public final class ChartFormatV7 {
         writeFn(g, "h", k.h, true);
         if (k.kind.hasHeight()) writeFn(g, "H", k.H, false);
         writeFn(g, "o", k.o, false);
-        if (k.trails != null && !k.trails.isEmpty()) {
+        writeFn(g, "t", k.t, false);
+        writeEffects(g, k.trails, k.glitches, k.distortions);
+        g.writeEndObject();
+    }
+
+    /** Writes a key's or a lane's {@code trails}, {@code glitches} and {@code distortions} as format v5 does. */
+    private static void writeEffects(JsonGenerator g, List<NoteTrail> trails, List<NoteGlitch> glitches,
+                                     List<NoteDistortion> distortions) throws IOException {
+        if (trails != null && !trails.isEmpty()) {
             g.writeArrayFieldStart("trails");
-            for (NoteTrail t : k.trails) ChartFormatV5.writeTrail(g, t);
+            for (NoteTrail t : trails) ChartFormatV5.writeTrail(g, t);
             g.writeEndArray();
         }
-        if (k.glitches != null) ChartFormatV5.writeGlitches(g, k.glitches);
-        if (k.distortions != null) ChartFormatV5.writeDistortions(g, k.distortions);
-        g.writeEndObject();
+        if (glitches != null) ChartFormatV5.writeGlitches(g, glitches);
+        if (distortions != null) ChartFormatV5.writeDistortions(g, distortions);
     }
 
     private static void writeVolume(JsonGenerator g, Volume7 o) throws IOException {

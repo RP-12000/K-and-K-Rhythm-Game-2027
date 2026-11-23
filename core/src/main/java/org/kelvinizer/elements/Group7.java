@@ -84,7 +84,8 @@ public final class Group7 {
      * 一个组在某一拍的变换（连同它所在的组）：组里的点 q 在谱面坐标里是 t + k·m·q。
      *
      * <p>A group's transform at a beat with the groups it is in ({@link #at}): a point q of the group is
-     * {@code t + k·m·q} in chart axes. Kept for the last beat asked.
+     * {@code t + k·m·q} in chart axes. Kept for the last beat asked, its opacity too: asked again at that beat it
+     * is only read, as several threads may at once ({@link LaneLayout} asks it first, then shares its lanes out).
      */
     public static final class Pose {
         private final Group7 g;
@@ -98,6 +99,8 @@ public final class Group7 {
         /** True when {@link #m} turns: some group of the chain has a turn at the beat. */
         public boolean turned;
         private float beat = Float.NaN;
+        /** {@link #opacityAt} at the beat it was asked last. */
+        private float opacityBeat = Float.NaN, opacity;
         /** Its own turn, Ry·Rx·Rz ({@link #at}). */
         private final float[] r = new float[9];
 
@@ -110,6 +113,18 @@ public final class Group7 {
         /** @return the group */
         public Group7 group() {
             return g;
+        }
+
+        /**
+         * @return true when the group or one it is in is ever turned out of the screen's plane: an R about x or y
+         *         other than 0, or one that changes ({@link Chart#spatial})
+         */
+        public boolean turns() {
+            return written(g.R.x) || written(g.R.y) || parent != null && parent.turns();
+        }
+
+        private static boolean written(Fn f) {
+            return !f.isEmpty() || f.constant != f.def;
         }
 
         /** @return this, its transform at {@code beat} */
@@ -159,10 +174,33 @@ public final class Group7 {
             return this;
         }
 
+        /**
+         * Where the group's transform and opacity, with its parents', hold still round {@code beat}
+         * ({@link Fn#still}: {@code span} narrowed and −∞, or the beat up to which one of them goes on changing).
+         */
+        float still(float beat, float[] span) {
+            float until = Math.max(g.K.still(beat, span), g.o.still(beat, span));
+            until = Math.max(until, Math.max(g.P.x.still(beat, span),
+                Math.max(g.P.y.still(beat, span), g.P.z.still(beat, span))));
+            until = Math.max(until, Math.max(g.R.x.still(beat, span),
+                Math.max(g.R.y.still(beat, span), g.R.z.still(beat, span))));
+            return parent == null ? until : Math.max(until, parent.still(beat, span));
+        }
+
+        /** {@link #still} for the opacity alone, with its parents' ({@link #opacityAt} reads nothing else). */
+        float stillOpacity(float beat, float[] span) {
+            float until = g.o.still(beat, span);
+            return parent == null ? until : Math.max(until, parent.stillOpacity(beat, span));
+        }
+
         /** @return its opacity with its parents' at {@code beat}, 0..1 */
         public float opacityAt(float beat) {
+            if (beat == opacityBeat) return opacity;
             float a = Lane.clamp01(g.o.at(beat));
-            return parent == null || !(a > 0f) ? a : a * parent.opacityAt(beat);
+            if (parent != null && a > 0f) a *= parent.opacityAt(beat);
+            opacity = a;
+            opacityBeat = beat;
+            return a;
         }
 
         /** Puts point (x, y, z) of the group, at the beat last asked ({@link #at}), into {@code out} in chart axes. */

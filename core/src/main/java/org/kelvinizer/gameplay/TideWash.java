@@ -228,6 +228,25 @@ final class TideWash {
     private final float[][] drainA = new float[Line.COUNT][1];
     /** Per line and column: a running TIDE STREAM covers it ({@link #markRunning}). */
     private final boolean[][] running = new boolean[Line.COUNT][1];
+    /**
+     * False while every column is at rest (no hit effect, level or drain on it or still to come, none under a running
+     * TIDE STREAM): a frame's passes over the columns are left out then (Kelvin 2026-11-21, weaker devices: My Soul
+     * Deep has 7 693 columns and 16 TIDEs in all). Whatever starts something on a column sets it, and so does a clock
+     * that steps back (an effect that was over may run again); {@link #update} clears it when it finds all at rest.
+     */
+    private boolean awake;
+    /** True when a column of {@link #running} was marked since the last time all were cleared. */
+    private boolean marked;
+    /**
+     * The first and last column something may be going on over (none while the last is the lesser): every other one
+     * is at rest on both lines and under no band, so a frame's passes go over these only (Kelvin 2026-11-22, weaker
+     * devices: a stress chart has 15 380 columns and one TIDE at a time). {@link #reach} widens them, and
+     * {@link #update} draws them in again.
+     */
+    private int first = Integer.MAX_VALUE;
+    private int last = -1;
+    /** True till the next {@link #update} when any column may be going on: the clock stepped back, or they changed. */
+    private boolean whole;
     // band emitters (struct of arrays); a rate change splits an emitter into segments
     /** Over separate lanes, per emitter: {@link #stamp} on each column its TIDE STREAM spans this frame. */
     private final int[][] emCol = new int[MAX_EMITTERS][0];
@@ -301,6 +320,10 @@ final class TideWash {
         for (int s = 0; s < MAX_EMITTERS; s++) emActive[s] = false;
         sea = null;
         seaT = -100f;
+        awake = false;
+        first = Integer.MAX_VALUE;
+        last = -1;
+        whole = false;
     }
 
     /**
@@ -407,6 +430,7 @@ final class TideWash {
      */
     private boolean start(Line line, int c, float reach, boolean veil, boolean echo, float t) {
         int l = line.ordinal();
+        reach(c);
         if (effT[l][c] == t) { // one effect per line and column per frame: keep the larger reach
             effVeil[l][c] |= veil;
             if (reach <= effReach[l][c]) return false;
@@ -418,6 +442,7 @@ final class TideWash {
         effReach[l][c] = reach;
         effVeil[l][c] = veil;
         effEcho[l][c] = echo;
+        awake = true;
         return true;
     }
 
@@ -437,6 +462,8 @@ final class TideWash {
         for (int k = 0, n = columns(e, note); k < n; k++) {
             int c = spanCols[k];
             if (apart && running[l][c] || level[l][c] <= 0.001f) continue;
+            awake = true;
+            reach(c);
             drainT[l][c] = now;
             drainH[l][c] = level[l][c] * LEVEL_REACH;
             drainA[l][c] = levelAlpha(l, c, now);
@@ -486,8 +513,11 @@ final class TideWash {
     private void fit(GameEngine e) {
         if (e == null) return;
         LaneLayout lay = e.layout();
+        boolean was = apart;
+        int had = cols;
         apart = lay.separate();
         cols = apart ? Math.max(1, lay.count()) : 1;
+        if (apart != was || cols != had) whole = true;
         int have = effT[0].length;
         if (cols <= have) return;
         int n = Math.max(cols, 2 * have);
@@ -513,10 +543,16 @@ final class TideWash {
     /** Marks {@link #running} the line and columns of every running TIDE STREAM but {@code except}'s. */
     private void markRunning(GameEngine e, int except) {
         fit(e);
-        for (int l = 0; l < Line.COUNT; l++) java.util.Arrays.fill(running[l], 0, cols, false);
+        if (marked) { // none marked since they were cleared: all clear still
+            for (int l = 0; l < Line.COUNT; l++) java.util.Arrays.fill(running[l], false);
+            marked = false;
+        }
         if (e == null) return;
         if (!apart) {
-            for (int l = 0; l < Line.COUNT; l++) running[l][0] = e.tideRunning(Line.of(l));
+            for (int l = 0; l < Line.COUNT; l++) {
+                running[l][0] = e.tideRunning(Line.of(l));
+                if (running[l][0]) marked = awake = true;
+            }
             return;
         }
         Chart chart = e.chart();
@@ -525,7 +561,11 @@ final class TideWash {
             Note n = chart.note(i);
             if (i == except || !n.isTideStream() || n.line() == null) continue;
             boolean[] r = running[n.line().ordinal()];
-            for (int j = 0, m = columns(e, i); j < m; j++) r[spanCols[j]] = true;
+            for (int j = 0, m = columns(e, i); j < m; j++) {
+                r[spanCols[j]] = true;
+                marked = awake = true;
+                reach(spanCols[j]);
+            }
         }
     }
 
@@ -539,20 +579,33 @@ final class TideWash {
      * @param now run seconds
      */
     void update(float dt, GameEngine e, float now) {
+        if (now < this.now) awake = whole = true;
         this.now = now;
         eng = e;
         songMs = e.judgeMs();
         markRunning(e, -1);
-        for (int l = 0; l < Line.COUNT; l++) {
-            for (int c = 0; c < cols; c++) {
+        int from = from();
+        int to = to();
+        first = Integer.MAX_VALUE; // drawn in to the columns not at rest, and those under a band
+        last = -1;
+        whole = false;
+        boolean rest = true;
+        for (int l = 0; awake && l < Line.COUNT; l++) {
+            for (int c = from; c <= to; c++) {
                 if (running[l][c]) {
                     level[l][c] = Math.min(1f, level[l][c] + dt / LEVEL_RISE_SEC);
                     drainT[l][c] = -100f;
                 } else if (level[l][c] > 0f) {
                     level[l][c] = Math.max(0f, level[l][c] - dt / LEVEL_FALL_SEC);
                 }
+                // at rest: nothing on it now, and no effect or drain timed after now
+                boolean still = !running[l][c] && !(level[l][c] > 0f) && !(now - effT[l][c] < END_SEC)
+                    && !(now - drainT[l][c] < DRAIN_SEC);
+                if (!still) reach(c);
+                rest &= still;
             }
         }
+        if (rest) awake = false;
         updateEmitters(e);
         stamp++;
         for (int s = 0; apart && s < MAX_EMITTERS; s++) { // the columns each emitter's bands go over this frame
@@ -560,8 +613,27 @@ final class TideWash {
             if (!emActive[s]) continue;
             if (emCol[s].length < cols) emCol[s] = java.util.Arrays.copyOf(emCol[s], cols);
             emColN[s] = columns(e, emNote[s]);
-            for (int j = 0; j < emColN[s]; j++) emCol[s][spanCols[j]] = stamp;
+            for (int j = 0; j < emColN[s]; j++) {
+                emCol[s][spanCols[j]] = stamp;
+                reach(spanCols[j]);
+            }
         }
+    }
+
+    /** Widens the columns something may be going on over to take in column c. */
+    private void reach(int c) {
+        if (c < first) first = c;
+        if (c > last) last = c;
+    }
+
+    /** @return the first column a frame's pass goes over: {@link #first}, or column 0 (one window; {@link #whole}) */
+    private int from() {
+        return whole || !apart ? 0 : Math.max(0, first);
+    }
+
+    /** @return the last column a frame's pass goes over (less than {@link #from} when there is none) */
+    private int to() {
+        return whole || !apart ? cols - 1 : Math.min(cols - 1, last);
     }
 
     private void updateEmitters(GameEngine e) {
@@ -634,8 +706,8 @@ final class TideWash {
 
     /** @return true when nothing is drawn this frame. */
     boolean idle() {
-        for (int l = 0; l < Line.COUNT; l++) {
-            for (int c = 0; c < cols; c++) {
+        for (int l = 0; awake && l < Line.COUNT; l++) {
+            for (int c = from(), to = to(); c <= to; c++) {
                 if (effActive(l, c) || level[l][c] > 0f || drainActive(l, c)) return false;
             }
         }
@@ -669,8 +741,8 @@ final class TideWash {
     int quadsBound() {
         int sq = apart ? BOX_STRIP_QUADS : STRIP_QUADS;
         int n = 0;
-        for (int l = 0; l < Line.COUNT; l++) {
-            for (int c = 0; c < cols; c++) {
+        for (int l = 0; awake && l < Line.COUNT; l++) {
+            for (int c = from(), to = to(); c <= to; c++) {
                 if (effActive(l, c)) n += 5 * sq + (apart ? BOX_BAND_QUADS : BAND_QUADS); // water, veil, band
                 if (drainActive(l, c)) n += 5 * sq; // level, veil
                 else if (level[l][c] > 0f) n += 2 * sq;
@@ -756,7 +828,7 @@ final class TideWash {
         for (int l = 0; l < Line.COUNT; l++) {
             Line line = Line.of(l);
             Color tide = drawColour(line, false);
-            for (int c = 0; c < cols; c++) {
+            for (int c = from(), to = to(); c <= to; c++) {
                 if (!busy(l, c) || !column(e, c, line)) continue;
                 float am = box ? am0 * FACE_K : am0;
                 float ly = colY;
@@ -790,7 +862,7 @@ final class TideWash {
         if (reduce) return;
         // veils last, so a veil also dims the other line's band beneath it
         for (int l = 0; l < Line.COUNT; l++) {
-            for (int c = 0; c < cols; c++) {
+            for (int c = from(), to = to(); c <= to; c++) {
                 float v = veilAlpha(l, c);
                 if (v <= 0.002f || !column(e, c, Line.of(l))) continue;
                 veil(colY, colDir, colGap, box ? v * FACE_K : v);

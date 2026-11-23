@@ -66,7 +66,7 @@ public final class Events {
     }
 
     private final TYPE type;
-    private final float startTime;
+    final float startTime; // read in place by Channels.at, every moving lane's channels every frame
     private final float endTime;
     private final float initialValue;
     private final float finalValue;
@@ -150,6 +150,8 @@ public final class Events {
         }
         float p = (time - startTime) / (endTime - startTime);
         if (curve != null) return initialValue + (finalValue - initialValue) * EaseCurve.at(curve, p);
+        // a linear one without the power: Math.pow(p, 1) is p itself (nearly every segment of a v7 chart is linear)
+        if (exponent == 1f) return (float) (initialValue + (finalValue - initialValue) * (double) p);
         return (float) (initialValue + (finalValue - initialValue) * Math.pow(p, exponent));
     }
 
@@ -206,6 +208,55 @@ public final class Events {
             }
         }
         return low > 0 ? events.get(low - 1).valueAt(time) : base;
+    }
+
+    /**
+     * Where {@link #heldValue} holds still round beat {@code time} (as {@link Fn#still}): when it does,
+     * {@code span} (an open range of beats) is narrowed to beats in which it gives exactly what it gives at
+     * {@code time} (the base before the first event, an event's final value past its end), and −∞ is returned;
+     * else the beat up to which it goes on changing ({@code time} itself at an edge): through the event at
+     * {@code time} and every one that follows on from the one before it without a gap, so a move made of many short
+     * events is asked about once, not once an event (Kelvin 2026-11-21, weaker devices: My Soul Deep's flying
+     * pieces move in events an eighth of a beat long).
+     *
+     * @param events events sorted by start time
+     */
+    static float heldStill(Events[] events, float time, float[] span) {
+        int n = events.length;
+        if (n == 0) return Float.NEGATIVE_INFINITY;
+        int low = 0;
+        int high = n;
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (events[mid].startTime <= time) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        if (low == 0) {
+            if (!(time < events[0].startTime)) return time; // time is NaN
+            span[1] = Math.min(span[1], events[0].startTime);
+            return Float.NEGATIVE_INFINITY;
+        }
+        Events e = events[low - 1];
+        float next = low < n ? events[low].startTime : Float.POSITIVE_INFINITY;
+        if (e.endTime == e.startTime || time > e.endTime) { // valueAt: the final value
+            float from = Math.max(e.startTime, e.endTime);
+            if (!(time > from) || !(time < next)) return time;
+            span[0] = Math.max(span[0], from);
+            span[1] = Math.min(span[1], next);
+            return Float.NEGATIVE_INFINITY;
+        }
+        float until = Math.min(e.endTime, next);
+        while (low < n && until == next) { // the next one starts by this one's end: it decides from there
+            while (low + 1 < n && events[low + 1].startTime == next) low++; // of those that start together, the last
+            e = events[low++];
+            if (!(e.endTime > e.startTime)) break; // a jump: its final value holds from its start
+            next = low < n ? events[low].startTime : Float.POSITIVE_INFINITY;
+            until = Math.min(e.endTime, next);
+        }
+        return until;
     }
 
     /** A value map for {@link #mapValues}. */

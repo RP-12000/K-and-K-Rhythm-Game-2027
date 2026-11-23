@@ -11,8 +11,8 @@ import java.util.List;
  * {@code h}'s last segment ends ({@link #judgeBeat()}, where {@code h} reaches 0) and shows from {@code h}'s first
  * segment ({@link #showBeat()}). A stream or tide also has a height {@link #H} along the column: it starts when
  * {@code h} reaches 0 and ends where {@code H}'s last segment ends. Waves and tides span the lanes in {@link #lanes};
- * the other kinds sit in {@link #lane}. Its afterimages, glitches and distortions are as in format v5
- * ({@link #trails}).
+ * the other kinds sit in {@link #lane}. It is {@link #t} thick (chart version 2.3). Its afterimages, glitches and
+ * distortions are as in format v5 ({@link #trails}).
  */
 public final class Key7 {
     public KeyKind kind;
@@ -36,6 +36,12 @@ public final class Key7 {
      * {@link Lane7#o}; 0 is not drawn. Judging does not change.
      */
     public final Fn o = new Fn(1f);
+    /**
+     * Thickness along its path (default 40, a key as before; Kelvin 2026-11-19 23:11 「是否能加一个按键高度的参数，因为现在感觉按键就跟纸
+     * 一样」, chart version 2.3): its front face meets its face at the judgement and the rest of it reaches back along
+     * its path; a stream's or tide's head no longer than what is left of its height.
+     */
+    public final Fn t = new Fn(40f);
     /**
      * Afterimage trails, as a v5 key's {@code trails} (Kelvin 2026-11-10 02:17 「故障效果和残影要加上啊，还有那个distortion，这些
      * 还是保留」); like {@link #glitches} and {@link #distortions}, none by default.

@@ -29,6 +29,15 @@ import org.kelvinizer.ui.Ui;
  * frame (a desktop resize mid-run is picked up on the next frame). Until the first fit (and after
  * {@link #reset}) the mapping is the identity, {@code kx = ky = 1} about the reference centre, so headless tests
  * and editor previews that never fit see the authored coordinates unchanged.
+ *
+ * <p>等比（Kelvin 2026-11-20 「我要从4：3到20：9之间的屏幕比例都尽可能适配」）：有转动的镜头或转过的轨道的谱面是一个立体场景，
+ * 横纵按不同比例拉伸会把它拉歪（圆变椭圆、拼起来的东西错开），所以这种谱面横纵用同一个比例，取能把 1920 × 1200 整个放进屏幕的
+ * 那个；比 16:10 宽的屏幕左右多看到一些场景，比它窄的上下多看到一些。
+ *
+ * <p>A chart that is a scene in space ({@code Chart.spatial()}) is fitted evenly instead ({@link #fit(float, float,
+ * boolean)}): one factor for both axes, the largest at which the whole reference frame shows, so nothing is sheared
+ * when the camera or a lane turns; a screen wider than 16 : 10 shows more of the scene at its sides, a narrower one
+ * above and below.
  */
 public final class Field {
     private Field() { }
@@ -46,6 +55,8 @@ public final class Field {
 
     private static float kx = 1f;
     private static float ky = 1f;
+    /** True while the field is fitted evenly ({@link #fit(float, float, boolean)}). */
+    private static boolean even;
     /** World y of the reference centre {@link #CY}: {@link #WORLD_CY} after {@link #fit}, else {@link #CY}. */
     private static float cy = CY;
 
@@ -56,10 +67,30 @@ public final class Field {
      * @return true when the stretch changed
      */
     public static boolean fit(float worldW, float worldH) {
+        return fit(worldW, worldH, false);
+    }
+
+    /**
+     * Fits the field to a world {@code worldW × worldH} centred at (960, 540) as {@link #fit(float, float)}, or when
+     * {@code even} with one factor for both axes: {@code kx = ky = min(worldW / 1920, worldH / 1200)}, the whole
+     * reference frame in view and in proportion, the rest of the screen showing what lies around it.
+     *
+     * @return true when the stretch changed
+     */
+    public static boolean fit(float worldW, float worldH, boolean even) {
         if (!(worldW > 0f) || !(worldH > 0f)) return false;
-        boolean moved = cy != WORLD_CY;
+        boolean moved = cy != WORLD_CY || Field.even != even;
         cy = WORLD_CY;
-        return set(worldW / REF_W, worldH / REF_H) || moved;
+        float sx = worldW / REF_W, sy = worldH / REF_H;
+        if (even) sx = sy = Math.min(sx, sy);
+        boolean changed = set(sx, sy);
+        Field.even = even; // after set, which is the plain stretch's
+        return changed || moved;
+    }
+
+    /** @return true while the field is fitted evenly ({@link #fit(float, float, boolean)}): {@code kx = ky} */
+    public static boolean even() {
+        return even;
     }
 
     /**
@@ -69,6 +100,7 @@ public final class Field {
      */
     public static boolean set(float sx, float sy) {
         if (!(sx > 0f) || !(sy > 0f) || sx == Float.POSITIVE_INFINITY || sy == Float.POSITIVE_INFINITY) return false;
+        even = false;
         if (sx == kx && sy == ky) return false;
         kx = sx;
         ky = sy;
@@ -80,6 +112,7 @@ public final class Field {
         kx = 1f;
         ky = 1f;
         cy = CY;
+        even = false;
     }
 
     /** @return horizontal stretch ({@code worldW / 1920}). */

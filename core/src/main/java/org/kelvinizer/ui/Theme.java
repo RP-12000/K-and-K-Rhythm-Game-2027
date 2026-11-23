@@ -73,6 +73,15 @@ public final class Theme {
     public static final Color DRAG_LIGHT = rgb(0xF4EBFF, 1f);
     /** DRAG diamond, the far tip. */
     public static final Color DRAG_DEEP = rgb(0x8552E8, 1f);
+    /**
+     * DRAG body on the ground: golden yellow from 2026-11-19 22:42, purple as the sky's again from 11-20 02:25 (Kelvin
+     * 「地键黄色很丑…改回紫色」); kept apart so it can differ again.
+     */
+    public static final Color DRAG_GROUND = rgb(0xBF95FF, 1f);
+    /** Ground DRAG diamond, the tip facing the line. */
+    public static final Color DRAG_GROUND_LIGHT = rgb(0xF4EBFF, 1f);
+    /** Ground DRAG diamond, the far tip. */
+    public static final Color DRAG_GROUND_DEEP = rgb(0x8552E8, 1f);
     /** Curtain seam line. */
     public static final Color SEAM = rgb(0x0A1033, 1f);
     /** Cyan RGB-split copy colour. */

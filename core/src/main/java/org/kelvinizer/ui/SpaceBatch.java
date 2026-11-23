@@ -41,10 +41,13 @@ public final class SpaceBatch extends SpriteBatch {
     private Texture texture;
     private boolean space;
     private boolean dirty = true;
+    /** The batch's own shader ({@link #plain}). */
+    private final ShaderProgram own;
 
     /** @param size quads per flush, as {@link SpriteBatch#SpriteBatch(int)} (at most 8191) */
     public SpaceBatch(int size) {
         super(size);
+        own = getShader();
         Mesh.VertexDataType type = Gdx.gl30 != null ? Mesh.VertexDataType.VertexBufferObjectWithVAO
             : Mesh.VertexDataType.VertexBufferObject;
         mesh = new Mesh(type, false, size * 4, size * 6,
@@ -79,6 +82,16 @@ public final class SpaceBatch extends SpriteBatch {
         space = false;
         getShader().bind();
         setupMatrices(); // the shader's u_projTrans back to projection × transform
+    }
+
+    /** @return true between {@link #beginSpace()} and {@link #endSpace()} */
+    public boolean inSpace() {
+        return space;
+    }
+
+    /** @return true while the batch draws with its own shader (none set with {@code setShader}) */
+    public boolean plain() {
+        return getShader() == own;
     }
 
     @Override
@@ -157,7 +170,7 @@ public final class SpaceBatch extends SpriteBatch {
             texture = t;
         }
         if (dirty) {
-            combined.set(getProjectionMatrix()).mul(getTransformMatrix()); // as SpriteBatch's setupMatrices
+            combine();
             dirty = false;
         }
         float[] m = combined.val;
@@ -184,6 +197,34 @@ public final class SpaceBatch extends SpriteBatch {
             k += VERTEX;
         }
         idx = k;
+    }
+
+    /**
+     * Sets {@link #combined} to projection × transform, as SpriteBatch's setupMatrices. The 3D blocks set the
+     * projection only, once a lane a block (Kelvin 2026-11-20, weaker devices: My Soul Deep's thousands of lanes), so
+     * the transform is the identity nearly always: then each element of the product is the projection's own (times 1,
+     * plus three times 0, leaves a finite number other than 0 as it is), and an element that is 0 is worked out as
+     * {@link Matrix4#mul} does. The result is the same bit for bit.
+     */
+    private void combine() {
+        float[] p = getProjectionMatrix().val, t = getTransformMatrix().val, c = combined.val, one = IDENTITY.val;
+        boolean plain = true;
+        for (int i = 0; plain && i < 16; i++) {
+            plain = Float.floatToRawIntBits(t[i]) == Float.floatToRawIntBits(one[i]) && p[i] - p[i] == 0f;
+        }
+        if (!plain) {
+            combined.set(getProjectionMatrix()).mul(getTransformMatrix());
+            return;
+        }
+        for (int i = 0; i < 16; i++) {
+            float v = p[i];
+            if (v != 0f) {
+                c[i] = v;
+                continue;
+            }
+            int r = i & 3, k = i & ~3; // row, and the column's first element
+            c[i] = p[r] * t[k] + p[r + 4] * t[k + 1] + p[r + 8] * t[k + 2] + p[r + 12] * t[k + 3];
+        }
     }
 
     /** One quad from its four corners (SpriteBatch's order: bottom left, top left, top right, bottom right). */

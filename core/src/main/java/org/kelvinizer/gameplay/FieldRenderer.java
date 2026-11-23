@@ -57,7 +57,7 @@ final class FieldRenderer {
     static final float SEPARATOR_GLOW_W = 10f;
     static final float SEPARATOR_GLOW_A = 0.05f;
     /** Linear pieces of the separators' quadratic α curve. */
-    private static final int SEPARATOR_SEGMENTS = 6;
+    static final int SEPARATOR_SEGMENTS = 6;
     /** Lane tick α (DESIGN §5.7, §21.2). */
     static final float TICK_A = 0.75f;
     /** TIDE line swell (DESIGN §19.2): settles over 320 ms after a 60 ms rise; 4 px lift. */
@@ -116,6 +116,23 @@ final class FieldRenderer {
     private boolean[] holding = new boolean[0];
     private float[] approachA = new float[0];
     private boolean[] approachMine = new boolean[0];
+    /**
+     * A bit for each lane segment (as {@link #idx}) that may have an approach glow, a flash or a column glow to draw:
+     * set where one begins, cleared by {@link #drawAdditive} once it finds none there, so that it looks at those
+     * segments only (Kelvin 2026-11-22 04:52 「即便发热也要达到至少45帧」: 氷点 Deep has 15 380 lanes, a handful of them
+     * lit at a time). {@code glowNow} is the clock it last drew at: set back, a flash may run again, and every
+     * segment is looked at once more.
+     */
+    private long[] glowing = new long[0];
+    private float glowNow = Float.NEGATIVE_INFINITY;
+    /**
+     * The lane segments (as {@link #idx}) whose column glow is held or still up, each once ({@code inLit}):
+     * {@link #update} goes over these, not over every lane's (Kelvin 2026-11-22 「即便发热也要达到至少45帧」: 15 000
+     * lanes are 30 000 segments, a handful of them lit).
+     */
+    private int[] lit = new int[0];
+    private boolean[] inLit = new boolean[0];
+    private int litCount;
 
     /** Creates the renderer over the shared atlas. */
     FieldRenderer(Draw draw) {
@@ -142,17 +159,23 @@ final class FieldRenderer {
             holding = new boolean[n];
             approachA = new float[n];
             approachMine = new boolean[n];
+            lit = new int[n];
+            inLit = new boolean[n];
         }
+        if (glowing.length < (n + 63) >>> 6) glowing = new long[(n + 63) >>> 6];
         clear();
     }
 
     /** Clears every running effect. */
     void clear() {
+        java.util.Arrays.fill(glowing, -1L);
         java.util.Arrays.fill(flashT, -100f);
         java.util.Arrays.fill(level, 0f);
         java.util.Arrays.fill(relT, -1f);
         java.util.Arrays.fill(held, false);
         java.util.Arrays.fill(holding, false);
+        java.util.Arrays.fill(inLit, false);
+        litCount = 0;
         for (int l = 0; l < Line.COUNT; l++) {
             java.util.Arrays.fill(ripT[l], -100f);
             java.util.Arrays.fill(beadT[l], -100f);
@@ -164,6 +187,18 @@ final class FieldRenderer {
 
     private int idx(Line line, int lane) {
         return line.ordinal() * lanes + lane;
+    }
+
+    /** Lists lane segment j ({@link #idx}) for {@link #drawAdditive}: something of its own may show there. */
+    private void glow(int j) {
+        glowing[j >>> 6] |= 1L << j;
+    }
+
+    /** Lists lane segment j for {@link #update}: its column glow is held or up. */
+    private void light(int j) {
+        if (inLit[j]) return;
+        inLit[j] = true;
+        lit[litCount++] = j;
     }
 
     // ------------------------------------------------------------------ effect triggers
@@ -238,6 +273,7 @@ final class FieldRenderer {
         int i = idx(line, lane);
         flashT[i] = now;
         flashMine[i] = mine;
+        glow(i);
     }
 
     /** Flashes the whole window of a line (a missed TIDE). */
@@ -254,6 +290,8 @@ final class FieldRenderer {
         level[i] = 1f;
         relFrom[i] = 1f;
         relT[i] = 0f;
+        glow(i);
+        light(i);
     }
 
     /** Clears the per-frame approach state (call before {@link NoteRenderer#prepare}). */
@@ -272,9 +310,11 @@ final class FieldRenderer {
             if (alpha > approachA[i] || !approachMine[i]) {
                 approachA[i] = Math.max(alpha, approachMine[i] ? approachA[i] : 0f);
                 approachMine[i] = true;
+                glow(i);
             }
         } else if (!approachMine[i] && alpha > approachA[i]) {
             approachA[i] = alpha;
+            glow(i);
         }
     }
 
@@ -293,20 +333,19 @@ final class FieldRenderer {
     void update(float dt, GameEngine e) {
         Chart chart = e.chart();
         if (chart == null) return;
-        int n = Line.COUNT * lanes;
-        java.util.Arrays.fill(held, 0, n, false);
-        java.util.Arrays.fill(holding, 0, n, false);
+        // only a listed segment is held or up (lit): the others have nothing to clear and nothing to step
+        for (int q = 0; q < litCount; q++) held[lit[q]] = holding[lit[q]] = false;
         for (int p = 0; p < GameEngine.MAX_POINTERS; p++) {
             if (!e.pointerDown(p)) continue;
             int lane = e.pointerLane(p);
             Line line = e.pointerLine(p);
-            if (lane >= 0 && lane < lanes && line != null) held[idx(line, lane)] = true;
+            if (lane >= 0 && lane < lanes && line != null) hold(idx(line, lane));
         }
         for (int s = 0; s < GameKeys.SLOTS; s++) {
             if (!e.keyDown(s)) continue;
             int lane = e.keyLane(s);
             Line line = GameKeys.line(s);
-            if (lane >= 0 && lane < lanes && line != null) held[idx(line, lane)] = true;
+            if (lane >= 0 && lane < lanes && line != null) hold(idx(line, lane));
         }
         for (int k = 0; k < e.activeHoldCount(); k++) {
             int i = e.activeHold(k);
@@ -315,13 +354,16 @@ final class FieldRenderer {
             int lane = note.laneIndex();
             if (lane < 0 || lane >= lanes) continue;
             int j = idx(note.line(), lane);
-            held[j] = true;
+            hold(j);
             holding[j] = true;
         }
-        for (int i = 0; i < n; i++) {
+        int kept = 0;
+        for (int q = 0; q < litCount; q++) {
+            int i = lit[q];
             if (held[i]) {
                 relT[i] = -1f;
                 level[i] = Math.min(1f, level[i] + dt / ATTACK_SEC);
+                glow(i);
             } else if (level[i] > 0f) {
                 if (relT[i] < 0f) {
                     relT[i] = 0f;
@@ -335,7 +377,16 @@ final class FieldRenderer {
                     level[i] = relFrom[i] * (1f - Anim.POW2_OUT.apply(relT[i] / RELEASE_SEC));
                 }
             }
+            if (held[i] || level[i] > 0f) lit[kept++] = i; // still lit: stays listed
+            else inLit[i] = false;
         }
+        litCount = kept;
+    }
+
+    /** Marks lane segment j held this frame ({@link #update}). */
+    private void hold(int j) {
+        held[j] = true;
+        light(j);
     }
 
     // ------------------------------------------------------------------ drawing
@@ -406,6 +457,7 @@ final class FieldRenderer {
         float wl = lay.windowLeft();
         float ww = lay.windowRight() - wl;
         if (ww <= 0f) return;
+        zoneMade = false;
         for (int li = 0; li < Line.COUNT; li++) {
             Line line = Line.of(li);
             float y = e.lineY(line);
@@ -415,17 +467,27 @@ final class FieldRenderer {
             float t = tideApproach[li];
             if (t > 0f) zoneQuads(wl, ww, y, zone(), Theme.TIDE, 0.06f * t);
         }
+        drawNoted();
         float y0 = e.lineY(Line.LOWER);
         float y1 = e.lineY(Line.UPPER);
         float shown = lanesShown(e);
         boolean gapped = lay.separate();
-        for (int i = 0; i < lay.count(); i++) {
+        LaneMesh gpu = gapped ? gpu(lay) : null;
+        if (gpu != null) { // every column's two edges in one draw
+            gpu.separators(draw.batch(), draw.atlasTexture(), space.combined(), y0, y1, shown, introK, Theme.INK1,
+                whiteU(), whiteV());
+            return;
+        }
+        int[] seen = seen(lay);
+        for (int q = 0, cnt = seenN; q < cnt; q++) {
+            int i = seen != null ? seen[q] : q;
             if (!lay.active(i)) continue;
             if (gapped) {
                 // a gap between the lanes (Kelvin 2026-11-07 06:36): every column has its own two edges
                 float op = lay.opacity(i) * shown * introK;
                 float cl = lay.columnLeft(i);
-                if (op > 0.01f && lay.columnWidth(i) > 0f && !hidden(i)) {
+                if (op > 0.01f && lay.columnWidth(i) > 0f && !hidden(i)
+                    && !faint(lay, i, 2f, SEPARATOR_LINE_A * op)) {
                     columnPose(lay, i);
                     separator(cl, cy(y0, Line.LOWER), cy(y1, Line.UPPER), op);
                     separator(cl + lay.columnWidth(i), cy(y0, Line.LOWER), cy(y1, Line.UPPER), op);
@@ -478,6 +540,75 @@ final class FieldRenderer {
         return space != null && !space.laneSeen(i);
     }
 
+    /**
+     * 小轨道上太细的细节不画（Kelvin 2026-11-20 「允许，肉眼看不出就行」，目标是低端设备 60 帧）：My Soul Deep 同一时刻看得见
+     * 一千多条轨道，大多只有几个像素大，分隔线、刻度和轨道上那一小段判定线在屏幕上只有百分之几个像素宽，画了也只是零星的亮点。
+     * 细节在屏幕上的粗细（像素）乘它的不透明度小于这个数就不画；判定区提示、柱子和打击反馈照旧。
+     *
+     * <p>A piece of a lane's flat picture is left out when its thickness on the screen in pixels times its opacity is
+     * under this: a line that thin shows as stray dots at most. 0 draws everything, as before.
+     */
+    static final float FAINT = 0.1f;
+
+    /**
+     * @return true when a piece of lane i's flat picture {@code t} units thick, at opacity {@code a}, is too thin on
+     *         the screen this frame to show ({@link #FAINT}, {@link View3D#laneScale}); never without a 3D view
+     */
+    private boolean faint(LaneLayout lay, int i, float t, float a) {
+        return FAINT > 0f && space != null && a * t * space.laneScale(lay, i) < FAINT;
+    }
+
+    /** How many lanes a loop over {@link #seen}'s lanes goes over. */
+    private int seenN;
+
+    /**
+     * @return the lanes a loop over the gapped lanes' own pieces need look at, in order ({@link #seenN} of them;
+     *         {@link View3D#seenLanes}: the others are not active, have no width, are wholly transparent or out of the
+     *         view, and every such loop leaves those out itself); null for every lane (no 3D view, lanes not gapped)
+     */
+    private int[] seen(LaneLayout lay) {
+        int[] s = space != null && lay.separate() ? space.seenLanes(lay) : null;
+        seenN = s != null ? space.seenCount() : lay.count();
+        return s;
+    }
+
+    /**
+     * @return the lanes as the GPU places them this frame ({@link LaneMesh}, {@link View3D#lanes}) when the gapped
+     *         lanes' own pieces can be drawn through it now (in 3D, the batch in space mode with its own shader: a
+     *         pass is then one draw for all of them); null to draw them here lane by lane as before
+     */
+    /** The lanes' mesh while it holds zone hints, line pieces or ticks noted and not yet drawn ({@link #drawNoted}). */
+    private LaneMesh noted;
+
+    private LaneMesh gpu(LaneLayout lay) {
+        if (space == null || !lay.separate()) return null;
+        LaneMesh m = space.lanes(lay);
+        return m != null && draw.batch().inSpace() && draw.batch().plain() ? m : null;
+    }
+
+    /**
+     * Draws what {@link #noted} holds: the zone hints, the line pieces, then the ticks. A pass over every lane costs
+     * a weak GPU about as much whatever it draws of each, so the two lines' are noted and drawn in one.
+     */
+    private void drawNoted() {
+        LaneMesh m = noted;
+        if (m == null) return;
+        noted = null;
+        m.zones(draw.batch(), draw.atlasTexture(), space.combined());
+        m.pieces(draw.batch(), draw.atlasTexture(), space.combined());
+        m.ticks(draw.batch(), draw.atlasTexture(), space.combined());
+    }
+
+    /** @return u of the middle of the white region (a gradient quad's, as {@link Draw#rectGradientV}'s) */
+    private float whiteU() {
+        return 0.5f * (core.getU() + core.getU2());
+    }
+
+    /** @return v of the middle of the white region */
+    private float whiteV() {
+        return 0.5f * (core.getV() + core.getV2());
+    }
+
     /** Ends {@link #columnPose}'s frame: the batch draws through the view again. */
     private void columnEnd() {
         if (!framed) return;
@@ -492,8 +623,303 @@ final class FieldRenderer {
 
     /** Edges of the pieces {@link #zoneAcross} draws (window ends, seas' ends, columns' edges); grown as needed. */
     private float[] cuts = new float[16];
-    /** Left and right edges of the columns with a zone of their own ({@link #zoneAcross}), each sorted. */
-    private float[] ownL = new float[16], ownR = new float[16];
+    /** Left and right edges of the columns with a zone of their own ({@link #zoneAcross}). */
+    private final float[][] ownL = {new float[16], new float[16]}, ownR = {new float[16], new float[16]};
+    /** {@link #cuts} sorted, and each line's {@link #ownL} and {@link #ownR}: sorted again only when they change. */
+    private final Sorted cutSort = new Sorted();
+    private final Sorted[] ownLSort = {new Sorted(), new Sorted()}, ownRSort = {new Sorted(), new Sorted()};
+
+    /**
+     * Floats sorted, kept while the same floats are asked for again: the lanes' edges are the same for both lines
+     * and on most frames (Kelvin 2026-11-20, weaker devices; My Soul Deep sorted 15 000 edges four times a frame).
+     * While lanes move the edges change every frame: many of them are sorted by their bits in three passes, a few
+     * as before (Kelvin 2026-11-21: some 2 700 of My Soul Deep's lanes move at once for bars on end).
+     */
+    private static final class Sorted {
+        /** As many floats or more are sorted by their bits ({@link #byBits}); fewer with {@code Arrays.sort}. */
+        private static final int BY_BITS_FROM = 512;
+        private float[] in = new float[0], out = new float[0];
+        private int n = -1;
+        private int[] keyA = new int[0], keyB = new int[0];
+        private final int[] tally = new int[1 << 11];
+
+        /** @return {@code raw[0..count)} in ascending order (as {@code Arrays.sort}); valid until the next call */
+        float[] of(float[] raw, int count) {
+            boolean same = count == n;
+            for (int i = 0; same && i < count; i++) {
+                same = Float.floatToRawIntBits(raw[i]) == Float.floatToRawIntBits(in[i]);
+            }
+            if (!same) {
+                if (in.length < count) {
+                    in = new float[2 * count];
+                    out = new float[2 * count];
+                }
+                System.arraycopy(raw, 0, in, 0, count);
+                if (count < BY_BITS_FROM || !byBits(raw, count)) {
+                    System.arraycopy(raw, 0, out, 0, count);
+                    java.util.Arrays.sort(out, 0, count);
+                }
+                n = count;
+            }
+            return out;
+        }
+
+        /**
+         * Sorts {@code raw[0..count)} into {@link #out} in the order {@code Arrays.sort} gives (−0 before +0): a
+         * float's bits, the sign bit turned for a positive one and every bit for a negative one, ascend as the
+         * floats do; sorted by their low 11 bits, the next 11 and the top 10.
+         *
+         * @return false with a NaN among them ({@code Arrays.sort} puts those last whatever their sign): not sorted
+         */
+        private boolean byBits(float[] raw, int count) {
+            if (keyA.length < count) {
+                keyA = new int[2 * count];
+                keyB = new int[2 * count];
+            }
+            int[] a = keyA, b = keyB;
+            for (int i = 0; i < count; i++) {
+                float v = raw[i];
+                if (v != v) return false;
+                int k = Float.floatToRawIntBits(v);
+                a[i] = k ^ (k >> 31 | 0x80000000);
+            }
+            pass(a, b, count, 0, 0x7ff);
+            pass(b, a, count, 11, 0x7ff);
+            pass(a, b, count, 22, 0x3ff);
+            for (int i = 0; i < count; i++) {
+                int k = b[i];
+                out[i] = Float.intBitsToFloat(k ^ (~(k >> 31) | 0x80000000));
+            }
+            return true;
+        }
+
+        /** {@code from[0..count)} into {@code to} in the order of the bits {@code mask} keeps after the shift. */
+        private void pass(int[] from, int[] to, int count, int shift, int mask) {
+            int[] t = tally;
+            java.util.Arrays.fill(t, 0, mask + 1, 0);
+            for (int i = 0; i < count; i++) t[from[i] >>> shift & mask]++;
+            int sum = 0;
+            for (int d = 0; d <= mask; d++) {
+                int c = t[d];
+                t[d] = sum;
+                sum += c;
+            }
+            for (int i = 0; i < count; i++) {
+                int k = from[i];
+                to[t[k >>> shift & mask]++] = k;
+            }
+        }
+    }
+
+    /** Whether {@link #zoneCuts} has run for this {@link #drawUnder}, and what it found. */
+    private boolean zoneMade;
+    private final boolean[] zonePosed = new boolean[Line.COUNT];
+    private int zoneN;
+    private final int[] zoneNp = new int[Line.COUNT];
+    private float[] zoneCut;
+    private final float[][] zoneOl = new float[Line.COUNT][], zoneOr = new float[Line.COUNT][];
+    /** True for a line whose posed lanes' columns cover the whole window: its flat zone has no piece. */
+    private final boolean[] zoneFull = new boolean[Line.COUNT];
+    /** How many cells {@link #cover} cuts the window into. */
+    private static final int COVER_CELLS = 1024;
+    /**
+     * For each line, the lanes whose posed columns covered the window between them when {@link #cover} last looked
+     * (left to right, each beginning no further right than the one before ends), and how many.
+     */
+    private final int[][] coverChain = new int[Line.COUNT][64];
+    private final int[] coverChainN = new int[Line.COUNT];
+    /**
+     * For each line and cell of the window ({@link #cover}), of the posed columns that begin in the cell: the one
+     * reaching furthest right (its lane, −1 for none, its left and right edges) and, of those that reach the cell's
+     * right edge, the one beginning furthest left.
+     */
+    private final int[][] coverFar = new int[Line.COUNT][COVER_CELLS], coverNear = new int[Line.COUNT][COVER_CELLS];
+    private final float[][] coverFarL = new float[Line.COUNT][COVER_CELLS];
+    private final float[][] coverFarR = new float[Line.COUNT][COVER_CELLS];
+    private final float[][] coverNearL = new float[Line.COUNT][COVER_CELLS];
+    private final float[][] coverNearR = new float[Line.COUNT][COVER_CELLS];
+
+    /**
+     * What {@link #zoneAcross} needs of the lanes, for both lines in one pass over them (the window from {@code wl} to
+     * {@code wr} is the same for both; Kelvin 2026-11-20, weaker devices): whether a lane has a zone of its own on
+     * each line ({@code zonePosed}), the pieces' edges ({@code zoneCut}, {@code zoneN} of them, sorted) and the edges
+     * of the columns with a zone of their own on each line ({@code zoneOl}, {@code zoneOr}, {@code zoneNp}, sorted).
+     */
+    private void zoneCuts(GameEngine e, float wl, float wr, boolean seas) {
+        Chart chart = e.chart();
+        LaneLayout lay = e.layout();
+        zoneMade = true;
+        boolean any = false;
+        for (int l = 0; l < Line.COUNT; l++) {
+            Line line = Line.of(l);
+            boolean posed = false;
+            for (int i = 0; !posed && lay.moving() && i < lay.count(); i++) posed = posed(lay, i, line);
+            zonePosed[l] = posed;
+            zoneNp[l] = 0;
+            any |= posed;
+        }
+        java.util.Arrays.fill(zoneFull, false);
+        if (!seas && !any) return;
+        if (!seas) {
+            cover(lay, wl, wr);
+            boolean pieces = false;
+            for (int l = 0; l < Line.COUNT; l++) pieces |= zonePosed[l] && !zoneFull[l];
+            if (!pieces) {
+                zoneN = 0;
+                return;
+            }
+        }
+        float beat = lay.beat();
+        // only the edges inside the window make pieces (a piece is cut to the window, whose two ends are edges too),
+        // so the others are left out before sorting (Kelvin 2026-11-20, weaker devices: My Soul Deep's 7 693 lanes
+        // lie all over its world, a few of them in the window)
+        int n = 0;
+        cuts = put(cuts, n++, wl);
+        cuts = put(cuts, n++, wr);
+        for (int j = 0; seas && j < chart.seas().size(); j++) {
+            Sea s = chart.seas().get(j);
+            float l = lay.freeX(s.xMin(beat)), r = lay.freeX(s.xMax(beat));
+            if (l >= wl && l <= wr) cuts = put(cuts, n++, l);
+            if (r >= wl && r <= wr) cuts = put(cuts, n++, r);
+        }
+        // the posed columns' edges, sorted: a piece's middle lies in one when more have begun than ended left of it
+        // (one sweep instead of every column for every piece: 1079 lanes made that a million steps per line); a
+        // column wholly left of the window has begun and ended before every piece, one wholly right of it neither:
+        // left out as well
+        for (int i = 0; i < lay.count(); i++) {
+            float cl = lay.columnLeft(i), cw = lay.columnWidth(i), cr = cl + cw;
+            if (cl >= wl && cl <= wr) cuts = put(cuts, n++, cl);
+            if (cr >= wl && cr <= wr) cuts = put(cuts, n++, cr);
+            if (!any || !(cw > 0f) || !(cr >= wl) || !(cl < wr)) continue;
+            for (int l = 0; l < Line.COUNT; l++) {
+                if (!zonePosed[l] || !posed(lay, i, Line.of(l))) continue;
+                ownL[l] = put(ownL[l], zoneNp[l], cl);
+                ownR[l] = put(ownR[l], zoneNp[l]++, cr);
+            }
+        }
+        zoneN = n;
+        zoneCut = cutSort.of(cuts, n);
+        for (int l = 0; l < Line.COUNT; l++) {
+            zoneOl[l] = ownLSort[l].of(ownL[l], zoneNp[l]);
+            zoneOr[l] = ownRSort[l].of(ownR[l], zoneNp[l]);
+        }
+    }
+
+    /**
+     * Sets {@code zoneFull} for each line with posed lanes: true when their columns cover the whole window between
+     * them. {@link #zoneAcross} draws a piece of the line's flat zone only where its middle lies in none of them, so
+     * there is no piece then and the edges need not be sorted (Kelvin 2026-11-22 04:52 「即便发热也要达到至少45帧」: some
+     * 7 400 posed columns of 氷点 Deep lie over its window, and 44 000 edges were sorted every frame to find nothing
+     * to draw). A chain of columns is looked for, from the window's left to its right, each beginning no further
+     * right than the one before ends: of the columns beginning at or left of where the chain has got to, the one
+     * reaching furthest right comes next. For that the window is cut into {@link #COVER_CELLS} cells and one pass
+     * over the lanes keeps two columns for each cell (see {@code coverFar}); a chain that is there may be missed
+     * where more than two begin in a cell, and false is always right: the pieces are then worked out as before. The
+     * chain is kept, and while its columns still cover the window the lanes are not looked at again.
+     */
+    private void cover(LaneLayout lay, float wl, float wr) {
+        boolean all = true;
+        for (int l = 0; l < Line.COUNT; l++) {
+            if (!zonePosed[l]) continue;
+            zoneFull[l] = chainCovers(lay, l, wl, wr);
+            all &= zoneFull[l];
+        }
+        int cells = COVER_CELLS;
+        float h = (wr - wl) / cells;
+        if (all || !(h > 0f)) return;
+        for (int l = 0; l < Line.COUNT; l++) {
+            if (!zonePosed[l] || zoneFull[l]) continue;
+            java.util.Arrays.fill(coverFar[l], -1);
+            java.util.Arrays.fill(coverNear[l], -1);
+        }
+        float inv = 1f / h;
+        for (int i = 0, n = lay.count(); i < n; i++) {
+            float cl = lay.columnLeft(i), cw = lay.columnWidth(i), cr = cl + cw;
+            if (!(cw > 0f) || !(cr >= wl) || !(cl < wr)) continue;
+            boolean framed = space != null && space.laneFrame(i) >= 0;
+            if (!framed && lay.lift(i, Line.LOWER) == 0f && lay.lift(i, Line.UPPER) == 0f) continue;
+            // the cell it begins in (one beginning left of the window: the first)
+            int s = 0;
+            if (cl > wl) {
+                s = Math.max(0, Math.min(cells - 1, (int) ((cl - wl) * inv)));
+                while (s > 0 && cellEdge(wl, wr, h, s) > cl) s--;
+                while (s + 1 < cells && cellEdge(wl, wr, h, s + 1) <= cl) s++;
+            }
+            boolean out = cr >= cellEdge(wl, wr, h, s + 1);
+            for (int l = 0; l < Line.COUNT; l++) {
+                if (!zonePosed[l] || zoneFull[l] || !framed && lay.lift(i, Line.of(l)) == 0f) continue;
+                if (coverFar[l][s] < 0 || cr > coverFarR[l][s]) {
+                    coverFar[l][s] = i;
+                    coverFarL[l][s] = cl;
+                    coverFarR[l][s] = cr;
+                }
+                if (out && (coverNear[l][s] < 0 || cl < coverNearL[l][s])) {
+                    coverNear[l][s] = i;
+                    coverNearL[l][s] = cl;
+                    coverNearR[l][s] = cr;
+                }
+            }
+        }
+        for (int l = 0; l < Line.COUNT; l++) {
+            if (!zonePosed[l] || zoneFull[l]) continue;
+            int[] far = coverFar[l], near = coverNear[l];
+            float[] farL = coverFarL[l], farR = coverFarR[l], nearL = coverNearL[l], nearR = coverNearR[l];
+            float reach = wl, bestR = Float.NEGATIVE_INFINITY;
+            int best = -1, c = 0, links = 0;
+            boolean full = false;
+            while (true) {
+                // the cell the chain has got to; the columns beginning in the cells left of it all begin left of there
+                while (c + 1 < cells && cellEdge(wl, wr, h, c + 1) <= reach) {
+                    if (far[c] >= 0 && farR[c] > bestR) {
+                        bestR = farR[c];
+                        best = far[c];
+                    }
+                    c++;
+                }
+                int pick = best;
+                float pickR = bestR;
+                if (far[c] >= 0 && farL[c] <= reach && farR[c] > pickR) {
+                    pick = far[c];
+                    pickR = farR[c];
+                }
+                if (near[c] >= 0 && nearL[c] <= reach && nearR[c] > pickR) {
+                    pick = near[c];
+                    pickR = nearR[c];
+                }
+                if (pick < 0 || !(pickR > reach)) break; // nothing begins at or left of there and goes on
+                if (links == coverChain[l].length) coverChain[l] = java.util.Arrays.copyOf(coverChain[l], 2 * links);
+                coverChain[l][links++] = pick;
+                reach = pickR;
+                if (reach >= wr) {
+                    full = true;
+                    break;
+                }
+            }
+            coverChainN[l] = full ? links : 0;
+            zoneFull[l] = full;
+        }
+    }
+
+    /** @return true while the columns {@link #cover} chained for line l last time still cover the window */
+    private boolean chainCovers(LaneLayout lay, int l, float wl, float wr) {
+        int n = coverChainN[l];
+        Line line = Line.of(l);
+        float reach = wl;
+        for (int k = 0; k < n; k++) {
+            int i = coverChain[l][k];
+            if (i >= lay.count()) return false;
+            float cl = lay.columnLeft(i), cw = lay.columnWidth(i), cr = cl + cw;
+            if (!(cw > 0f) || !posed(lay, i, line) || !(cl <= reach) || !(cr > reach)) return false;
+            reach = cr;
+            if (reach >= wr) return true;
+        }
+        return false;
+    }
+
+    /** @return x of edge j of the cells {@link #cover} cuts the window from wl to wr into, each h wide */
+    private static float cellEdge(float wl, float wr, float h, int j) {
+        return j >= COVER_CELLS ? wr : wl + j * h;
+    }
 
     /**
      * The zone hint of the line at y across the window; in 3D not over a sea outside the lanes (Kelvin 2026-11-08
@@ -503,42 +929,22 @@ final class FieldRenderer {
     private void zoneAcross(GameEngine e, float wl, float wr, float y, Line line, Color c, float a) {
         Chart chart = e.chart();
         LaneLayout lay = e.layout();
-        boolean posed = false; // a lane with lines or a turn of its own (Kelvin 2026-11-08 23:10): its zone is its own
-        for (int i = 0; lay.moving() && i < lay.count(); i++) posed |= posed(lay, i, line);
         boolean seas = space != null && chart != null && !chart.seas().isEmpty();
+        if (!zoneMade) zoneCuts(e, wl, wr, seas);
+        int li = line.ordinal();
+        // a lane with lines or a turn of its own (Kelvin 2026-11-08 23:10): its zone is its own
+        boolean posed = zonePosed[li];
         if (!seas && !posed) {
             zoneQuads(wl, wr - wl, y, Field.zoneHalf(), c, a);
             return;
         }
         float beat = lay.beat();
-        int n = 0;
-        cuts = put(cuts, n++, wl);
-        cuts = put(cuts, n++, wr);
-        for (int j = 0; seas && j < chart.seas().size(); j++) {
-            Sea s = chart.seas().get(j);
-            cuts = put(cuts, n++, lay.freeX(s.xMin(beat)));
-            cuts = put(cuts, n++, lay.freeX(s.xMax(beat)));
-        }
-        for (int i = 0; i < lay.count(); i++) {
-            cuts = put(cuts, n++, lay.columnLeft(i));
-            cuts = put(cuts, n++, lay.columnLeft(i) + lay.columnWidth(i));
-        }
-        java.util.Arrays.sort(cuts, 0, n);
-        // the posed columns' edges, sorted: a piece's middle lies in one when more have begun than ended left of it
-        // (one sweep instead of every column for every piece: 1079 lanes made that a million steps per line)
-        int np = 0;
-        for (int i = 0; posed && i < lay.count(); i++) {
-            float cw = lay.columnWidth(i);
-            if (!posed(lay, i, line) || !(cw > 0f)) continue;
-            ownL = put(ownL, np, lay.columnLeft(i));
-            ownR = put(ownR, np++, lay.columnLeft(i) + cw);
-        }
-        java.util.Arrays.sort(ownL, 0, np);
-        java.util.Arrays.sort(ownR, 0, np);
+        int n = zoneFull[li] ? 0 : zoneN, np = zoneNp[li]; // no piece where the posed columns cover the window
+        float[] cut = zoneCut, ol = zoneOl[li], or = zoneOr[li];
         int begun = 0, ended = 0;
         float shown = lanesShown(e);
         for (int k = 0; k + 1 < n; k++) {
-            float p = Math.max(wl, cuts[k]), q = Math.min(wr, cuts[k + 1]);
+            float p = Math.max(wl, cut[k]), q = Math.min(wr, cut[k + 1]);
             if (!(q > p)) continue;
             float m = 0.5f * (p + q), sea = 0f, col = 0f, left = 0f, right = 0f;
             for (int j = 0; seas && j < chart.seas().size(); j++) {     // the seas over this piece
@@ -546,8 +952,8 @@ final class FieldRenderer {
                 float l = lay.freeX(s.xMin(beat)), r = lay.freeX(s.xMax(beat));
                 if (m > l && m < r) sea = Math.max(sea, s.shownAt(beat));
             }
-            while (begun < np && ownL[begun] < m) begun++;
-            while (ended < np && ownR[ended] < m) ended++;
+            while (begun < np && ol[begun] < m) begun++;
+            while (ended < np && or[ended] < m) ended++;
             if (begun > ended) continue;                                 // drawn with its lane below
             for (int i = 0; i < lay.count() && sea > 0f; i++) {          // and a lane's column there keeps it
                 if (!lay.active(i)) continue;
@@ -561,7 +967,16 @@ final class FieldRenderer {
             if (a * f > 0.001f) zoneQuads(p, q - p, y, Field.zoneHalf(), c, a * f);
         }
         float shownK = lanesShown(e);
-        for (int i = 0; posed && i < lay.count(); i++) {
+        LaneMesh gpu = posed ? gpu(lay) : null;
+        if (gpu != null) { // every posed lane's zone, in one draw with the other line's (drawUnder)
+            gpu.zone(draw.batch(), draw.atlasTexture(), space.combined(), y, li, Field.zoneHalf(), c, a, shownK,
+                whiteU(), whiteV());
+            noted = gpu;
+            return;
+        }
+        int[] seen = seen(lay);
+        for (int q = 0, cnt = seenN; posed && q < cnt; q++) {
+            int i = seen != null ? seen[q] : q;
             float cw = lay.columnWidth(i);
             float op = lay.opacity(i) * shownK;
             if (!posed(lay, i, line) || !lay.active(i) || !(cw > 0f) || op * a <= 0.001f || hidden(i)) continue;
@@ -643,9 +1058,24 @@ final class FieldRenderer {
             boolean gapped = lay.separate() && shown > 0.5f;
             if (rippling(li, now)) {
                 if (!gapped) rippleCore(li, wl, wr, yc, half, c, now);
-                for (int i = 0; gapped && i < lay.count(); i++) {
+                LaneMesh gpu = gapped ? gpu(lay) : null;
+                if (gpu != null) { // the lanes no ripple reaches in one draw: their pieces are level
+                    float[] rx = gpu.ripples();
+                    for (int k = 0; k < MAX_RIPPLES; k++) {
+                        float t = now - ripT[li][k];
+                        rx[k] = t >= 0f && t < RIPPLE_SEC ? ripX[li][k] : LaneMesh.NO_RIPPLE;
+                    }
+                    gpu.piece(draw.batch(), draw.atlasTexture(), space.combined(), true, yc, li, 2f * half, c, c,
+                        0.95f, 0.002f, rx, whiteU(), whiteV(), whiteU(), whiteV());
+                    noted = gpu;
+                }
+                int[] seen = seen(lay);
+                for (int q = 0, cnt = seenN; gapped && q < cnt; q++) {
+                    int i = seen != null ? seen[q] : q;
                     float cl = lay.columnLeft(i);
-                    if (lay.active(i) && lay.columnWidth(i) > 0f && lay.lineOpacity(i) > 0.002f && !hidden(i)) {
+                    if (gpu != null && level(li, cl, cl + lay.columnWidth(i), now)) continue;
+                    if (lay.active(i) && lay.columnWidth(i) > 0f && lay.lineOpacity(i) > 0.002f && !hidden(i)
+                        && !faint(lay, i, 2f * half, 0.95f * lay.lineOpacity(i))) {
                         columnPose(lay, i);
                         lineC.set(c).a *= lay.lineOpacity(i);
                         rippleCore(li, cl, cl + lay.columnWidth(i), cy(yc, line), half, lineC, now);
@@ -653,16 +1083,26 @@ final class FieldRenderer {
                 }
                 columnEnd();
             } else {
-                across(lay, true, yc, line, 2f * half, c, 0.95f, shown);
+                across(lay, true, yc, line, 2f * half, c, 0.95f, shown, true);
             }
             // ticks
-            for (int i = 0; i < lay.count(); i++) {
+            LaneMesh fine = gpu(lay);
+            if (fine != null) { // at every column's edges, both lines' in one draw after the cores
+                fine.tick(draw.batch(), draw.atlasTexture(), space.combined(), y, li, introT, mid, shown, Theme.INK1,
+                    core);
+                noted = fine;
+                continue;
+            }
+            int[] seen = seen(lay);
+            for (int q = 0, cnt = seenN; q < cnt; q++) {
+                int i = seen != null ? seen[q] : q;
                 if (!lay.active(i)) continue;
                 if (lay.separate()) { // at the column edges
                     float k = tickK(introT, Math.abs(i - mid));
                     float op = lay.opacity(i) * shown;
                     float cl = lay.columnLeft(i);
-                    if (k > 0f && op > 0.01f && lay.columnWidth(i) > 0f && !hidden(i)) {
+                    if (k > 0f && op > 0.01f && lay.columnWidth(i) > 0f && !hidden(i)
+                        && !faint(lay, i, 2f, TICK_A * op)) {
                         columnPose(lay, i);
                         float ty = cy(y, line) - 10f * k;
                         draw.rect(cl - 1f, ty, 2f, 20f * k, Theme.INK1, TICK_A * op);
@@ -685,25 +1125,52 @@ final class FieldRenderer {
             }
             columnEnd();
         }
+        drawNoted();
     }
 
     /**
      * Draws a {@code glow_v} sprite (or a rect when {@code rect}) {@code h} tall centred on the line at y across the
      * window, or on gapped lanes ({@link LaneLayout#gap()}) once over each column, as much as the lanes are
      * {@code shown}; the rest across the window, so laneless time joins the line up again.
+     *
+     * @param hold true to leave the columns' pieces noted when the GPU places them, for the caller's
+     *             {@link #drawNoted} to draw with the other line's in one draw
      */
-    private void across(LaneLayout lay, boolean rect, float y, Line line, float h, Color c, float a, float shown) {
+    private void across(LaneLayout lay, boolean rect, float y, Line line, float h, Color c, float a, float shown,
+                        boolean hold) {
         float g = lay.separate() ? MathUtils.clamp(shown, 0f, 1f) : 0f;
         if (g < 1f) piece(rect, lay.windowLeft(), lay.windowRight(), y, h, c, a * (1f - g));
-        for (int i = 0; g > 0f && i < lay.count(); i++) {
-            if (!lay.active(i) || lay.columnWidth(i) <= 0f || hidden(i)) continue;
+        LaneMesh gpu = g > 0f ? gpu(lay) : null;
+        if (gpu != null) { // every column's piece in one draw
+            gpu.piece(draw.batch(), draw.atlasTexture(), space.combined(), rect, y, line.ordinal(), h, c, Theme.MINE,
+                a * g, rect ? core : draw.glowV());
+            noted = gpu;
+            if (!hold) drawNoted();
+            return;
+        }
+        int[] seen = seen(lay);
+        for (int q = 0, cnt = seenN; g > 0f && q < cnt; q++) {
+            int i = seen != null ? seen[q] : q;
+            if (!lay.active(i) || lay.columnWidth(i) <= 0f) continue;
+            // a wholly transparent piece (a hidden lane's) adds nothing to the picture: not drawn, and whether its
+            // lane is in view is not worked out (Kelvin 2026-11-20, weaker devices)
+            float pa = a * g * lay.lineOpacity(i);
+            if (pa == 0f || hidden(i) || faint(lay, i, h, rect ? pa : 0.5f * pa)) continue;
             float l = lay.columnLeft(i);
             columnPose(lay, i);
             float k = lay.mine(i);
             Color pc = k > 0f ? mineC.set(c).lerp(Theme.MINE, k) : c;
-            piece(rect, l, l + lay.columnWidth(i), cy(y, line), h, pc, a * g * lay.lineOpacity(i));
+            piece(rect, l, l + lay.columnWidth(i), cy(y, line), h, pc, pa);
         }
         columnEnd();
+    }
+
+    /**
+     * @return true while lane segment j's LOST or mine flash runs at {@code now} (as {@link #drawAdditive} draws it)
+     */
+    private boolean lit(int j, float now) {
+        float ft = now - flashT[j];
+        return ft >= 0f && ft < (flashMine[j] ? MINE_FLASH_SEC : LOST_FLASH_SEC);
     }
 
     private void piece(boolean rect, float l, float r, float y, float h, Color c, float a) {
@@ -737,6 +1204,20 @@ final class FieldRenderer {
             float t = now - ripT[l][k];
             if (t < 0f || t >= RIPPLE_SEC) continue;
             if (!((lo - ripX[l][k]) / 120f > 4f) && !((hi - ripX[l][k]) / 120f < -4f)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * @return true when no running ripple of line l lies within {@link LaneMesh#RIPPLE_REACH} of the span from
+     *         {@code x0} to {@code x1} ({@code x0} ≤ {@code x1}): the GPU draws that lane's piece of the line level
+     *         ({@link LaneMesh#piece}, which works this out the same way, so each lane is drawn once)
+     */
+    private boolean level(int l, float x0, float x1, float now) {
+        for (int k = 0; k < MAX_RIPPLES; k++) {
+            float t = now - ripT[l][k];
+            if (t < 0f || t >= RIPPLE_SEC) continue;
+            if (!(x0 - ripX[l][k] > LaneMesh.RIPPLE_REACH) && !(x1 - ripX[l][k] < -LaneMesh.RIPPLE_REACH)) return false;
         }
         return true;
     }
@@ -805,16 +1286,19 @@ final class FieldRenderer {
         float tier = combo >= 100 ? 1.3f : combo >= 50 ? 1.15f : 1f;
         float shown = lanesShown(e);
         float shimmer = 0.04f * MathUtils.sin(now * MathUtils.PI2 * 2f);
+        if (now < glowNow) java.util.Arrays.fill(glowing, -1L);
+        glowNow = now;
         for (int li = 0; li < Line.COUNT; li++) {
             Line line = Line.of(li);
             float y = e.lineY(line);
             Color c = lineColor(line);
-            across(lay, false, y, line, 48f * tier, c, 0.18f + 0.10f * beatPulse, shown);
+            // the first line's glow waits for the block's next piece: adding lights is the same in any order
+            across(lay, false, y, line, 48f * tier, c, 0.18f + 0.10f * beatPulse, shown, li == 0);
             float sw = swellEnvelope(li, now);
             if (sw > 0.002f && swellC[li] != null) {
                 float ys = y + (line == Line.UPPER ? -1f : 1f) * SWELL_LIFT * sw;
                 across(lay, false, ys, line, 48f * (1f + 0.5f * sw), swellC[li], SWELL_GLOW_A * sw * swellK[li],
-                    shown);
+                    shown, false);
             }
             // window flash (missed TIDE)
             float wt = now - winFlashT[li];
@@ -822,40 +1306,57 @@ final class FieldRenderer {
             if (wt >= 0f && wt < wdur) {
                 Color fc = winFlashMine[li] ? Theme.MINE : Theme.LOST;
                 float a = (winFlashMine[li] ? 0.45f : 0.40f) * (1f - wt / wdur);
-                across(lay, false, y, line, 40f, fc, a, shown);
-                across(lay, true, y, line, 4f, fc, a, shown);
+                across(lay, false, y, line, 40f, fc, a, shown, true);
+                across(lay, true, y, line, 4f, fc, a, shown, false);
             }
-            for (int i = 0; shown > 0.002f && i < lay.count(); i++) {
-                if (!lay.active(i)) continue;
-                int j = idx(line, i);
-                boolean gapped = lay.separate();
-                if (gapped && hidden(i)) continue;
-                columnPose(lay, i); // its column's lines, depth and turn (Kelvin 2026-11-07 22:54, 11-08 23:10)
-                float lx = gapped ? lay.columnLeft(i) : lay.left(i);
-                float lw = gapped ? lay.columnWidth(i) : lay.width(i);
-                float ly = cy(y, line);
-                float op = lay.opacity(i) * shown;
-                float ap = approachA[j];
-                if (ap > 0.002f) {
-                    Color ac = approachMine[j] ? Theme.MINE : c;
-                    draw.sprite(draw.glowV(), lx + lw * 0.5f, ly, lw, 40f, ac, ap * op);
-                    draw.rect(lx, ly - 2f, lw, 4f, ac, ap * 0.8f * op);
-                }
-                float ft = now - flashT[j];
-                float fdur = flashMine[j] ? MINE_FLASH_SEC : LOST_FLASH_SEC;
-                if (ft >= 0f && ft < fdur) {
-                    Color fc = flashMine[j] ? Theme.MINE : Theme.LOST;
-                    float a = (flashMine[j] ? 0.45f : 0.40f) * (1f - ft / fdur) * shown;
-                    draw.sprite(draw.glowV(), lx + lw * 0.5f, ly, lw, 40f, fc, a);
-                    draw.rect(lx, ly - 2f, lw, 4f, fc, a);
-                }
-                float lv = level[j];
-                if (lv > 0.002f && op > 0.01f) {
-                    float a = (holding[j] ? 0.28f + shimmer : 0.20f) * lv * op;
-                    Color cc = c;
-                    batch.setColor(cc.r, cc.g, cc.b, a);
-                    if (line == Line.UPPER) batch.draw(glowDown, lx, ly - COLUMN_H, lw, COLUMN_H);
-                    else batch.draw(glowUp, lx, ly, lw, COLUMN_H);
+            // the lane segments listed as having something of their own ({@code glowing}), in order
+            int from = li * lanes, to = shown > 0.002f ? from + lay.count() : from;
+            for (int wi = from >>> 6; to > from && wi <= to - 1 >>> 6; wi++) {
+                long bits = glowing[wi];
+                if (wi == from >>> 6) bits &= -1L << from;
+                if (wi == to >>> 6) bits &= (1L << to) - 1L;
+                while (bits != 0L) {
+                    int j = (wi << 6) + Long.numberOfTrailingZeros(bits);
+                    bits &= bits - 1L;
+                    int i = j - from;
+                    float ap = approachA[j];
+                    float lv = level[j];
+                    float ft = now - flashT[j];
+                    float fdur = flashMine[j] ? MINE_FLASH_SEC : LOST_FLASH_SEC;
+                    boolean flashing = ft >= 0f && ft < fdur;
+                    if (!(ap > 0.002f) && !flashing && !(lv > 0.002f)) {
+                        // nothing there now: off the list, unless a flash of its is yet to come (the clock set back)
+                        if (!(ft < 0f)) glowing[wi] &= ~(1L << j);
+                        continue;
+                    }
+                    if (!lay.active(i)) continue;
+                    float op = lay.opacity(i) * shown;
+                    // no approach glow, flash or column glow on it: nothing to pose it for
+                    if (!(ap > 0.002f) && !flashing && !(lv > 0.002f && op > 0.01f)) continue;
+                    boolean gapped = lay.separate();
+                    if (gapped && hidden(i)) continue;
+                    columnPose(lay, i); // its column's lines, depth and turn (Kelvin 2026-11-07 22:54, 11-08 23:10)
+                    float lx = gapped ? lay.columnLeft(i) : lay.left(i);
+                    float lw = gapped ? lay.columnWidth(i) : lay.width(i);
+                    float ly = cy(y, line);
+                    if (ap > 0.002f) {
+                        Color ac = approachMine[j] ? Theme.MINE : c;
+                        draw.sprite(draw.glowV(), lx + lw * 0.5f, ly, lw, 40f, ac, ap * op);
+                        draw.rect(lx, ly - 2f, lw, 4f, ac, ap * 0.8f * op);
+                    }
+                    if (flashing) {
+                        Color fc = flashMine[j] ? Theme.MINE : Theme.LOST;
+                        float a = (flashMine[j] ? 0.45f : 0.40f) * (1f - ft / fdur) * shown;
+                        draw.sprite(draw.glowV(), lx + lw * 0.5f, ly, lw, 40f, fc, a);
+                        draw.rect(lx, ly - 2f, lw, 4f, fc, a);
+                    }
+                    if (lv > 0.002f && op > 0.01f) {
+                        float a = (holding[j] ? 0.28f + shimmer : 0.20f) * lv * op;
+                        Color cc = c;
+                        batch.setColor(cc.r, cc.g, cc.b, a);
+                        if (line == Line.UPPER) batch.draw(glowDown, lx, ly - COLUMN_H, lw, COLUMN_H);
+                        else batch.draw(glowUp, lx, ly, lw, COLUMN_H);
+                    }
                 }
             }
             columnEnd();
@@ -868,6 +1369,7 @@ final class FieldRenderer {
                     0.8f * (1f - t / BEAD_SEC));
             }
         }
+        drawNoted();
         batch.setColor(Color.WHITE);
     }
 }

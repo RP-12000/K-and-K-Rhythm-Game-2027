@@ -37,6 +37,11 @@ public class HitMixer implements HitOutput {
     public static final float SONG_START_MS = 100f;
     /** A song segment fades in and out over this long (ms). */
     public static final float FADE_MS = 5f;
+    /**
+     * The song is mixed this much below its own level, so hit sounds keep room on top of a loud passage instead of
+     * being squashed by the soft knee (Kelvin 2026-11-21: drop hits went weak in some sections under autoplay).
+     */
+    private static final float SONG_HEADROOM = 0.7f;
     /** Above this level the mixed stream is rounded off softly instead of clipping hard (of full scale). */
     private static final float SOFT_KNEE = 0.89f * 32767f;
 
@@ -337,7 +342,7 @@ public class HitMixer implements HitOutput {
         float dv = (vol1 - vol0) / frames;
         for (long fr = from; fr < to; fr++) {
             long sf = sSong + (fr - sStream);
-            float g = vol0 + dv * (fr - first);
+            float g = (vol0 + dv * (fr - first)) * SONG_HEADROOM;
             long in = fr - sStream;
             if (in < fadeFrames) g *= (float) in / fadeFrames;
             if (sEnd != Long.MAX_VALUE && sEnd - fr < fadeFrames) g *= (float) (sEnd - fr) / fadeFrames;

@@ -154,6 +154,8 @@ public final class Note {
     private Fn opacity7;
     private Fn[] laneOpacity7;
     private Group7.Pose[] laneGroups7;
+    /** A chart format v7 key's thickness {@code t} ({@link #setThickness7}, chart version 2.3), or null: as before. */
+    private Fn thickness7;
     /**
      * A space key's lane at its judgement beat ({@link LaneLayout#freezeSpaceKeys}; null for other keys): reference
      * units, {@link LaneLayout#FROZEN_COUNT} floats.
@@ -438,7 +440,7 @@ public final class Note {
         return Float.isNaN(v) || Float.isInfinite(v) || v == 0f ? 0f : v; // also folds −0 into +0
     }
 
-    private static List<NoteTrail> visibleTrails(List<NoteTrail> in) {
+    static List<NoteTrail> visibleTrails(List<NoteTrail> in) {
         if (in == null || in.isEmpty()) return Collections.emptyList();
         List<NoteTrail> out = new ArrayList<>(in.size());
         for (NoteTrail t : in) {
@@ -447,7 +449,7 @@ public final class Note {
         return out.isEmpty() ? Collections.<NoteTrail>emptyList() : Collections.unmodifiableList(out);
     }
 
-    private static List<NoteGlitch> sortedGlitches(List<NoteGlitch> in) {
+    static List<NoteGlitch> sortedGlitches(List<NoteGlitch> in) {
         if (in == null || in.isEmpty()) return Collections.emptyList();
         List<NoteGlitch> out = new ArrayList<>(in.size());
         for (NoteGlitch g : in) {
@@ -458,7 +460,7 @@ public final class Note {
         return Collections.unmodifiableList(out);
     }
 
-    private static List<NoteDistortion> sortedDistortions(List<NoteDistortion> in) {
+    static List<NoteDistortion> sortedDistortions(List<NoteDistortion> in) {
         if (in == null || in.isEmpty()) return Collections.emptyList();
         List<NoteDistortion> out = new ArrayList<>(in.size());
         for (NoteDistortion d : in) {
@@ -961,6 +963,19 @@ public final class Note {
         opacity7 = key;
         laneOpacity7 = lanes != null && lanes.length > 0 ? lanes : null;
         laneGroups7 = laneOpacity7 != null ? groups : null;
+    }
+
+    /** Gives a chart format v7 key its thickness {@code t} ({@link Key7#t}; kept, not copied). */
+    void setThickness7(Fn t) {
+        thickness7 = t;
+    }
+
+    /**
+     * @return its thickness along its path at {@code beat} in reference units ({@link Key7#t}, chart version 2.3, at
+     *         least 0), or {@code def} for a key without one
+     */
+    public float thicknessAt(float beat, float def) {
+        return thickness7 == null ? def : Math.max(0f, thickness7.at(beat));
     }
 
     /** @return the opacity the note is drawn with at {@code beat}: {@link #shownOpacity} of {@link #opacityAt}. */

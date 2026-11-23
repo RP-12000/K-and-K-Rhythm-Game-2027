@@ -83,6 +83,8 @@ public final class AudioService implements Disposable {
     private Sound hitEcho;
     private Sound holdEnd;
     private Sound mine;
+    private Sound hitDrag;
+    private Sound hitTide;
     /** The platform's own hit sound output (Android 8.0+), or null: hit sounds then go through {@link Sound}. */
     private HitOutput hitOut;
     private MusicOutput musicOut;
@@ -90,6 +92,8 @@ public final class AudioService implements Disposable {
     private int hitEchoId = -1;
     private int holdEndId = -1;
     private int mineId = -1;
+    private int hitDragId = -1;
+    private int hitTideId = -1;
 
     private boolean appPaused;
 
@@ -320,11 +324,15 @@ public final class AudioService implements Disposable {
             hitEcho = loadSound("hit_echo");
             holdEnd = loadSound("hold_end");
             mine = loadSound("mine");
+            hitDrag = loadSound("hit_drag");
+            hitTide = loadSound("hit_tide");
             if (hitOut != null) {
                 hitId = loadPcm("hit");
                 hitEchoId = loadPcm("hit_echo");
                 holdEndId = loadPcm("hold_end");
                 mineId = loadPcm("mine");
+                hitDragId = loadPcm("hit_drag");
+                hitTideId = loadPcm("hit_tide");
             }
             primeHit();
         }
@@ -342,6 +350,8 @@ public final class AudioService implements Disposable {
         if (hitEcho != null) hitEcho.play(0f);
         if (holdEnd != null) holdEnd.play(0f);
         if (mine != null) mine.play(0f);
+        if (hitDrag != null) hitDrag.play(0f);
+        if (hitTide != null) hitTide.play(0f);
     }
 
     /**
@@ -393,6 +403,27 @@ public final class AudioService implements Disposable {
             id = hitEchoId;
         }
         play(s, id, atNanos);
+    }
+
+    /**
+     * Plays a DRAG's hit sound so it is heard at {@code atNanos}: the optional {@code Sounds/hit_drag.(wav|ogg)}
+     * (Kelvin 2026-11-21), else the RESONANCE hit sound.
+     */
+    public void playDrag(long atNanos) {
+        hitSound();
+        if (hitDrag == null && hitDragId < 0) playHit(Judgement.RESONANCE, atNanos);
+        else play(hitDrag, hitDragId, atNanos);
+    }
+
+    /**
+     * Plays the hit sound of a judged TIDE (浪花) note: the optional {@code Sounds/hit_tide.(wav|ogg)}
+     * (Kelvin 2026-11-21), else the hit sound for {@code j}.
+     */
+    public void playTide(Judgement j, long atNanos) {
+        hitSound();
+        if (j == Judgement.LOST) return;
+        if (hitTide == null && hitTideId < 0) playHit(j, atNanos);
+        else play(hitTide, hitTideId, atNanos);
     }
 
     /** Drops timed hit sounds that have not started (the run paused). */
@@ -518,7 +549,9 @@ public final class AudioService implements Disposable {
         if (hitEcho != null) hitEcho.dispose();
         if (holdEnd != null) holdEnd.dispose();
         if (mine != null) mine.dispose();
-        hit = hitEcho = holdEnd = mine = null;
+        if (hitDrag != null) hitDrag.dispose();
+        if (hitTide != null) hitTide.dispose();
+        hit = hitEcho = holdEnd = mine = hitDrag = hitTide = null;
         hitLoaded = false;
     }
 

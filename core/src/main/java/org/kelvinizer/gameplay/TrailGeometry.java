@@ -66,7 +66,10 @@ public final class TrailGeometry {
     public float windowLeft;
     /** Window right of the moment (TIDE bar). */
     public float windowRight;
-    /** The layout the copy was placed with (lane spans of the moment; for TIDE diamonds). */
+    /**
+     * The layout the copy was placed with (lane spans of the moment; for TIDE diamonds). For a key on a lane only
+     * that lane may be as at the moment ({@link #layoutFor}).
+     */
     public LaneLayout layout;
 
     private final LaneLayout past = new LaneLayout();
@@ -74,6 +77,8 @@ public final class TrailGeometry {
     private JudgementLine lines = JudgementLine.defaults();
     private boolean staticLayout = true;
     private float pastBeat = Float.NaN;
+    /** The lane {@link #past} was brought to {@link #pastBeat} for alone ({@link #layoutFor}); −1: all of it. */
+    private int pastLane = -1;
     private float shift;
 
     /** Prepares a chart (load time). */
@@ -81,6 +86,7 @@ public final class TrailGeometry {
         lines = chart.lineEvents();
         past.setLanes(chart);
         pastBeat = Float.NaN;
+        pastLane = -1;
         staticLayout = lines.laneScaleEvents().isEmpty() && lines.cameraFrameEvents().isEmpty();
         Lane[] lanes = chart.lanes();
         for (int i = 0; i < lanes.length && staticLayout; i++) {
@@ -128,9 +134,29 @@ public final class TrailGeometry {
     public LaneLayout layoutAt(float s, LaneLayout frame) {
         if (staticLayout && frame != null) return frame;
         if (frame != null) past.setKeyScale(frame.keyScale()); // copies at the live keys' size
-        if (s != pastBeat) {
+        if (s != pastBeat || pastLane >= 0) {
             past.update(s, Field.x(LaneLayout.VIEW_LEFT), Field.x(LaneLayout.VIEW_RIGHT), Field.kx());
             pastBeat = s;
+            pastLane = -1;
+        }
+        return past;
+    }
+
+    /**
+     * {@link #layoutAt} for what key {@code n} reads of it (Kelvin 2026-11-20, weaker devices: My Soul Deep's 7 693
+     * lanes were all worked out again for every copy): where the scratch layout can bring one lane to a moment alone
+     * ({@link LaneLayout#ownLane}) only n's lane and the layout's own are as at {@code s}, the other lanes are not;
+     * else the whole {@link #layoutAt}.
+     */
+    public LaneLayout layoutFor(Note n, float s, LaneLayout frame) {
+        if (staticLayout && frame != null) return frame;
+        int i = past.ownLane(n);
+        if (i < 0) return layoutAt(s, frame);
+        if (frame != null) past.setKeyScale(frame.keyScale()); // copies at the live keys' size
+        if (s != pastBeat || pastLane >= 0 && pastLane != i) {
+            past.updateLane(s, Field.x(LaneLayout.VIEW_LEFT), Field.x(LaneLayout.VIEW_RIGHT), Field.kx(), i);
+            pastBeat = s;
+            pastLane = i;
         }
         return past;
     }
@@ -154,7 +180,7 @@ public final class TrailGeometry {
         boolean level = mode == NoteTrail.Mode.LEVEL;
         float posS = distance(n, s);
         if (hidden(posS)) return false;
-        LaneLayout lay = layoutAt(s, frame);
+        LaneLayout lay = layoutFor(n, s, frame);
         layout = lay;
         windowLeft = lay.windowLeft();
         windowRight = lay.windowRight();

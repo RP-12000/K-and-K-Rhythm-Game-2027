@@ -156,6 +156,15 @@ public class Main extends Game implements KkServices {
     private ChartLoad load;
     /** A parse started ahead of {@link #startGameplay} by {@link #prefetchChart} (null when none). */
     private Prefetch prefetch;
+    /**
+     * The chart of the last run and its file as it was when read ({@link #stamp}): a run of the same chart again takes
+     * it instead of parsing the file again (Kelvin 2026-11-20 「autoplay播放了一遍以后就不能再播放了」: My Soul Deep is so
+     * large that parsing it a second time, while the gameplay screen still held the first, ran out of memory on a
+     * phone; the engine and the renderers reset themselves for a chart they are given again). The loader thread reads
+     * them.
+     */
+    private volatile Chart keptChart;
+    private volatile String keptStamp;
     /** Profile whose diver settings {@link #applySettings()} last pushed (detects profile switches). */
     private Profile appliedProfile;
     private ExecutorService loader;
@@ -522,6 +531,25 @@ public class Main extends Game implements KkServices {
         loaderThread().execute(prefetch);
     }
 
+    /**
+     * @return what tells (song, diff)'s chart file from any other and from itself changed (its path, length and
+     *         time), or null when it cannot be told; loader thread (an asset's length may take a read)
+     */
+    private static String stamp(SongMeta song, Difficulty diff) {
+        try {
+            FileHandle f = song != null && diff != null ? song.chartFile(diff) : null;
+            return f == null ? null : f.type() + ":" + f.path() + ":" + f.length() + ":" + f.lastModified();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** @return (song, diff)'s chart: the last run's when its file is as it was ({@code stamp}), else parsed */
+    private Chart chartOf(SongMeta song, Difficulty diff, String stamp) throws java.io.IOException {
+        Chart k = keptChart;
+        return k != null && stamp != null && stamp.equals(keptStamp) ? k : library.loadChart(song, diff);
+    }
+
     /** Hands out the prefetched parse of (song, diff) once, or null; any other prefetch is dropped. */
     private Prefetch claimPrefetch(SongMeta song, Difficulty diff, boolean tutorial) {
         Prefetch p = prefetch;
@@ -587,6 +615,7 @@ public class Main extends Game implements KkServices {
         final long startedNanos = System.nanoTime();
         volatile Chart chart;
         volatile Throwable error;
+        volatile String stamp;
 
         Prefetch(SongMeta song, Difficulty diff) {
             this.song = song;
@@ -596,7 +625,8 @@ public class Main extends Game implements KkServices {
         @Override
         public void run() {
             try {
-                chart = library.loadChart(song, diff);
+                stamp = stamp(song, diff);
+                chart = chartOf(song, diff, stamp);
                 prepareWash(song, chart);
             } catch (Throwable e) {
                 error = e;
@@ -629,6 +659,8 @@ public class Main extends Game implements KkServices {
         Prefetch source;
         volatile Chart chart;
         volatile Throwable error;
+        /** The chart file as it was when {@link #chart} was read ({@link #stamp}); null for the tutorial. */
+        volatile String stamp;
 
         /** Worker part: parse (or take the prefetched parse), then hop back to the GL thread. */
         final Runnable parse = new Runnable() {
@@ -639,8 +671,10 @@ public class Main extends Game implements KkServices {
                     if (p != null) {
                         chart = p.chart;
                         error = p.error;
+                        stamp = p.stamp;
                     } else {
-                        chart = tutorial ? library.loadTutorialChart() : library.loadChart(song, diff);
+                        if (!tutorial) stamp = stamp(song, diff);
+                        chart = tutorial ? library.loadTutorialChart() : chartOf(song, diff, stamp);
                         prepareWash(song, chart);
                     }
                 } catch (Throwable e) {
@@ -700,6 +734,10 @@ public class Main extends Game implements KkServices {
                     prepareFonts(target);
                     target.begin(c, song, diff, autoplay);
                     pendingScreen = target;
+                    if (!tutorial) { // the gameplay screen holds it until its next run anyway
+                        keptChart = c;
+                        keptStamp = stamp;
+                    }
                 } catch (RuntimeException e) {
                     error = e;
                 }

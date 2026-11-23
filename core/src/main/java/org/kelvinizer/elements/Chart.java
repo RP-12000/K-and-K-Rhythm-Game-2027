@@ -109,6 +109,10 @@ public final class Chart {
     private Veil[] curtains = NO_VEILS;
     private float[] laneless = NO_RANGES;
     private float[] fullScreen = NO_RANGES;
+    /** The full-screen judging time the game shows no hint for ({@link #setFullScreenUnseen}), merged pairs. */
+    private float[] unseenScreen = NO_RANGES;
+    /** {@link #fullScreen} and {@link #unseenScreen} merged into one: what {@link #fullScreenAt} answers from. */
+    private float[] screenTime = NO_RANGES;
     private List<Events> viewYaw = Collections.emptyList();
     private List<Events> viewPitch = Collections.emptyList();
     private List<Events> viewFov = Collections.emptyList();
@@ -752,6 +756,19 @@ public final class Chart {
      */
     public void setFullScreen(List<float[]> ranges) {
         fullScreen = merged(ranges);
+        screenTime = both(fullScreen, unseenScreen);
+    }
+
+    /**
+     * Sets the unseen full-screen judging time (隐形全屏判定, chart version 2.5; Kelvin 2026-11-22 22:29:
+     * 「这个参数只有在编辑器里能看到，游戏内没有提示。这也是作为进一步放宽判定，避免有些轨道点不到之类的，区间性设置」):
+     * beat ranges that judge as those of {@link #setFullScreen} do, while the game draws no hint for them. They are
+     * kept apart from the shown ranges ({@link #fullScreenRanges}), the only ones the hint is drawn from; the chart
+     * editor alone shows them.
+     */
+    public void setFullScreenUnseen(List<float[]> ranges) {
+        unseenScreen = merged(ranges);
+        screenTime = both(fullScreen, unseenScreen);
     }
 
     /**
@@ -815,6 +832,42 @@ public final class Chart {
     /** @return the veils and curtains of a chart format v7 chart (never null; empty for other charts) */
     public List<Volume7> volumes7() { return volumes7; }
 
+    /**
+     * 谱面是不是一个立体场景：镜头离开正对的位置，或者有轨道、组转出了屏幕所在的平面。这样的谱面在各种比例的屏幕上都保持原比例，
+     * 不拉伸（Kelvin 2026-11-20 「我要从4：3到20：9之间的屏幕比例都尽可能适配」）；只在屏幕平面里摆放、转动的谱面照旧拉伸铺满。
+     *
+     * @return true when the chart is a scene in space rather than lanes on the screen's plane: its camera leaves the
+     *         straight view, or a lane or the group it is in is turned out of that plane (a fall into depth, a normal
+     *         off the view's axis, a turn about x or y). The playfield then keeps its proportions on every screen
+     *         instead of being stretched to fill it ({@code Field.fit(worldW, worldH, true)}), which would shear
+     *         what is turned. A turn within the plane alone leaves the chart stretched as before.
+     */
+    public boolean spatial() {
+        if (!viewYaw.isEmpty() || !viewPitch.isEmpty()) return true;
+        if (camera7 != null && (camera7.written(0) || camera7.written(1))) return true;
+        for (Lane l : lanes) {
+            if (l == null) continue;
+            if (l.group7() != null && l.group7().turns()) return true;
+            Channels s = l.space();
+            if (s == null) continue;
+            if (s.keys() == Channels.LANE7) {
+                for (int c : SPATIAL7) if (leaves(s, c)) return true;
+            } else if (s.keys() == Channels.LANE) {
+                if (leaves(s, Channels.FALL_Z)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** A v7 lane's channels that turn it out of the screen's plane ({@link #spatial}). */
+    private static final int[] SPATIAL7 = {Channels.U_Z, Channels.N_X, Channels.N_Y, Channels.R_X, Channels.R_Y};
+
+    /** @return true when channel c of {@code s} is ever other than 0 (not written: 0) */
+    private static boolean leaves(Channels s, int c) {
+        float b = s.base(c);
+        return !s.events(c).isEmpty() || b != 0f && !Float.isNaN(b);
+    }
+
     /** @return true when the chart moves its view ({@link #setView}) */
     public boolean hasView() {
         return !viewYaw.isEmpty() || !viewPitch.isEmpty() || !viewFov.isEmpty() || !viewDist.isEmpty();
@@ -861,16 +914,32 @@ public final class Chart {
         return Math.max(0f, Events.calculateValue(lowerExtendEvents, beat, lowerExtend));
     }
 
-    /** @return the full-screen judging time as merged ascending pairs (as {@link #lanelessRanges}) */
+    /**
+     * @return the full-screen judging time the game shows a hint for, as merged ascending pairs (as
+     *         {@link #lanelessRanges}); the unseen time is not in it
+     */
     public float[] fullScreenRanges() { return fullScreen; }
 
-    /** @return true when a key judged at {@code beat} takes a press anywhere ({@link #setFullScreen}) */
+    /**
+     * @return true when a key judged at {@code beat} takes a press anywhere ({@link #setFullScreen} or
+     *         {@link #setFullScreenUnseen})
+     */
     public boolean fullScreenAt(float beat) {
-        for (int i = 0; i < fullScreen.length; i += 2) {
-            if (beat < fullScreen[i]) return false;
-            if (beat < fullScreen[i + 1]) return true;
+        for (int i = 0; i < screenTime.length; i += 2) {
+            if (beat < screenTime[i]) return false;
+            if (beat < screenTime[i + 1]) return true;
         }
         return false;
+    }
+
+    /** @return the merged pairs of {@code a} and those of {@code b}, merged into one such array */
+    private static float[] both(float[] a, float[] b) {
+        if (a.length == 0) return b;
+        if (b.length == 0) return a;
+        List<float[]> all = new ArrayList<>();
+        for (int i = 0; i < a.length; i += 2) all.add(new float[] {a[i], a[i + 1]});
+        for (int i = 0; i < b.length; i += 2) all.add(new float[] {b[i], b[i + 1]});
+        return merged(all);
     }
 
     /** @return {@code ranges} without empty, inverted or NaN ones, sorted and merged into pairs from, to, … */

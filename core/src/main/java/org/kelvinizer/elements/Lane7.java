@@ -1,5 +1,8 @@
 package org.kelvinizer.elements;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 谱面格式 v7 的轨道：只有下落向量朝向 u、法向量 n、旋转 R、原点 v、底面大小 a、天面高度 S、天面延申 s、底面高度 F、底面延申 f、透明度 o、轨道本身的透明度 l 和水雷 m。
  *
@@ -30,6 +33,8 @@ package org.kelvinizer.elements;
  *       (Kelvin 2026-11-12 「红色轨道只是强制严判轨道」, {@link ChartV7Runtime}). Left at 0 it is not written. Wave and
  *       tide mines stay keys of their own.</li>
  * </ul>
+ * Its afterimages, glitches and distortions ({@link #trails}, Kelvin 2026-11-23 「直接做轨道的glitch和残影和distortion」)
+ * are written as a key's ({@link Key7#trails}) and show on what the lane itself draws, not on its keys.
  * Nothing else: a lane shows up or goes away by its functions (for example {@code w} from 0, or {@code o}).
  */
 public final class Lane7 {
@@ -60,6 +65,16 @@ public final class Lane7 {
     public final Fn l = new Fn(1f);
     /** Mine (default 0: none): above 0 a red lane, whose keys can only be RESONANCE ({@link Note#fromLane}). */
     public final Fn m = new Fn(0f);
+    /**
+     * Afterimage trails, as a key's {@code trails}, always placed as the lane was ({@link NoteTrail.Mode#PATH}: a lane
+     * has no level mode); like {@link #glitches} and {@link #distortions}, none by default. They show on the lane's
+     * own drawing (its column, faces, edges and judgement faces), not on its keys; judging does not change.
+     */
+    public List<NoteTrail> trails = new ArrayList<>();
+    /** Glitch segments, as a key's {@code glitches}. */
+    public List<NoteGlitch> glitches = new ArrayList<>();
+    /** Distortion segments, as a key's {@code distortions}. */
+    public List<NoteDistortion> distortions = new ArrayList<>();
 
     /** @param x the origin's x (its constant) */
     public Lane7(int id, float x) {

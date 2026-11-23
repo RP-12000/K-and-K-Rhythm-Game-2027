@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.SequenceInputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -172,8 +173,15 @@ public final class ChartMapper {
      */
     private static Chart parse(InputStream in, String source, SongInfo song, String level, boolean v7)
         throws IOException {
-        byte[] bytes = readAll(in);
-        if (ChartFormatV7.isV7(bytes)) return parseV7(bytes, source, song, level);
+        // a chart of format 7 is read as it comes in (Kelvin 2026-11-21 「轨道上限15000+150万事件」: such a file is some
+        // 80 MB, held whole beside what is read from it): its format stands at its head
+        byte[] head = new byte[HEAD];
+        int had = 0;
+        for (int n; had < HEAD && (n = in.read(head, had, HEAD - had)) > 0; ) had += n;
+        InputStream all = new SequenceInputStream(new ByteArrayInputStream(head, 0, had), in);
+        if (ChartFormatV7.formatAtHead(head, had) >= ChartFormatV7.FORMAT) return parseV7(all, source, song, level);
+        byte[] bytes = readAll(all);
+        if (ChartFormatV7.isV7(bytes)) return parseV7(new ByteArrayInputStream(bytes), source, song, level);
         RawChart raw;
         if (ChartFormatV5.isV5(FACTORY, bytes)) {
             try (JsonParser p = FACTORY.createParser(bytes)) {
@@ -196,8 +204,8 @@ public final class ChartMapper {
      * A chart of format 7 (Kelvin 2026-11-09 18:44, {@link ChartFormatV7}): its song values from {@code song.json}
      * ({@code song}) as for format 5, its level from its file name.
      */
-    private static Chart parseV7(byte[] bytes, String source, SongInfo song, String level) throws IOException {
-        Chart7 c7 = ChartFormatV7.read(new ByteArrayInputStream(bytes));
+    private static Chart parseV7(InputStream in, String source, SongInfo song, String level) throws IOException {
+        Chart7 c7 = ChartFormatV7.read(in);
         RawChart raw = new RawChart();
         raw.formatVersion = raw.readerFormat = ChartFormatV7.FORMAT;
         raw.lanes = new ArrayList<>(); // none: the song values only
@@ -206,11 +214,14 @@ public final class ChartMapper {
         raw.charter = c7.charter;
         raw.chartConstant = c7.constant;
         try {
-            return ChartV7Runtime.build(c7, build(raw, source));
+            return ChartV7Runtime.build(c7, build(raw, source), true); // read for this alone
         } catch (IllegalArgumentException e) {
             throw new IOException(source + ": " + e.getMessage(), e);
         }
     }
+
+    /** How much of a chart file is read to tell its format before the rest ({@link ChartFormatV7#formatAtHead}). */
+    private static final int HEAD = 1 << 12;
 
     private static byte[] readAll(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 16);

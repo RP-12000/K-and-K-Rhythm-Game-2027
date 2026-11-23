@@ -1,5 +1,6 @@
 package org.kelvinizer.elements;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.kelvinizer.Params;
@@ -136,6 +137,15 @@ public final class LaneLayout {
     private boolean[] free = new boolean[0];
     /** True for a lane turned from falling straight down this frame ({@link #turned}). */
     private boolean[] turns = new boolean[0];
+    /**
+     * What {@link #move} wants of each lane's pose, kept beside the poses so that a frame's pass over the lanes reads
+     * none of them (Kelvin 2026-11-22 「即便发热也要达到至少45帧」: with 15 000 lanes that pass read every pose the
+     * hands had just written): its origin's x ({@code poseX}), and in {@code poseBits} whether it turns or sizes its
+     * lane (bit 0) and whether it takes it out of the flat picture at all (bit 1). Set where a pose is made
+     * ({@link #posing}).
+     */
+    private float[] poseX = new float[0];
+    private byte[] poseBits = new byte[0];
     /** True when some lane has a pose of its own ({@link Lane#space()}). */
     private boolean moving;
     /** True when some lane is placed apart from the row: lanes may then overlap or swap places. */
@@ -148,6 +158,99 @@ public final class LaneLayout {
     private boolean posed;
     /** A lane's axes, worked out turning it with its group ({@link #pose7}). */
     private final float[] axesTmp = new float[9];
+    /**
+     * 不变的轨道不重算（低端设备，Kelvin 2026-11-20；My Soul Deep 有 7692 条轨道，每一拍大多数都不动）：每条 v7 轨道记下
+     * 「这一段拍子里它什么都不变」（{@link Lane#still}），拍子还在这段里时宽度、透明度、红色和位置朝向都用上次算好的。
+     *
+     * <p>Lanes that hold still are not worked out again: for each v7 lane the open range of beats
+     * ({@code stillLo}, {@code stillHi}; NaN: none) in which nothing of it changes ({@link Lane#still}), found when
+     * {@link #arrange} works it out; while the beat stays inside, its weight, opacity and red are those worked out
+     * then. A lane found changing is not looked into again while the beat stays in {@code busyLo ≤ beat < busyHi}.
+     * Its pose and its turn are kept likewise for the range they were made in ({@code poseLo}, {@code poseHi}), while
+     * the chart's lines are where they were then ({@code poseU}, {@code poseL}).
+     *
+     * <p>只在动位置的轨道（Kelvin 2026-11-21，低端设备；My Soul Deep 有 2 700 条轨道同时在飘，宽度、透明度、红色都不变）：
+     * 这三样另记一段不变的拍子（{@link Lane#stillLook}），拍子还在这段里就不重算。
+     * A lane that only moves keeps its weight, opacity and red: the range of beats in which those three hold
+     * ({@code lookLo}, {@code lookHi}; {@link Lane#stillLook}), and while one of them changes the range it is not
+     * looked into again ({@code lookBusyLo ≤ beat < lookBusyHi}).
+     */
+    private float[] stillLo = new float[0], stillHi = new float[0], busyLo = new float[0], busyHi = new float[0],
+        poseLo = new float[0], poseHi = new float[0], poseU = new float[0], poseL = new float[0],
+        lookLo = new float[0], lookHi = new float[0], lookBusyLo = new float[0], lookBusyHi = new float[0];
+    /**
+     * 只被组带着动的轨道（Kelvin 2026-11-22 04:37 「是否能够把一起动的轨道组处理成一个几何物件」）：轨道自己的函数不变的那段拍子里，
+     * 记下它在组里的样子，每帧只把组的位置、转向、大小套上去，不再读它自己的函数。
+     * A v7 lane that only its groups move (or the chart's lines): the open range of beats in which its own channels
+     * ({@link Lane#space()}) hold still ({@code ownLo}, {@code ownHi}; NaN: not known to), with what {@link #pose7}
+     * made of them before its group ({@link #LOCAL} floats a lane in {@code local}: its box's middle, its fall, its
+     * facing, half its lines' distance, and the up and depth axes that fall and facing come to, NaN until a group
+     * turns it: {@link #turnWith}), so the lane is posed again from these alone ({@link #place7}). While one of its
+     * channels changes the range is not looked into again ({@code ownBusyLo ≤ beat < ownBusyHi}).
+     */
+    private float[] ownLo = new float[0], ownHi = new float[0], ownBusyLo = new float[0], ownBusyHi = new float[0],
+        local = new float[0];
+    private static final int LOCAL = 16;
+    /**
+     * True when every lane is placed by itself (a chart format v7 chart's lanes, each where its origin is, each its
+     * own width): {@link #updateLane} can bring one lane to a beat without the others.
+     */
+    private boolean apart;
+    /** The lines' lane scale at the last update ({@link JudgementLine#laneScaleAt}; 1 without lines). */
+    private float laneScale = 1f;
+    private final float[] spanTmp = new float[2];
+    /**
+     * 可以分给几个线程算的轨道（{@link Crew}，Kelvin 2026-11-21 「最多同时移动5000轨道」）：v7 轨道只读写自己的东西，
+     * 它的组这一拍的变换和透明度先在这边算好（{@link #groups}）。
+     *
+     * <p>The lanes a helper thread may work out: a v7 lane reads and writes nothing but its own (its channels, its
+     * functions and its slots here) and reads what its groups are at the beat, which is worked out here before the
+     * lanes are shared out ({@link #groups}).
+     */
+    private boolean[] handed = new boolean[0];
+    /**
+     * Each lane's channels ({@link Lane#space()}) and group ({@link Lane#group7()}), which a lane keeps for good:
+     * here so that a frame's pass over the lanes does not go through each {@link Lane} for them.
+     */
+    private Channels[] spaces = new Channels[0];
+    private Group7.Pose[] laneGroups = new Group7.Pose[0];
+    /** How many lanes are {@link #handed}: from {@link #WIDE} on an update shares them out among the hands. */
+    private int handedCount;
+    /** The groups the lanes are in, each once ({@link #groupCount} of them). */
+    private Group7.Pose[] groups = new Group7.Pose[0];
+    private int groupCount;
+    /** The fewest {@link #handed} lanes that are shared out, and how many lanes go in one block. */
+    private static final int WIDE = 1024, BLOCK = 64;
+    /**
+     * What {@link #posing} did with each lane in a shared-out update: 0 no pose of its own, 1 kept, 2 made anew,
+     * 3 made anew with its fall and facing as they were.
+     */
+    private byte[] poseHow = new byte[0];
+    /** Each hand's own {@link #spanTmp} and {@link #axesTmp}. */
+    private final float[][] spanOf = new float[Crew.HANDS][2], axesOf = new float[Crew.HANDS][9];
+    /** The beat of the update being shared out and the chart's lines then. */
+    private float jobBeat, jobUpper, jobLower;
+    private final Crew.Job laneJob = new Crew.Job() {
+        @Override
+        public void run(int from, int to, int hand) {
+            float b = jobBeat, upper = jobUpper, lower = jobLower;
+            float[] span = spanOf[hand], axes = axesOf[hand];
+            for (int i = from; i < to; i++) {
+                if (handed[i]) lane(i, b, upper, lower, span, axes);
+            }
+        }
+    };
+    /**
+     * Each lane's pose's count ({@code poseStamp}: one more for each pose made of it, {@link #posing}, so that the
+     * hands count their own lanes') and that of the pose its kept axes ({@code axesKept}, nine floats a lane,
+     * {@link #axes}) were worked out from. {@code stamp} is where the lanes began to count ({@link #setLanes(Lane[])}):
+     * 2³² above the time before, so that no lane comes by a count it had.
+     */
+    private long stamp;
+    private long[] poseStamp = new long[0], axesStamp = new long[0];
+    /** Counts what may lay the lanes out anew ({@link #generation}). */
+    private long generation;
+    private float[] axesKept = new float[0];
 
     /** Creates an empty layout (no lanes); call {@link #setLanes} first. */
     public LaneLayout() {
@@ -169,11 +272,14 @@ public final class LaneLayout {
      */
     public void setLanes(Chart chart) {
         setLanes(chart.lanes());
+        generation++;
         tiled = chart.unlimitedLanes();
         lines = chart.lineEvents();
         // each lane its own width (Kelvin 2026-11-08 02:48)
         float own = chart.laneWidth();
         unit = tiled ? 0f : own / Lane.DEFAULT_WIDTH;
+        apart = !tiled && unit > 0f && count > 0;
+        for (int i = 0; apart && i < count; i++) apart = lanes[i].isV7();
         if (tiled) {
             // the screen over the narrowest pattern, so the bound holds at every beat
             float p = Lane.DEFAULT_WIDTH * Math.min(1f, lines.laneScaleMin());
@@ -195,6 +301,7 @@ public final class LaneLayout {
      * @throws IllegalArgumentException when a lane is null or the ids are not strictly ascending
      */
     public void setLanes(Lane[] lanes) {
+        generation++;
         int n = lanes != null ? lanes.length : 0;
         for (int i = 0; i < n; i++) {
             if (lanes[i] == null) throw new IllegalArgumentException("null lane at " + i);
@@ -214,18 +321,55 @@ public final class LaneLayout {
             poses = new float[n * POSE];
             free = new boolean[n];
             turns = new boolean[n];
+            poseX = new float[n];
+            poseBits = new byte[n];
+            stillLo = new float[n];
+            stillHi = new float[n];
+            busyLo = new float[n];
+            busyHi = new float[n];
+            poseLo = new float[n];
+            poseHi = new float[n];
+            poseU = new float[n];
+            poseL = new float[n];
+            lookLo = new float[n];
+            lookHi = new float[n];
+            lookBusyLo = new float[n];
+            lookBusyHi = new float[n];
+            ownLo = new float[n];
+            ownHi = new float[n];
+            ownBusyLo = new float[n];
+            ownBusyHi = new float[n];
+            local = new float[n * LOCAL];
+            poseStamp = new long[n];
+            axesStamp = new long[n];
+            axesKept = new float[n * 9];
+            handed = new boolean[n];
+            poseHow = new byte[n];
+            spaces = new Channels[n];
+            laneGroups = new Group7.Pose[n];
         }
         for (int i = 0; i < this.lanes.length; i++) {
             this.lanes[i] = i < n ? lanes[i] : null;
+            spaces[i] = i < n ? lanes[i].space() : null;
+            laneGroups[i] = i < n ? lanes[i].group7() : null;
         }
         count = n;
         tiled = false;
         unit = 0f;
         lines = null;
         patternLanes = 0;
-        moving = shifted = turning = posed = v7 = false;
+        moving = shifted = turning = posed = v7 = apart = false;
+        handedCount = groupCount = 0;
+        Group7.Pose before = null;
+        stamp = (stamp | 0xFFFFFFFFL) + 1L; // the lanes count their poses from here: above any count one had
         for (int i = 0; i < n; i++) {
             ids[i] = lanes[i].id();
+            handed[i] = lanes[i].isV7();
+            if (handed[i]) handedCount++;
+            Group7.Pose in = lanes[i].group7();
+            if (in != null && in != before) group(in);
+            before = in;
+            poseHow[i] = 0;
             weights[i] = 0f;
             lefts[i] = 0f;
             widths[i] = 0f;
@@ -233,6 +377,14 @@ public final class LaneLayout {
             mines[i] = 0f;
             plain(poses, i * POSE);
             turns[i] = false;
+            poseX[i] = 0f;
+            poseBits[i] = 0;
+            stillLo[i] = stillHi[i] = busyLo[i] = busyHi[i] = poseLo[i] = poseHi[i] = Float.NaN;
+            lookLo[i] = lookHi[i] = lookBusyLo[i] = lookBusyHi[i] = Float.NaN;
+            ownLo[i] = ownHi[i] = ownBusyLo[i] = ownBusyHi[i] = Float.NaN;
+            poseU[i] = poseL[i] = Float.NaN;
+            poseStamp[i] = stamp;
+            axesStamp[i] = 0;
             Channels c = lanes[i].space();
             moving |= c != null;
             // a v7 lane is always where its origin is (Kelvin 2026-11-09 18:44)
@@ -244,6 +396,16 @@ public final class LaneLayout {
         }
         patternLanes = Math.max(1, patternLanes);
         windowLeft = windowRight = fieldLeft = fieldRight = totalWeight = 0f;
+        for (int j = groupCount; j < groups.length; j++) groups[j] = null;
+    }
+
+    /** Adds {@code g} to {@link #groups} unless it is there. */
+    private void group(Group7.Pose g) {
+        for (int j = 0; j < groupCount; j++) {
+            if (groups[j] == g) return;
+        }
+        if (groupCount == groups.length) groups = Arrays.copyOf(groups, Math.max(4, 2 * groupCount));
+        groups[groupCount++] = g;
     }
 
     /** Same as {@link #setLanes(Lane[])} for a list. */
@@ -267,30 +429,174 @@ public final class LaneLayout {
      *               passes a stretched screen (the gameplay field)
      */
     public void update(float beat, float left, float right, float xScale) {
-        arrange(beat, left, right, xScale);
+        generation++;
+        boolean shared = handedCount >= WIDE && Crew.HANDS > 1 && beat == beat;
+        if (shared) share(beat);
+        arrange(beat, left, right, xScale, shared);
         turning = posed = false;
-        if (moving) move(beat);
+        if (moving) move(beat, shared);
+    }
+
+    /**
+     * A shared-out {@link #update}'s lanes: each lane's {@link #weigh} and, with poses, its {@link #posing}, the
+     * {@link #handed} ones among the hands ({@link Crew}), the others here. A lane's are its own and the groups are
+     * asked here first, so that the hands only read them ({@link Group7.Pose} keeps the beat asked last); so they
+     * come out as they do one lane after the other. What goes over the lanes in order (the row) is left to
+     * {@link #arrange}, and where a lane placed by its origin's x comes to lie to {@link #move}.
+     */
+    private void share(float beat) {
+        jobBeat = beat;
+        jobUpper = lines != null ? lines.upperAt(beat) : JudgementLine.DEFAULT_UPPER;
+        jobLower = lines != null ? lines.lowerAt(beat) : JudgementLine.DEFAULT_LOWER;
+        for (int j = 0; j < groupCount; j++) {
+            groups[j].at(beat);
+            groups[j].opacityAt(beat);
+        }
+        Crew.shared().run(laneJob, count, BLOCK);
+        for (int i = 0; handedCount < count && i < count; i++) {
+            if (!handed[i]) lane(i, beat, jobUpper, jobLower, spanTmp, axesTmp);
+        }
+    }
+
+    /** Lane i's part of a shared-out update, with a hand's own {@code span} and {@code axes} to work in. */
+    private void lane(int i, float beat, float upper, float lower, float[] span, float[] axes) {
+        weigh(i, beat, span);
+        if (moving) poseHow[i] = posing(i, beat, upper, lower, axes);
+    }
+
+    /**
+     * 只把一条轨道算到 beat：残影的每一份副本只看它的键自己的那条轨道（Kelvin 2026-11-20，低端设备；My Soul Deep 的
+     * 7 693 条轨道以前每份副本都整个重算一遍，一帧十几到二十几遍）。
+     *
+     * <p>{@link #update} for the readers of one lane: lane {@code i} (its span, opacity, red, pose and turn) and the
+     * layout's own ({@link #beat}, {@link #windowLeft}, {@link #freeX}, the TIDE pattern …) are as {@link #update}
+     * leaves them; the other lanes stay as they were, and so do {@link #totalWeight}, {@link #fieldLeft},
+     * {@link #fieldRight}, {@link #turning} and {@link #posed}. Only where every lane is placed by itself
+     * ({@link #ownLane}; the lanes' widths, each finite, taken to add up to a finite sum as they do in any chart);
+     * else, or for no such lane, the whole {@link #update}.
+     */
+    public void updateLane(float beat, float left, float right, float xScale, int i) {
+        generation++;
+        if (!apart || i < 0 || i >= count) {
+            update(beat, left, right, xScale);
+            return;
+        }
+        frame(beat, left, right, xScale);
+        patternWidth = (windowRight - windowLeft) / patternLanes;
+        patternOrigin = windowLeft;
+        float k = unit * laneScale * unitX;
+        widths[i] = k * weigh(i, beat, spanTmp);
+        float upper = lines != null ? lines.upperAt(beat) : JudgementLine.DEFAULT_UPPER;
+        float lower = lines != null ? lines.lowerAt(beat) : JudgementLine.DEFAULT_LOWER;
+        poseLane(i, beat, upper, lower);
+        lefts[i] = freeX(poses[i * POSE + P_X]) - widths[i] * 0.5f;
+    }
+
+    /**
+     * @return the one lane key {@code n} reads of this layout, when the layout can be brought to a beat for that
+     *         lane alone ({@link #updateLane}): every lane placed by itself and the key on a lane (not between two,
+     *         not with its own x, not a TIDE); else −1
+     */
+    public int ownLane(Note n) {
+        if (!apart || !n.type().inLane() || n.laneless() || n.between()) return -1;
+        int i = n.laneIndex();
+        return i >= 0 && i < count ? i : -1;
     }
 
     /**
      * The lanes' poses this frame (Kelvin 2026-11-08 23:42, {@link Lane#space()}): a lane placed by its origin's x
-     * centred there (at the lane scale), the rest into {@link #poses}.
+     * centred there (at the lane scale), the rest into {@link #poses}. {@code shared}: {@link #share} has made them.
      */
-    private void move(float beat) {
-        float upper = lines != null ? lines.upperAt(beat) : JudgementLine.DEFAULT_UPPER;
-        float lower = lines != null ? lines.lowerAt(beat) : JudgementLine.DEFAULT_LOWER;
+    private void move(float beat, boolean shared) {
+        float upper = shared ? jobUpper : lines != null ? lines.upperAt(beat) : JudgementLine.DEFAULT_UPPER;
+        float lower = shared ? jobLower : lines != null ? lines.lowerAt(beat) : JudgementLine.DEFAULT_LOWER;
+        int bits = 0;
         for (int i = 0; i < count; i++) {
-            Channels c = lanes[i].space();
-            if (c == null) continue;
-            int o = i * POSE;
-            if (c.keys() == Channels.LANE7) pose7(c, lanes[i].group7(), beat, upper, lower, poses, o, axesTmp);
-            else pose(c, beat, upper, lower, poses, o);
-            if (free[i]) lefts[i] = freeX(poses[o + P_X]) - widths[i] * 0.5f;
-            turns[i] = turned(poses, o);
-            boolean sized = poses[o + P_K] != 1f;
-            turning |= turns[i] || sized;
-            posed |= turns[i] || sized || poses[o + P_LIFT_G] != 0f || poses[o + P_LIFT_S] != 0f;
+            // shared: share() has made them, and this goes over what is kept beside the poses, reading none
+            if ((shared ? poseHow[i] : posing(i, beat, upper, lower, axesTmp)) == 0) continue;
+            if (free[i]) lefts[i] = freeX(poseX[i]) - widths[i] * 0.5f;
+            bits |= poseBits[i];
         }
+        turning |= (bits & 1) != 0;
+        posed |= (bits & 2) != 0;
+    }
+
+    /**
+     * Lane i's pose and turn at {@code beat}, the chart's lines at {@code upper} and {@code lower} then; a lane still
+     * since its pose was made, the lines where they were then, keeps them as they are.
+     *
+     * @return false for a lane without a pose of its own ({@link Lane#space()})
+     */
+    private boolean poseLane(int i, float beat, float upper, float lower) {
+        return posing(i, beat, upper, lower, axesTmp) != 0;
+    }
+
+    /**
+     * Counts lane i's pose as made anew ({@code how} as {@link #posing} gave it): with its fall and facing as they
+     * were (3), the axes kept from the pose before are this one's too ({@link #axes}: they come of those alone).
+     */
+    private void stamped(int i, byte how) {
+        long was = poseStamp[i], now = was + 1L;
+        poseStamp[i] = now;
+        if (how == 3 && axesStamp[i] == was) axesStamp[i] = now;
+    }
+
+    /**
+     * {@link #poseLane}, working in {@code axes} (nine floats): a pose made anew is counted ({@link #stamped}) and
+     * what {@link #move} wants of it noted beside it ({@code poseX}, {@code poseBits}).
+     *
+     * @return 0 for a lane without a pose of its own, 1 for one kept as it is, 2 for one made anew, 3 for one made
+     *         anew that falls and faces as it did
+     */
+    private byte posing(int i, float beat, float upper, float lower, float[] axes) {
+        if (upper == poseU[i] && lower == poseL[i] && beat > poseLo[i] && beat < poseHi[i]) return 1;
+        Channels c = spaces[i];
+        if (c == null) return 0;
+        int o = i * POSE;
+        float[] p = poses;
+        int f0 = Float.floatToRawIntBits(p[o + P_FX]), f1 = Float.floatToRawIntBits(p[o + P_FY]);
+        int f2 = Float.floatToRawIntBits(p[o + P_FZ]), n0 = Float.floatToRawIntBits(p[o + P_NX]);
+        int n1 = Float.floatToRawIntBits(p[o + P_NY]), n2 = Float.floatToRawIntBits(p[o + P_NZ]);
+        if (!handed[i]) {
+            pose(c, beat, upper, lower, p, o);
+        } else if (beat > ownLo[i] && beat < ownHi[i]) { // its own channels as they were: its group, the lines
+            float[] q = local;
+            int k = i * LOCAL;
+            for (int r = 0; r < 3; r++) {
+                p[o + P_FX + r] = q[k + 3 + r];
+                p[o + P_NX + r] = q[k + 6 + r];
+            }
+            place7(laneGroups[i], beat, upper, lower, p, o, axes, q[k], q[k + 1], q[k + 2], q[k + 9], q, k);
+        } else {
+            pose7(c, laneGroups[i], beat, upper, lower, p, o, axes, local, i * LOCAL);
+            ownLo[i] = ownHi[i] = Float.NaN;
+            if (!(beat >= ownBusyLo[i] && beat < ownBusyHi[i])) {
+                axes[0] = Float.NEGATIVE_INFINITY; // a range of beats to narrow
+                axes[1] = Float.POSITIVE_INFINITY;
+                float until = c.still(beat, axes);
+                if (until == Float.NEGATIVE_INFINITY) {
+                    ownLo[i] = axes[0];
+                    ownHi[i] = axes[1];
+                } else {
+                    ownBusyLo[i] = beat;
+                    ownBusyHi[i] = until;
+                }
+            }
+        }
+        turns[i] = turned(p, o);
+        boolean sized = turns[i] || p[o + P_K] != 1f;
+        poseX[i] = p[o + P_X];
+        poseBits[i] = (byte) ((sized ? 1 : 0) | (sized || p[o + P_LIFT_G] != 0f || p[o + P_LIFT_S] != 0f ? 2 : 0));
+        poseLo[i] = stillLo[i];
+        poseHi[i] = stillHi[i];
+        poseU[i] = upper;
+        poseL[i] = lower;
+        boolean same = f0 == Float.floatToRawIntBits(p[o + P_FX]) && f1 == Float.floatToRawIntBits(p[o + P_FY])
+            && f2 == Float.floatToRawIntBits(p[o + P_FZ]) && n0 == Float.floatToRawIntBits(p[o + P_NX])
+            && n1 == Float.floatToRawIntBits(p[o + P_NY]) && n2 == Float.floatToRawIntBits(p[o + P_NZ]);
+        byte how = same ? (byte) 3 : (byte) 2;
+        stamped(i, how);
+        return how;
     }
 
     /** Sets the pose at {@code o} of {@code p} to a lane's without channels: as the chart's lines, falling down. */
@@ -351,10 +657,13 @@ public final class LaneLayout {
      * where the group takes it, it turns with the group and is drawn at the group's size about its box's middle
      * ({@link #P_K}).
      *
-     * @param a nine floats to work in
+     * @param a    nine floats to work in
+     * @param keep what its own channels come to before its group, {@link #LOCAL} floats from {@code ko}: its box's
+     *             middle, its fall, its facing, half its lines' distance and its axes ({@link #place7} poses it
+     *             from them)
      */
     static void pose7(Channels c, Group7.Pose group, float beat, float upper, float lower, float[] p, int o,
-                      float[] a) {
+                      float[] a, float[] keep, int ko) {
         float fx = c.at(Channels.U_X, beat), fy = c.at(Channels.U_Y, beat), fz = c.at(Channels.U_Z, beat);
         float len = (float) Math.sqrt(fx * fx + fy * fy + fz * fz);
         if (len > 1e-6f && len < Float.POSITIVE_INFINITY) {
@@ -393,6 +702,32 @@ public final class LaneLayout {
         float y = Sea.MID_Y + finite(c.at(Channels.V_Y, beat)) - fy * mid;
         float x = finite(c.at(Channels.V_X, beat) - fx * mid);
         float z = finite(c.at(Channels.V_Z, beat) - fz * mid);
+        keep[ko] = x;
+        keep[ko + 1] = y;
+        keep[ko + 2] = z;
+        keep[ko + 9] = half;
+        keep[ko + 10] = Float.NaN; // the axes of this fall and facing: not worked out
+        for (int r = 0; r < 3; r++) {
+            keep[ko + 3 + r] = p[o + P_FX + r];
+            keep[ko + 6 + r] = p[o + P_NX + r];
+        }
+        float l = Math.abs(c.at(Channels.A_H, beat));
+        p[o + P_LEN] = l < Float.POSITIVE_INFINITY ? l : DEFAULT_LENGTH;
+        float g = c.at(Channels.GROUND_REACH, beat) / Chart.DEFAULT_EXTEND;
+        float k = c.at(Channels.SKY_REACH, beat) / Chart.DEFAULT_EXTEND;
+        p[o + P_REACH] = g > 0f && g < Float.POSITIVE_INFINITY ? g : 0f;
+        p[o + P_REACH_S] = k > 0f && k < Float.POSITIVE_INFINITY ? k : 0f;
+        place7(group, beat, upper, lower, p, o, a, x, y, z, half, keep, ko);
+    }
+
+    /**
+     * {@link #pose7} from where a lane's own channels are read: its box's middle (x, y, z), half its lines'
+     * distance, and in {@code p} its fall, its facing and its length as they are before its group ({@code keep}
+     * from {@code ko}: what {@link #pose7} kept of them). Takes it where its group does (turned and sized with it)
+     * and sets its lines and its depth.
+     */
+    private static void place7(Group7.Pose group, float beat, float upper, float lower, float[] p, int o, float[] a,
+                               float x, float y, float z, float half, float[] keep, int ko) {
         p[o + P_K] = 1f;
         if (group != null) { // where its group takes it
             Group7.Pose t = group.at(beat);
@@ -400,31 +735,31 @@ public final class LaneLayout {
             x = finite(a[0]);
             y = Sea.MID_Y + finite(a[1]);
             z = finite(a[2]);
-            if (t.turned) turnWith(t.m, p, o, a);
+            if (t.turned) turnWith(t.m, p, o, a, keep, ko + 10);
             p[o + P_K] = t.k;
         }
         p[o + P_LIFT_G] = finite(y - half - lower);
         p[o + P_LIFT_S] = finite(y + half - upper);
         p[o + P_X] = x;
-        float l = Math.abs(c.at(Channels.A_H, beat));
-        p[o + P_LEN] = l < Float.POSITIVE_INFINITY ? l : DEFAULT_LENGTH;
         p[o + P_Z] = z + 0.5f * (DEFAULT_LENGTH - p[o + P_LEN]);
-        float g = c.at(Channels.GROUND_REACH, beat) / Chart.DEFAULT_EXTEND;
-        float k = c.at(Channels.SKY_REACH, beat) / Chart.DEFAULT_EXTEND;
-        p[o + P_REACH] = g > 0f && g < Float.POSITIVE_INFINITY ? g : 0f;
-        p[o + P_REACH_S] = k > 0f && k < Float.POSITIVE_INFINITY ? k : 0f;
     }
 
     /**
      * Turns the fall and the facing of the pose at {@code o} of {@code p} by {@code m} (rows; a group's turn): its up
      * and depth axes go through m, and its fall is against the one, the normal it faces against the other, so it
-     * faces where the group turns it ({@code a}: nine floats to work in).
+     * faces where the group turns it ({@code a}: nine floats to work in). Those two axes are kept in {@code keep}
+     * from {@code ko} (six floats; the first NaN: not worked out), for the frames in which the group alone turns.
      */
-    private static void turnWith(float[] m, float[] p, int o, float[] a) {
-        turn(p[o + P_FX], p[o + P_FY], p[o + P_FZ], p[o + P_NX], p[o + P_NY], p[o + P_NZ], a);
+    private static void turnWith(float[] m, float[] p, int o, float[] a, float[] keep, int ko) {
+        if (keep[ko] != keep[ko]) { // of this fall and facing: once
+            turn(p[o + P_FX], p[o + P_FY], p[o + P_FZ], p[o + P_NX], p[o + P_NY], p[o + P_NZ], a);
+            System.arraycopy(a, 3, keep, ko, 6);
+        }
+        float ux = keep[ko], uy = keep[ko + 1], uz = keep[ko + 2];
+        float dx = keep[ko + 3], dy = keep[ko + 4], dz = keep[ko + 5];
         for (int r = 0; r < 3; r++) {
-            p[o + P_FX + r] = -(m[3 * r] * a[3] + m[3 * r + 1] * a[4] + m[3 * r + 2] * a[5]);
-            p[o + P_NX + r] = -(m[3 * r] * a[6] + m[3 * r + 1] * a[7] + m[3 * r + 2] * a[8]);
+            p[o + P_FX + r] = -(m[3 * r] * ux + m[3 * r + 1] * uy + m[3 * r + 2] * uz);
+            p[o + P_NX + r] = -(m[3 * r] * dx + m[3 * r + 1] * dy + m[3 * r + 2] * dz);
         }
     }
 
@@ -517,11 +852,15 @@ public final class LaneLayout {
         return v > Float.NEGATIVE_INFINITY && v < Float.POSITIVE_INFINITY ? v : 0f;
     }
 
-    /** {@link #update(float, float, float, float)} without the lanes' own moves. */
-    private void arrange(float beat, float left, float right, float xScale) {
+    /**
+     * The layout's own at {@code beat}, the first part of {@link #arrange}: the axis, the scales and the window
+     * ({@code left}, {@code right}; finite lanes: the camera frame).
+     */
+    private void frame(float beat, float left, float right, float xScale) {
         this.beat = beat;
         float kx = xScale > 0f && xScale < Float.POSITIVE_INFINITY ? xScale : 1f;
         float g = lines != null ? lines.laneScaleAt(beat) : 1f;
+        laneScale = g;
         axis = TILE_CENTRE + (lines != null ? lines.cameraFrameAt(beat) : 0f) * kx;
         freeAxis = axis;
         freeUnit = g * kx;
@@ -534,14 +873,68 @@ public final class LaneLayout {
         }
         windowLeft = left;
         windowRight = right;
-        float sum = 0f;
-        for (int i = 0; i < count; i++) {
-            Lane lane = lanes[i];
-            float w = lane.widthAt(beat);
+    }
+
+    /**
+     * Lane i's width weight, opacity and red at {@code beat}; a lane still round it keeps them as worked out
+     * ({@code span}: two floats to work in).
+     *
+     * @return its weight
+     */
+    private float weigh(int i, float beat, float[] span) {
+        if (beat > stillLo[i] && beat < stillHi[i]) return weights[i]; // nothing of it changes in these beats
+        boolean v7 = handed[i];
+        Lane lane = null;
+        float w;
+        if (beat > lookLo[i] && beat < lookHi[i]) {
+            w = weights[i]; // it moves, its weight, opacity and red hold in these beats
+        } else {
+            lane = lanes[i];
+            w = lane.widthAt(beat);
             weights[i] = w;
-            sum += w;
             opacities[i] = lane.opacityAt(beat);
             mines[i] = lane.mineAt(beat);
+            lookLo[i] = lookHi[i] = Float.NaN;
+            if (v7 && !(beat >= lookBusyLo[i] && beat < lookBusyHi[i])) {
+                span[0] = Float.NEGATIVE_INFINITY;
+                span[1] = Float.POSITIVE_INFINITY;
+                float changing = lane.stillLook(beat, span);
+                if (changing == Float.NEGATIVE_INFINITY) {
+                    lookLo[i] = span[0];
+                    lookHi[i] = span[1];
+                } else {
+                    lookBusyLo[i] = beat;
+                    lookBusyHi[i] = changing;
+                }
+            }
+        }
+        stillLo[i] = stillHi[i] = Float.NaN;
+        if (!v7 || beat >= busyLo[i] && beat < busyHi[i]) return w;
+        span[0] = Float.NEGATIVE_INFINITY;
+        span[1] = Float.POSITIVE_INFINITY;
+        float until = (lane != null ? lane : lanes[i]).still(beat, span);
+        if (until == Float.NEGATIVE_INFINITY) {
+            stillLo[i] = span[0];
+            stillHi[i] = span[1];
+        } else {
+            busyLo[i] = beat;
+            busyHi[i] = until;
+        }
+        return w;
+    }
+
+    /** {@link #update} without the lanes' own moves ({@code shared}: after {@link #share}). */
+    private void arrange(float beat, float left, float right, float xScale, boolean shared) {
+        frame(beat, left, right, xScale);
+        float kx = unitX;
+        float g = laneScale;
+        left = windowLeft;
+        right = windowRight;
+        float sum = 0f;
+        if (shared) {
+            for (int i = 0; i < count; i++) sum += weights[i]; // share() weighed them
+        } else {
+            for (int i = 0; i < count; i++) sum += weigh(i, beat, spanTmp);
         }
         totalWeight = sum;
         float span = right - left;
@@ -768,7 +1161,10 @@ public final class LaneLayout {
      * columns as drawn, View3D.toField). Kept across {@link #setLanes}; 1 by default (the chart editor); not positive
      * or not finite: 1.
      */
-    public void setKeyScale(float s) { keyScale = s > 0f && s < Float.POSITIVE_INFINITY ? s : 1f; }
+    public void setKeyScale(float s) {
+        keyScale = s > 0f && s < Float.POSITIVE_INFINITY ? s : 1f;
+        generation++;
+    }
 
     /** @return the player's key size ({@link #setKeyScale}), 1 by default */
     public float keyScale() { return keyScale; }
@@ -1039,10 +1435,28 @@ public final class LaneLayout {
      */
     public float scale(int i) { return poses[i * POSE + P_K]; }
 
+    /**
+     * @return a count that changes whenever lane {@code i}'s pose is made again ({@link #lift}, {@link #moveZ},
+     *         {@link #scale}, {@link #turned}, {@link #axes} …): while it stays, they are as they were
+     */
+    public long poseStamp(int i) { return poseStamp[i]; }
+
+    /**
+     * @return a count that goes up whenever the lanes may be laid out anew ({@link #update}, {@link #updateLane}, new
+     *         lanes, a key size): what was worked out from the lanes' places holds while it stays
+     */
+    public long generation() { return generation; }
+
     /** Lane {@code i}'s axes this frame into {@code out} ({@link #turn}, facing its n when it has one). */
     public void axes(int i, float[] out) {
         int o = i * POSE;
+        if (axesStamp[i] == poseStamp[i]) { // worked out from this pose already
+            System.arraycopy(axesKept, i * 9, out, 0, 9);
+            return;
+        }
         turn(poses[o + P_FX], poses[o + P_FY], poses[o + P_FZ], poses[o + P_NX], poses[o + P_NY], poses[o + P_NZ], out);
+        System.arraycopy(out, 0, axesKept, i * 9, 9);
+        axesStamp[i] = poseStamp[i];
     }
 
     /** @return true when some lane is turned or sized ({@link #scale}) this frame */

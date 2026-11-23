@@ -358,6 +358,13 @@ public final class GameEngine {
     // Streams and cursors.
     private int laneCount;
     private Note[][] laneStream = new Note[0][];
+    /**
+     * The lane streams that hold a key ({@code keyedCount} of them, in order): what a frame goes over
+     * ({@link #autoJudge}, {@link #sweep}) instead of every lane's (Kelvin 2026-11-22 「即便发热也要达到至少45帧」:
+     * a scene of 15 000 lanes has 30 000 streams, nearly all of them empty).
+     */
+    private int[] keyed = new int[0];
+    private int keyedCount;
     private int[] laneCursor = new int[0];
     private final Note[][] uniStream = new Note[Line.COUNT][];
     private final int[] uniCursor = new int[Line.COUNT];
@@ -444,6 +451,13 @@ public final class GameEngine {
     private Veil[] curtains = new Veil[0];
     /** Visual beat of the last {@link #eventGeometry} (what the player saw at the input event). */
     private float evBeat;
+    /**
+     * What {@link #inputLayout} was last brought to by {@link #eventGeometry} (false: by something else): the fingers
+     * of one touch event share its time, and the layout is worked out for the first of them only (Kelvin 2026-11-21,
+     * weaker devices: My Soul Deep's 7 693 lanes were gone through once for every finger that moved).
+     */
+    private boolean evLaid;
+    private float evLaidBeat, evLaidLeft, evLaidRight, evLaidKx;
 
     // Keys.
     private final boolean[] kDown = new boolean[GameKeys.SLOTS];
@@ -459,6 +473,8 @@ public final class GameEngine {
     private float bestLineDist;
     private Judgement lastJudgement;
     private int lastInputLane = -1;
+    /** The last touchDown / keyDown judged a TIDE (UNIVERSAL) note (its own hit sound, Kelvin 2026-11-21). */
+    private boolean lastInputTide;
     private Line lastInputLine;
     private boolean lastInputMine;
     private boolean lastInputCaught;
@@ -576,6 +592,11 @@ public final class GameEngine {
             freeStream[l] = chart.freeNotes(line);
             freeCursor[l] = 0;
         }
+        if (keyed.length < streams) keyed = new int[streams];
+        keyedCount = 0;
+        for (int k = 0; k < streams; k++) {
+            if (laneStream[k].length > 0) keyed[keyedCount++] = k;
+        }
         Note[] allMines = chart.mines();
         int blockTotal = 0, redTotal = 0;
         for (Note m : allMines) {
@@ -598,6 +619,7 @@ public final class GameEngine {
         laneMineLo = 0;
         LaneLayout.freezeSpaceKeys(chart);
         inputLayout.setLanes(chart);
+        evLaid = false;
         findHomeLanes(n);
         findShadows(n);
         int holds = Math.max(4, chart.count(NoteType.HOLD) + chart.tideStreamCount());
@@ -625,6 +647,7 @@ public final class GameEngine {
         keeper.reset(chart.totalNotes(), chart.totalMines());
         clearEvents();
         lastJudgement = null;
+        lastInputTide = false;
         lastInputLane = -1;
         lastInputLine = null;
         lastInputMine = false;
@@ -765,7 +788,16 @@ public final class GameEngine {
         float beat = (float) chart.msToBeat(judgeMs + visualOffsetMs);
         evBeat = beat;
         JudgementLine je = chart.lineEvents();
-        inputLayout.update(beat, Field.x(LaneLayout.VIEW_LEFT), Field.x(LaneLayout.VIEW_RIGHT), Field.kx());
+        float left = Field.x(LaneLayout.VIEW_LEFT), right = Field.x(LaneLayout.VIEW_RIGHT), kx = Field.kx();
+        if (!evLaid || Float.floatToRawIntBits(beat) != Float.floatToRawIntBits(evLaidBeat) || left != evLaidLeft
+            || right != evLaidRight || kx != evLaidKx) {
+            inputLayout.update(beat, left, right, kx);
+            evLaid = true;
+            evLaidBeat = beat;
+            evLaidLeft = left;
+            evLaidRight = right;
+            evLaidKx = kx;
+        }
         evLowerY = Field.y(je.lowerAt(beat));
         evUpperY = Field.y(je.upperAt(beat));
     }
@@ -775,7 +807,10 @@ public final class GameEngine {
     }
 
     private void autoJudge(double t) {
-        for (int k = 0; k < Line.COUNT * laneCount; k++) laneCursor[k] = autoStream(laneStream[k], laneCursor[k], t);
+        for (int q = 0; q < keyedCount; q++) { // a stream without keys has nothing to judge
+            int k = keyed[q];
+            laneCursor[k] = autoStream(laneStream[k], laneCursor[k], t);
+        }
         for (int l = 0; l < Line.COUNT; l++) freeCursor[l] = autoStream(freeStream[l], freeCursor[l], t);
         for (int l = 0; l < Line.COUNT; l++) {
             Note[] arr = uniStream[l];
@@ -994,7 +1029,8 @@ public final class GameEngine {
     }
 
     private void sweep(double sweepT) {
-        for (int k = 0; k < Line.COUNT * laneCount; k++) {
+        for (int q = 0; q < keyedCount; q++) { // a stream without keys has nothing to lose
+            int k = keyed[q];
             laneCursor[k] = sweepStream(laneStream[k], laneCursor[k], sweepT);
         }
         for (int l = 0; l < Line.COUNT; l++) {
@@ -1141,6 +1177,7 @@ public final class GameEngine {
         pHint[pointer] = lane;
         pHold[pointer] = -1;
         lastJudgement = null;
+        lastInputTide = false;
         lastInputLane = -1;
         lastInputLine = null;
         lastInputMine = false;
@@ -1505,6 +1542,7 @@ public final class GameEngine {
         kDown[s] = true;
         kHold[s] = -1;
         lastJudgement = null;
+        lastInputTide = false;
         Line line = GameKeys.line(s);
         int lane = kLane[s];
         lastInputLane = lane;
@@ -1724,6 +1762,7 @@ public final class GameEngine {
         Judgement j = Judgement.ofDelta(Math.abs(d));
         if (j == null) j = Judgement.ECHO; // |dt| ≤ TIER2 by construction; float rounding guard
         lastJudgement = j;
+        lastInputTide = n.type() == NoteType.UNIVERSAL;
         float ly = n.isUpper() ? evUpperY : evLowerY;
         if (n.type() == NoteType.UNIVERSAL) {
             lastInputLane = -1;
@@ -2183,6 +2222,7 @@ public final class GameEngine {
             if (!u.free()) continue;
             float b = u.judgement();
             inputLayout.update(b, LaneLayout.VIEW_LEFT, LaneLayout.VIEW_RIGHT);
+            evLaid = false;
             homeLane[i] = inputLayout.indexAtX(spot(u, inputLayout));
         }
     }
@@ -3027,6 +3067,11 @@ public final class GameEngine {
     /** @return the grade judged by the last touchDown / keyDown, or null. */
     public Judgement lastInputJudgement() {
         return lastJudgement;
+    }
+
+    /** @return true when the last touchDown / keyDown judged a TIDE (UNIVERSAL) note */
+    public boolean lastInputTide() {
+        return lastInputTide;
     }
 
     /** @return lane resolved by the last touchDown / keyDown (judged lane incl. neighbour), or −1. */

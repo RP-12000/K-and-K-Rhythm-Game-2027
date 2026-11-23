@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 把 v7 谱面（{@link Chart7}）变成游戏跑的谱面：轨道的函数原样交给轨道（两段之间保持），键的 h、H 变成它的移动和长度，镜头放在 P。
+ * 把 v7 谱面（{@link Chart7}）变成游戏跑的谱面：轨道的函数原样交给轨道（两段之间保持），键的 h、H 变成它的移动和长度，镜头放在 P；隐形全屏判定的区间原样带过去。
  *
  * <p>Builds the {@link Chart} the game plays from a chart of format v7 ({@link Chart7}, Kelvin 2026-11-09 18:44–18:45).
  * Every function holds its value between its segments and after the last one ({@link Fn}):
@@ -22,7 +22,8 @@ import java.util.Set;
  *       height, held from when it shows to its end, which ends it;</li>
  *   <li>a wave or a tide spans its lanes ({@link Note#spanCount()}); one with none left spans the field;</li>
  *   <li>the camera is at {@code P} ({@link Chart#setCamera7}), looking at the origin;</li>
- *   <li>a key's trails, glitches and distortions go to its note as they are (Kelvin 2026-11-10 02:17);</li>
+ *   <li>a key's trails, glitches and distortions go to its note as they are (Kelvin 2026-11-10 02:17), and a lane's
+ *       to its lane (Kelvin 2026-11-23, {@link Lane#setFx7});</li>
  *   <li>the veils and curtains go to the chart as they are ({@link Chart#setVolumes7}, copies);</li>
  *   <li>a lane's opacity {@code o} and its groups' fade the lane ({@link Lane#opacityAt}), a key's is its {@code o}
  *       times those ({@link Note#opacityAt}; a wave's or tide's, the most of its lanes'), copies (Kelvin 2026-11-09
@@ -30,11 +31,13 @@ import java.util.Set;
  *       the lane itself draws, not its keys;</li>
  *   <li>a lane's mine {@code m} ({@link Lane7#m}, Kelvin 2026-11-10 23:01 「这些轨道会变红」) reddens it
  *       ({@link Lane#mineAt}), and each stretch where it is above 0 becomes a red stretch on each of its two faces
+ *       that has a key ({@link #keyedLanes}: one on a face without any cuts nothing)
  *       ({@link Note#fromLane}: a LANE MINE in form, never drawn, in no sync group and no mine; Kelvin 2026-11-12 「红色
  *       轨道只是强制严判轨道」), after the keys: the keys on it can only be RESONANCE.</li>
  * </ul>
  * The judgement lines stay at their defaults (each lane's faces are its own), the lanes have no gap and no other
- * object is made: no seas, full-screen ranges, laneless ranges or view events. The song values (title, BPM and its
+ * object is made: no seas, shown full-screen ranges, laneless ranges or view events; the unseen full-screen judging
+ * time ({@link Chart7#hiddenFullScreen}, chart version 2.5) is carried over. The song values (title, BPM and its
  * changes, offset, level) come from the chart the caller passes.
  */
 public final class ChartV7Runtime {
@@ -51,22 +54,40 @@ public final class ChartV7Runtime {
      * @return the chart the game plays
      */
     public static Chart build(Chart7 c7, Chart song) {
+        return build(c7, song, false);
+    }
+
+    /**
+     * {@link #build(Chart7, Chart)}; {@code spend}: {@code c7} was read for this alone, so each of its lanes is given
+     * up as it is built ({@code c7.lanes} holds nulls afterwards) and its opacities and its red go to the game's lane
+     * as they are, not as copies (Kelvin 2026-11-21 「轨道上限15000+150万事件」: read and built side by side, such a
+     * chart took over twice the memory it plays in).
+     */
+    public static Chart build(Chart7 c7, Chart song, boolean spend) {
         List<Lane> lanes = new ArrayList<>();
         Set<Integer> ids = new HashSet<>();
         Map<Integer, Fn> opacity = new HashMap<>(); // each lane's o, copied (the editor changes its own)
         Map<Integer, Group7.Pose> poses = poses(c7.groups);
         Map<Integer, Group7.Pose> grouped = new HashMap<>(); // each grouped lane's group
-        List<Lane7> mined = new ArrayList<>();
-        for (Lane7 l : c7.lanes) {
+        List<Fn> reds = new ArrayList<>(); // each red lane's m, as its lane in the game has it, and its id
+        List<Integer> redIds = new ArrayList<>();
+        for (int k = 0; k < c7.lanes.size(); k++) {
+            Lane7 l = c7.lanes.get(k);
+            if (spend) c7.lanes.set(k, null);
             if (l == null || !ids.add(l.id)) continue;
-            Fn o = l.o.copy();
+            Fn o = spend ? l.o : l.o.copy();
             opacity.put(l.id, o);
-            boolean m = !l.m.isEmpty() || l.m.constant > 0f;
-            if (m) mined.add(l);
-            Fn own = l.l.isEmpty() && l.l.constant == 1f ? null : l.l.copy();
+            Fn m = l.m.isEmpty() && !(l.m.constant > 0f) ? null : spend ? l.m : l.m.copy();
+            if (m != null) {
+                reds.add(m);
+                redIds.add(l.id);
+            }
+            Fn own = l.l.isEmpty() && l.l.constant == 1f ? null : spend ? l.l : l.l.copy();
             Group7.Pose g = l.g != 0 ? poses.get(l.g) : null;
             if (g != null) grouped.put(l.id, g);
-            lanes.add(Lane.v7(l.id, functions(l), o, own, m ? l.m.copy() : null, g));
+            Lane lane = Lane.v7(l.id, functions(l), o, own, m, g);
+            lane.setFx7(l.trails, l.glitches, l.distortions);
+            lanes.add(lane);
         }
         List<Note> notes = new ArrayList<>();
         for (Key7 k : c7.keys) {
@@ -90,10 +111,28 @@ public final class ChartV7Runtime {
                 in[i] = g;
             }
             n.setOpacity7(k.o.copy(), fade, in);
+            if (!k.t.isEmpty() || k.t.constant != k.t.def) n.setThickness7(k.t.copy()); // chart version 2.3
         }
         float last = 0f; // a stretch still on after its lane's last segment ends with the last key
         for (Note n : notes) last = Math.max(last, n.endBeat());
-        for (Lane7 l : mined) mines(l, positive(l.m, last), notes);
+        List<Set<Integer>> keyed = keyedLanes(notes);
+        for (int k = 0; k < reds.size(); k++) {
+            int id = redIds.get(k);
+            boolean any = false;
+            for (Set<Integer> on : keyed) any |= on == null || on.contains(id);
+            if (any) mines(id, positive(reds.get(k), last), notes, keyed);
+        }
+        return chart(c7, song, lanes, notes);
+    }
+
+    /**
+     * The chart of {@link #build}, its lanes and keys made. A method of its own, away from the loops that make them
+     * (Kelvin 2026-11-22 00:36 「还是不行。可以看出来背景有轨道在动但是可能视角错位了」, a Mate 9): Android 9 compiles
+     * {@code build} while those loops run, the first time a chart is read, and that code stored 0 for the lane width
+     * below (a constant of the setter it had taken in), so every lane of the first chart played shared the screen
+     * with the others; 15 380 of them came out thinner than a pixel and none was drawn.
+     */
+    private static Chart chart(Chart7 c7, Chart song, List<Lane> lanes, List<Note> notes) {
         Chart c = new Chart(song.title(), song.artist(), song.illustrator(),
             c7.charter != null ? c7.charter : song.charter(), song.level(),
             c7.constant != null ? c7.constant : song.chartConstant(), song.bpm(), song.offsetMs(), lanes,
@@ -105,6 +144,7 @@ public final class ChartV7Runtime {
         List<Volume7> vols = new ArrayList<>(c7.volumes.size());
         for (Volume7 v : c7.volumes) if (v != null) vols.add(v.copy());
         c.setVolumes7(vols);
+        c.setFullScreenUnseen(c7.hiddenFullScreen);
         c.sourceFormat = song.sourceFormat;
         c.report = song.report;
         return c;
@@ -137,11 +177,37 @@ public final class ChartV7Runtime {
     /** The first beat a mine lane's stretch can start: one from before its {@code m}'s first segment starts here. */
     static final float MINE_FROM = -8f;
 
-    /** Adds a red stretch on each face of lane l for each stretch {@code spans} (from, to pairs), never drawn. */
-    private static void mines(Lane7 l, float[] spans, List<Note> notes) {
+    /**
+     * @return for each line ({@link Line#ordinal}) the ids of the lanes with a key on it, or null for a line with a
+     *         key placed by position ({@link Note#free()}: on any lane). A red stretch only cuts the keys of its own
+     *         lane and line (the game's {@code findShadows}), so the stretches of a lane's face without a key are
+     *         never made (Kelvin 2026-11-21 「轨道上限15000+150万事件」: My Soul Deep made 182 332 of them, 61 MB,
+     *         for 859 lanes with keys).
+     */
+    private static List<Set<Integer>> keyedLanes(List<Note> notes) {
+        List<Set<Integer>> out = new ArrayList<>(Line.COUNT);
+        boolean[] anywhere = new boolean[Line.COUNT];
+        for (int i = 0; i < Line.COUNT; i++) out.add(new HashSet<Integer>());
+        for (Note n : notes) {
+            if (!n.type().inLane()) continue;
+            int l = n.line().ordinal();
+            if (n.free()) anywhere[l] = true;
+            else out.get(l).add(n.laneId());
+        }
+        for (int i = 0; i < Line.COUNT; i++) if (anywhere[i]) out.set(i, null);
+        return out;
+    }
+
+    /**
+     * Adds a red stretch on each face of the lane {@code id} with a key ({@code keyed}, {@link #keyedLanes}) for
+     * each stretch {@code spans} (from, to pairs), never drawn.
+     */
+    private static void mines(int id, float[] spans, List<Note> notes, List<Set<Integer>> keyed) {
         for (int i = 0; i + 1 < spans.length; i += 2) {
             for (Line line : Line.values()) {
-                Note n = new Note(NoteType.MINE, line, (float) l.id, Float.NaN, spans[i], spans[i + 1] - spans[i], 0f,
+                Set<Integer> on = keyed.get(line.ordinal());
+                if (on != null && !on.contains(id)) continue;
+                Note n = new Note(NoteType.MINE, line, (float) id, Float.NaN, spans[i], spans[i + 1] - spans[i], 0f,
                     null, null, null, null, null, null, 0f, 0f, null, 0f, 0f, null, null, false, false, null);
                 n.setOpacity7(new Fn(0f), null);
                 n.fromLane = true;

@@ -1,6 +1,6 @@
 # 开发日志（CHANGES）
 
-“原版”指重新设计之前的源码快照（提交 `5ad7f22`，“Original source snapshot”）。§1–§6 按画面对比原版和重新设计后的游戏（写的是 2026-10-12 第二轮之后的样子），最后列出删除的内容；之后每一轮改了什么、修好了什么，按时间顺序记在 §7 开发日志里，同一处有好几条时以后面的为准。当前版本是 **0.2.0**（2026-11-07，§7.202；7.203–7.246 没有改版本号，见 §7.205）。设计依据是 `docs/DESIGN.md`，技术约定是 `docs/ARCHITECTURE.md`；谱面格式见 `docs/CHART_FORMAT.md`，地图格式见 `docs/MAP_FORMAT.md`，资源槽位见 `docs/ASSET_SLOTS.md`；每个模块和类在代码里的位置见开发人员手册 `docs/DEVELOPER.md`。
+“原版”指重新设计之前的源码快照（提交 `5ad7f22`，“Original source snapshot”）。§1–§6 按画面对比原版和重新设计后的游戏（写的是 2026-10-12 第二轮之后的样子），最后列出删除的内容；之后每一轮改了什么、修好了什么，按时间顺序记在 §7 开发日志里，同一处有好几条时以后面的为准。当前版本是 **0.2.0**（2026-11-07，§7.202；7.203–7.248 没有改版本号，见 §7.205）。设计依据是 `docs/DESIGN.md`，技术约定是 `docs/ARCHITECTURE.md`；谱面格式见 `docs/CHART_FORMAT.md`，地图格式见 `docs/MAP_FORMAT.md`，资源槽位见 `docs/ASSET_SLOTS.md`；每个模块和类在代码里的位置见开发人员手册 `docs/DEVELOPER.md`。
 
 ---
 
@@ -1584,6 +1584,26 @@
 * 代码：`ChartMapper` 只负责分派和把读到的内容变成 `Chart`；v5 读写在新的 `ChartFormatV5`，旧格式（v1–v4）的读取挪到新的 `LegacyChartFormat`，只读不写（旧备份、自动保存、测试谱面照样能打开）；`SongInfo` 读写 `song.json`（合并时保留试听段、曲绘取景等其他键）；`ChartUpgrade` 是一次性转换工具，转换后逐个值和旧文件比对，一致才写入。`ChartHeaderReader`、`SongLibrary` 读 v5 的定数和 `song.json`。
 * 全部谱面转换成 v5：Kelvin 电脑上 49 个谱面 23.7 MB → 5.2 MB，每个谱面新旧读出的模型逐项一致；谱面编辑器自己的键（`iterations`、`flowBpmList`、`fallBy`）放进 `editor`，事件上的 `rel`、`flow` 原样保留。
 * 怎么验证：编译通过；原有 30 组测试全过（读旧格式的测试改用 3f2e998 的旧谱面），新加 v5 测试（发布的 v5 谱面和旧文件模型一致、转换工具逐字节重现、写出再读回一致、`song.json` 合并）。
+
+### 7.248 第八次整理代码（2026-11-23，Kelvin）
+
+* Kelvin 2026-11-23 15:44：「OK整理一遍代码，然后写commit message」。不改行为。
+* 删掉没有地方调用的 `Chart.fullScreenUnseenRanges`（隐形全屏判定那一轮加的，游戏、谱面编辑器、地图编辑器都没用到）；`LaneFx` 改用 import，不再写全 `java.util` 的类名；8 行超过 120 字的注释折行或挪到上一行（`Key7`、`FieldRenderer`、`NoteRenderer` 两处、`View3D` 两处、`AndroidHitOutput`、`AndroidLauncher`）。打击音那一轮（11-21）注释里写的 7 处名字改成 Kelvin，和别处一样（`AudioService`、`HitMixer`、`GameEngine`、`GameplayScreen`、`AndroidHitOutput`）。
+* 查过、没改的：没用的 import 0 个；没有调试输出和 TODO（`ChartUpgrade` 的输出是命令行工具的报告）；注释掉的代码只有 libGDX 模板 `Lwjgl3Launcher` 里 ANGLE 那一行（模板的说明），留着；`kk.*` 测试开关都写在 `docs/optimization.md` 或 `DEVELOPER.md` 里，留着；只有声明、别处没提到的成员照 7.232 的规矩留着（设计文档写到的、预留的，`EdgeEntry` 是谱面编辑器那边的）。除了 libGDX 模板 `StartupHelper` 里的长字符串，没有超过 120 字的行。javac `-Xlint:all` 只剩 3 处 this-escape 和 1 处 serial（界面和存档里原来的写法），不改。
+* 验证：去掉调试信息编译，531 个类只有 `Chart` 变了（删掉的那个方法），其余逐字节一样。
+* 版本号不变（0.2.0）。
+
+### 7.247 轨道的残影、故障、扭曲（谱面版本还是 2.5，2026-11-23，Kelvin）
+
+* Kelvin 2026-11-23 05:43（写谱那边）：「盖假键的效果不佳…直接做轨道的glitch和残影和distortion」；06:43：「你来写，加上轨道的glitch/残影/扭曲」；看过效果图后 07:02：「可以」。用处：My Soul Deep 356~552 拍中间的大十字架（轨道 821、822）一直在故障，环绕的 8 个小十字架（9001~9016）357~478 拍拖残影，以前是在轨道上盖一层带效果的假键。
+* 谱面：轨道可以写 `trails`、`glitches`、`distortions`，写法和键的同名键一样（`from` / `to` 是拍），没写就没有；轨道的残影没有 `mode`（读到 `level` 也当 `path`，存盘不写）。谱面版本还是 "2.5"，没有这几项的谱存出来和以前逐字节一样。详见 `docs/CHART_FORMAT.md` §9。
+* 画法（立体场景，只作用在轨道自己的柱子上，不带键，也不带平面画面里的分隔线和判定线段；判定不变）：
+  * 残影：所有柱子之前，按这条轨道 `k / density` 拍以前的样子（只把这一条轨道算到那一拍，`LaneFx.past`）再画几根柱子，旧的先画；不透明度和键的残影一样算，最多是现在的 0.85 倍；一帧最多 1024 根。
+  * 故障、扭曲：这一拍在故障或扭曲的轨道不和别的柱子一起画，等别的柱子画完，单独画进一张和画面一样大的离屏画面，再用着色器贴回：横条错开、红蓝错开、偶尔变暗（概率、大小、随机种子和键的故障一样），像水幕那样晃（强度和键的扭曲一样），大小按屏幕的参考单位（1920 × 1200），不管轨道离镜头多远。故障和扭曲写得完全一样的几条轨道（十字架的竖和横）算一个东西，一起撕、绕它们的中心一起晃，和效果图一样。画完把原来绑定的画面、视口和裁剪恢复（`RenderScale` 和谱面编辑器的预览都有自己的离屏画面）；着色器编不过就照常画，不带效果。
+  * 电脑（CPU 摆柱子）和手机（GLES 3，`LaneMesh`）两套画法都有。手机上残影和单独画的轨道各用一组单独的记录（`LaneMesh.columnsOf`）；主记录里单独画的轨道把伸出倍数 reach 写成负的，柱子着色器跳过它。
+* 代码：`Lane7.trails` / `glitches` / `distortions`；`ChartFormatV7.readLane` / `writeLane`（`writeEffects` 和键共用）；`Lane.setFx7`（`ChartV7Runtime.build` 交给运行时的轨道，排序、去掉看不见的残影和键一样；`Note` 的三个整理方法改成包内可见）；新类 `gameplay/LaneFx`；`View3D`：`laneTrails`、`laneAlone`、`laneBox`，`makeBack` 可以写进残影的顶点表，`record` 单独拿出来；`LaneMesh.columnsOf`。
+* 怎么验证：编译通过。没有这几项的谱（My Soul Deep 第 159 版去掉盖的假键）：自动播放每 20 帧一张到 2600 帧，130 张和改前逐像素一样；读进来再存盘和改前逐字节一样。加了这几项的测试谱（821、822 故障加扭曲，9001~9016 残影）：读、存、再读、再存逐字节一样；357~548 拍截图：中间十字架整个撕成横条、红蓝错开、晃动，小十字架拖着残影。用 GL 3.3 的环境走手机的画法（`LaneMesh`），和电脑画法的截图几乎一样（加了效果的 6 张，每张最多 19 个像素差 8 级以上，没有差 32 级以上的）；画面缩到 0.7 倍（`RenderScale`）时效果也落在原处。
+* 版本号不变（0.2.0）。
 
 ### 7.246 镜头转到侧面时打击特效落在键上；谱面编辑器往回拖变快（2026-11-15，Kelvin）
 

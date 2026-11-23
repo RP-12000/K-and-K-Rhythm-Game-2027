@@ -1,5 +1,6 @@
 package org.kelvinizer.elements;
 
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -65,6 +66,10 @@ public final class Lane {
     private Fn mine7;
     /** The pose of a v7 lane's group ({@link Lane7#g}, chart version 2.1), or null: none. */
     private Group7.Pose group7;
+    /** A v7 lane's afterimages, glitches and distortions ({@link #setFx7}), none by default. */
+    private List<NoteTrail> trails7 = Collections.emptyList();
+    private List<NoteGlitch> glitches7 = Collections.emptyList();
+    private List<NoteDistortion> distortions7 = Collections.emptyList();
 
     /** Creates a lane with default width, opacity and no events. */
     public Lane(int id) {
@@ -135,8 +140,71 @@ public final class Lane {
     /** @return the pose of a v7 lane's group (chart version 2.1), or null for a lane in none */
     public Group7.Pose group7() { return group7; }
 
+    /**
+     * Sets a v7 lane's afterimages, glitches and distortions ({@link Lane7#trails}; Kelvin 2026-11-23 「直接做轨道的glitch和
+     * 残影和distortion」) as a note keeps its own: copied, the trails without copies left out, the glitches and
+     * distortions sorted by {@code from}. They show on what the lane draws, not on its keys; judging does not change.
+     */
+    void setFx7(List<NoteTrail> trails, List<NoteGlitch> glitches, List<NoteDistortion> distortions) {
+        trails7 = Note.visibleTrails(trails);
+        glitches7 = Note.sortedGlitches(glitches);
+        distortions7 = Note.sortedDistortions(distortions);
+    }
+
+    /** @return a v7 lane's afterimage trails (unmodifiable; empty when it has none) */
+    public List<NoteTrail> trails7() { return trails7; }
+
+    /** @return a v7 lane's glitch segments sorted by {@code from} (unmodifiable; empty when it has none) */
+    public List<NoteGlitch> glitches7() { return glitches7; }
+
+    /** @return a v7 lane's distortion segments sorted by {@code from} (unmodifiable; empty when it has none) */
+    public List<NoteDistortion> distortions7() { return distortions7; }
+
+    /** @return true when a v7 lane has afterimages, glitches or distortions */
+    public boolean hasFx7() {
+        return !trails7.isEmpty() || !glitches7.isEmpty() || !distortions7.isEmpty();
+    }
+
     /** @return true for a lane of chart format v7 ({@link #v7}) */
     public boolean isV7() { return space != null && space.keys() == Channels.LANE7; }
+
+    /**
+     * 这条 v7 轨道在 beat 附近哪一段拍子里完全不变（位置、朝向、大小、透明度、红色、所在的组）。
+     * Where everything a v7 lane is read for holds still round {@code beat}: its pose ({@link #space()}), its
+     * opacities and its red, and its groups' transforms and opacities. When it does, {@code span} (two floats: an
+     * open range of beats, to start with −∞ and +∞) is narrowed to beats in which {@link #widthAt},
+     * {@link #opacityAt}, {@link #mineAt} and its pose give exactly what they give at {@code beat}, and −∞ is
+     * returned; else the beat up to which something of it goes on changing ({@code beat} itself at an edge, or for
+     * a lane that is not v7). {@link LaneLayout} then leaves a still lane as worked out
+     * (Kelvin 2026-11-20, weaker devices: My Soul Deep has 7 692 lanes, most of them still at any beat).
+     */
+    float still(float beat, float[] span) {
+        if (!isV7()) return beat;
+        float until = space.still(beat, span);
+        if (opacity7 != null) until = Math.max(until, opacity7.still(beat, span));
+        if (own7 != null) until = Math.max(until, own7.still(beat, span));
+        if (mine7 != null) until = Math.max(until, mine7.still(beat, span));
+        if (group7 != null) until = Math.max(until, group7.still(beat, span));
+        return until;
+    }
+
+    /**
+     * {@link #still} for what {@link #widthAt}, {@link #opacityAt} and {@link #mineAt} read alone: its width, its
+     * opacities with its groups' and its red, not its pose. When those hold round {@code beat}, {@code span} is
+     * narrowed to beats in which the three give exactly what they give at {@code beat} and −∞ is returned; else the
+     * beat up to which one of them goes on changing ({@code beat} itself at an edge, or for a lane that is not v7).
+     * {@link LaneLayout} keeps the three for a lane that only moves (Kelvin 2026-11-21, weaker devices: My Soul Deep
+     * moves some 2 700 lanes at once whose width, opacity and red hold).
+     */
+    float stillLook(float beat, float[] span) {
+        if (!isV7()) return beat;
+        float until = space.still(Channels.A_W, beat, span);
+        if (opacity7 != null) until = Math.max(until, opacity7.still(beat, span));
+        if (own7 != null) until = Math.max(until, own7.still(beat, span));
+        if (mine7 != null) until = Math.max(until, mine7.still(beat, span));
+        if (group7 != null) until = Math.max(until, group7.stillOpacity(beat, span));
+        return until;
+    }
 
     /** @return true for a v7 lane whose own opacity {@code l} is 0 throughout: it draws nothing of its own */
     public boolean drawsNothing() { return own7 != null && own7.isEmpty() && !(own7.constant > 0f); }
@@ -215,6 +283,9 @@ public final class Lane {
         this.own7 = o.own7;
         this.mine7 = o.mine7;
         this.group7 = o.group7;
+        this.trails7 = o.trails7;
+        this.glitches7 = o.glitches7;
+        this.distortions7 = o.distortions7;
     }
 
     /**

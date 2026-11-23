@@ -3,19 +3,25 @@ package org.kelvinizer.gameplay;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.Mesh;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.PerspectiveCamera;
+import com.badlogic.gdx.graphics.VertexAttribute;
+import com.badlogic.gdx.graphics.VertexAttributes.Usage;
 import com.badlogic.gdx.graphics.glutils.ImmediateModeRenderer20;
+import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import org.kelvinizer.elements.Channels;
 import org.kelvinizer.elements.Chart;
+import org.kelvinizer.elements.Crew;
 import org.kelvinizer.elements.Events;
 import org.kelvinizer.elements.LaneLayout;
 import org.kelvinizer.elements.Line;
 import org.kelvinizer.elements.Note;
+import org.kelvinizer.elements.NoteTrail;
 import org.kelvinizer.elements.Sea;
 import org.kelvinizer.fx.HitFx;
 import org.kelvinizer.ui.Theme;
@@ -63,7 +69,7 @@ public final class View3D implements HitFx.Projection {
     static final float FULL_DEPTH_DEG = 15f;
     /** How much of a column's reach past a line fades out (the 3D page: 700), and in how many pieces. */
     private static final float COLUMN_FADE = 700f;
-    private static final int FADE_SEGMENTS = 4;
+    static final int FADE_SEGMENTS = 4;
     private static final Color FACE = new Color(0x2a3a7aff), EDGE = new Color(0x9fb0ffff);
     private static final Color PLANE = new Color(0xc9d8ffff);
     /**
@@ -88,6 +94,54 @@ public final class View3D implements HitFx.Projection {
     private final Vector3 far = new Vector3();
     private ImmediateModeRenderer20 shapes;
     private int primitive;
+    /**
+     * The columns kept from frame to frame (Kelvin 2026-11-20, weaker devices: My Soul Deep's graveyard stands still
+     * while the camera flies through it): each lane's column as the vertices {@link #drawBack} made of it last
+     * ({@code backTris}, {@code backLines}: x, y, z, packed colour, as the shapes renderer takes them) and the values
+     * they were made from ({@code backKey}, {@link #BACK_KEY} a lane; {@code backAll} those every lane shares). A lane
+     * whose values are the same bit for bit gets the same vertices, so they are copied instead of made again.
+     */
+    private float[][] backTris = new float[0][], backLines = new float[0][];
+    private float[] backKey = new float[0];
+    private final float[] backAll = new float[12], backNow = new float[12];
+    private static final int BACK_KEY = 23;
+    private final float[] keyNow = new float[BACK_KEY];
+    /** Floats the kept columns hold, and at most (then the ones not drawn this frame are let go). */
+    private int backHeld;
+    private static final int BACK_HELD_MAX = 3_000_000;
+    private int[] backDrawn = new int[0];
+    /** The column {@link #makeBack} is making: its vertices' floats, and how many are written. */
+    private float[] rec;
+    private int recN;
+    /**
+     * The kept columns on their way to the GPU, whole lanes at a time, through meshes as the shapes renderer's; the
+     * faces' one draws each quad's two triangles from its four corners (the renderer was given two of them twice).
+     */
+    private static final int TAPE = 4, TAPE_QUADS = 8191, TAPE_VERTICES = 4 * TAPE_QUADS;
+    private Mesh tapeQuads, tapeLines;
+    private float[] tapeBuf;
+    private int tapeN;
+    /** The lanes placed by the GPU where it can ({@link #gpuBack}), and the layout this frame's records are of. */
+    private LaneMesh lanes;
+    /** The key boxes' faces drawn by the GPU ({@link #boxMesh}); null until the first are drawn. */
+    private BoxMesh boxFaces;
+    /** The shared batch's shader for the LANE MINE columns' stripes ({@link #stripes}); null until asked for. */
+    private MineStripes mineStripes;
+    private LaneLayout lanesLay;
+    private final float[] columnColours = new float[32];
+    /**
+     * The lanes' afterimages, glitches and distortions ({@link LaneFx}; Kelvin 2026-11-23): the afterimages' columns
+     * made on the CPU ({@link #laneTrails}, a pair for each copy drawn), the records of the columns the GPU draws apart
+     * from the rest ({@link LaneMesh#columnsOf}), the lanes drawn alone as one picture and where they show
+     * ({@link #laneBox}, one lane's and all of them).
+     */
+    private final LaneFx laneFx = new LaneFx();
+    private float[][] copyTris = new float[0][], copyLines = new float[0][];
+    private float[] fxRecs = new float[0];
+    private int[] fxPicture = new int[0];
+    private final float[] fxBox = new float[4], fxOne = new float[4];
+    /** The most afterimage copies of lanes drawn in a frame. */
+    private static final int MAX_COPIES = 1024;
     /** (y, opacity) stops up a column ({@link #columnStops}). */
     private final float[] stops = new float[4 * FADE_SEGMENTS + 4];
     /** A moved column's own stops ({@link #column}), the stops the column being drawn uses and its front. */
@@ -122,9 +176,14 @@ public final class View3D implements HitFx.Projection {
      * Box styles ({@link #style}): a key's box (its sides and back in its colour, the flat picture its front); a MINE's
      * (Kelvin 2026-11-09 17:24 「水雷要六面都有纹理」): all six faces as a mine's front reads, its front too; a LANE MINE
      * column's (2026-11-10 01:13 「四面都是那种红色斜线那种」): its long sides and back as the column's flat front reads
-     * ({@link #columnFace}), its ends as a mine's front.
+     * ({@link #columnFace}), its ends as a mine's front; a DRAG's (2026-11-20 02:59, the mock-up's A 「水晶片+宝石」): a
+     * thin glass plate as wide and deep as the box over the flat bar's share of its length, the flat bar its front,
+     * and a real octahedron gem in its middle ({@link #drawDrags}); a sky key's (2026-11-21 「天键的白色亮一点」): a
+     * key's box, its faces lit as well where they look at the eye ({@link #skyShade}).
      */
-    static final int BOX_PLAIN = 0, BOX_MINE = 1, BOX_COLUMN = 2;
+    static final int BOX_PLAIN = 0, BOX_MINE = 1, BOX_COLUMN = 2, BOX_DRAG = 3, BOX_SKY = 4;
+    /** The least a sky key's face is lit ({@link #skyShade}); a key's other faces are lit from 0.45 (its back). */
+    private static final float SKY_SHADE = 0.7f;
     /** The style of the next box recorded ({@link #style}). */
     private int nextStyle = BOX_PLAIN;
     /** A mine face's rim and stud half side at most, world units (as the flat mine face's). */
@@ -133,12 +192,38 @@ public final class View3D implements HitFx.Projection {
     private float turnZ, turnX, turnY, turnPivot, turnLen;
     /** The 3D corners of the box being drawn ({@link #corners}): the front's four, then the back's. */
     private final float[] p3 = new float[24];
+    /** {@link #cornersSeen}: the clip x, y, w of {@link #p3}'s eight corners. */
+    private final float[] clipX = new float[8], clipY = new float[8], clipW = new float[8];
+    /** A corner counts as past a side of the view only this share of its clip values further (rounding). */
+    private static final float CLIP_EPS = 1e-4f;
+    /**
+     * {@link #away}: pixels of slack for each pixel of a triangle's edges' reach, in screen pixels: a picture drawn
+     * smaller than the screen ({@link RenderScale}, the chart editor's preview) still keeps several times the
+     * rasteriser's snapping.
+     */
+    private static final double AWAY_PX = 1.0;
+    /** {@link #away}: half the screen's size in pixels, set by {@link #drawBoxes}. */
+    private double awayW, awayH;
     /**
      * A sync frame round a box's back and along its depth (Kelvin 2026-11-07 19:37 「双押的时候按键的3维外框都要高亮」):
      * half the width of its solid line and how far its soft edge reaches beyond, reference units, and its opacity in
      * the front frame's band (the flat frame round the front: an 11 wide band in a 40 wide halo).
      */
     static final float FRAME_LINE = 3f, FRAME_SOFT = 8f, FRAME_A = 0.8f;
+    /** How far a sync frame's strips and mesh lines may lie from their box's corners' hull, with room to spare. */
+    private static final float FRAME_REACH = 1.5f * (FRAME_LINE + FRAME_SOFT);
+    /**
+     * The hexagon mesh over a sync box's faces (Kelvin 2026-11-20 02:15 「双押的边框做成那种覆盖在表面上的网状结构，每一面
+     * 都覆盖」, 02:19 「六边形吧」): cells across the key's width, a cell's circumradius in cell sizes (pointy hexagons),
+     * the line's half width on a face turned to the camera and on one turned away, the soft edge's reach (turned
+     * faces only), the line's opacity in the frame's band on each, the soft edge's in the frame's halo.
+     */
+    static final float MESH_CELLS = 5f, MESH_R = 0.58f, MESH_LINE = 1.2f, MESH_LINE_BACK = 0.6f, MESH_SOFT = 3f,
+        MESH_A = 0.9f, MESH_BACK_A = 0.25f, MESH_SOFT_A = 0.35f;
+    /** Most mesh segments on one face ({@link #hexMesh}); a bigger face gets bigger cells. */
+    static final int MESH_MAX = 1500;
+    /** Segments of the face being meshed ({@link #hexMesh}): x0, y0, x1, y1 from its middle. */
+    private final float[] mesh = new float[4 * MESH_MAX];
     private final Vector3 edgeDir = new Vector3();
     private final Vector3 edgeSide = new Vector3();
     private final Vector3 edgeEye = new Vector3();
@@ -253,6 +338,7 @@ public final class View3D implements HitFx.Projection {
      */
     public boolean update(Chart chart, float beat, OrthographicCamera flat) {
         active = false;
+        pressEpoch++;
         if (chart == null) return false;
         boolean solid = !chart.unlimitedLanes(); // finite lanes: 3D at the default too
         boolean orbiting = orbitYaw != 0f || orbitPitch != 0f;
@@ -299,7 +385,11 @@ public final class View3D implements HitFx.Projection {
         float cp = MathUtils.cosDeg(pitch);
         cam.viewportWidth = viewW;
         cam.viewportHeight = viewH;
-        cam.fieldOfView = fov;
+        // a field fitted evenly ({@link Field#even}) leaves a screen narrower than 16 : 10 taller than the frame: the
+        // camera sees that much more above and below, so the frame keeps its place and size on the front plane
+        float tall = Field.even() ? viewH / (Field.REF_H * ky) : 1f;
+        cam.fieldOfView = tall > 1.0001f
+            ? (float) Math.toDegrees(2.0 * Math.atan(Math.tan(Math.toRadians(fov) * 0.5) * tall)) : fov;
         // as on the 3D page: a negative yaw swings the camera to the right, a positive pitch lifts it; it looks at the
         // screen centre halfway into the columns' depth
         float mx = panX * ky, my = panY * ky, mz = -panZ * depth / DEPTH; // the chart editor's move ({@link #pan})
@@ -455,28 +545,87 @@ public final class View3D implements HitFx.Projection {
      * the lanes' columns ({@link LaneLayout#columnLeft}), any height, where they are moved in depth (Kelvin 2026-11-07
      * 22:54; while lanes move, also facing straight). Of the columns it meets, the front one of a lane that
      * {@code awaits} a press wins, else the front one of a lane that shows, else the front one (Kelvin 2026-11-10 02:10
-     * 「这些按键根本点不到」: a chart's scenery, or a hidden lane, in front of a key took the press).
+     * 「这些按键根本点不到」: a chart's scenery, or a hidden lane, in front of a key took the press). A press that meets
+     * the column of no lane awaiting one, but lands on the screen no farther than {@link #PRESS_REACH} from where
+     * one shows, counts as made on the nearest point of that column ({@link #beside}; Kelvin 2026-11-21 03:27
+     * 「稍微放宽一点判定范围限制」): it is mapped again from there, so it is in the lanes' areas, and judged with them,
+     * as any press on that point (Kelvin 2026-11-21 04:00 「要保证原来的那种"重合判定区间可同时判定"的思路不受影响」).
      */
     public void toField(LaneLayout lay, float x, float y, Vector2 out, Awaits awaits) {
+        if (cast(lay, x, y, out, awaits, awaits != null, false) || sideCount == 0) return;
+        if (beside(lay, awaits, x, y)) cast(lay, sideX, sideY, out, awaits, false, true);
+    }
+
+    /**
+     * {@link #toField} for the press as it is at (x, y). While {@code wide} it notes the lanes the press passes
+     * within its reach ({@link #nearLane}) and, of them, those it does not meet ({@link #side}); {@code again} it
+     * looks at the lanes noted near only (a press within that reach of the one that noted them meets no other).
+     *
+     * @return true when it met the column of a lane awaiting a press
+     */
+    private boolean cast(LaneLayout lay, float x, float y, Vector2 out, Awaits awaits, boolean wide, boolean again) {
         float nx = (x - cx) / (viewW * 0.5f);
         float ny = (y - cy) / (viewH * 0.5f);
         near.set(nx, ny, -1f).prj(inverse);
         far.set(nx, ny, 1f).prj(inverse).sub(near);
+        rayX = near.x;
+        rayY = near.y;
+        rayZ = near.z;
+        rayDx = far.x;
+        rayDy = far.y;
+        rayDz = far.z;
+        rayInv = 1.0 / (rayDx * rayDx + rayDy * rayDy + rayDz * rayDz);
+        // slab() takes a ray that misses a column by a millionth of its length as meeting it
+        raySlack = 1e-5 * (Math.abs(rayX) + Math.abs(rayY) + Math.abs(rayZ)) + 4e-6 / Math.sqrt(rayInv);
+        rayKy = Field.ky();
+        rayPad = Field.zoneHalf();
+        rayWide = wide;
+        float[] m = cam.combined.val;
+        rayW0 = m[Matrix4.M30];
+        rayW1 = m[Matrix4.M31];
+        rayW2 = m[Matrix4.M32];
+        rayW3 = m[Matrix4.M33];
+        rayReach = 2.0 * PRESS_REACH / cam.projection.val[Matrix4.M11];
+        rayAhead = rayW0 * rayX + rayW1 * rayY + rayW2 * rayZ + rayW3;
+        rayAway = rayW0 * rayDx + rayW1 * rayDy + rayW2 * rayDz;
+        rayFlat = rayDx * rayDx + rayDz * rayDz;
+        rayFlatRoot = Math.sqrt(rayFlat);
+        raySteep = rayReach * Math.abs(rayAway) / rayFlatRoot;
+        rayUp = !(rayFlat > 1e-18) || !(raySteep < 0.5);
+        sideCount = 0;
+        if (!again) nearCount = 0;
         float bestAny = Float.POSITIVE_INFINITY, bestSeen = Float.POSITIVE_INFINITY, bestWant = Float.POSITIVE_INFINITY;
         int any = -1, seen = -1, want = -1;
         metCount = 0;
-        for (int i = 0; (!straight || lay.moving()) && i < lay.count(); i++) {
-            float w = lay.columnWidth(i);
-            if (!lay.active(i) || w <= 0f || !(lay.scale(i) > 0f)) continue; // or its groups size it to nothing
-            // an unturned, unsized column's press as before 7.236
-            int f = lay.turned(i) || lay.scale(i) != 1f ? laneFrame(i) : -1;
-            float t;
-            if (f < 0) {
+        boolean look = !straight || lay.moving();
+        if (look) pressTable(lay);
+        for (int q = 0; look && q < (again ? nearCount : lay.count()); q++) {
+            int i = again ? nearLane[q] : q;
+            byte kind = pressKind[i];
+            if (kind == NONE) continue; // not active, no width, or its groups size it to nothing
+            float w, t;
+            if (kind == FLAT) { // an unturned, unsized column's press as before 7.236
+                if (!again && !nearFlat(i)) continue; // no press within this one's reach meets it
+                if (wide) noteNear(i);
+                w = lay.columnWidth(i);
                 float cf = frontOf(lay, i);
                 t = slab(lay.columnLeft(i), lay.columnLeft(i) + w, cf, cf - thick(lay.length(i)),
                     Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY);
-                if (t < Float.POSITIVE_INFINITY) hitAt.set(near.x + far.x * t, near.y + far.y * t, 0f);
+                if (t < Float.POSITIVE_INFINITY) {
+                    hitAt.set(near.x + far.x * t, near.y + far.y * t, 0f);
+                } else if (wide && lay.moveZ(i) != 0f) {
+                    side(i); // moved in depth, it is no row's neighbour: a press just beside it may be its own
+                }
             } else { // a turned lane: the ray in its frame, against its column there (Kelvin 2026-11-09 00:13)
+                int how = kind == BALL ? passes(i) : MEETS;
+                if (how == PAST) continue; // the ray passes its column's ball by: its column too
+                if (wide) noteNear(i);
+                if (how == BESIDE) {
+                    side(i);
+                    continue;
+                }
+                int f = laneFrame(i);
+                w = lay.columnWidth(i);
                 wNear.set(near);
                 wFar.set(far);
                 unframe(f, near, false);
@@ -499,6 +648,7 @@ public final class View3D implements HitFx.Projection {
                 }
                 near.set(wNear);
                 far.set(wFar);
+                if (wide && !(t < Float.POSITIVE_INFINITY)) side(i);
             }
             if (!(t < Float.POSITIVE_INFINITY)) continue;
             met(i, t);
@@ -526,11 +676,335 @@ public final class View3D implements HitFx.Projection {
         if (hit >= 0) {
             hitAt.set(want >= 0 ? atWant : seen >= 0 ? atSeen : atAny);
             out.set(hitAt.x, hitAt.y);
-            return;
+            return want >= 0;
         }
         float plane = straight ? 0f : -shift;
         float best = Math.abs(far.z) > 1e-6f ? (plane - near.z) / far.z : 0f;
         out.set(near.x + far.x * best, near.y + far.y * best);
+        return false;
+    }
+
+    /**
+     * How far from where the column of a lane awaiting a press shows a press still counts as on it ({@link #beside}),
+     * as a part of the picture's height: about a fingertip's half width on a phone (Kelvin 2026-11-21 03:27
+     * 「稍微放宽一点判定范围限制」, after playing My Soul Deep on a phone: the columns of its far lanes show a few
+     * millimetres wide, and a press had to land inside one).
+     */
+    public static final float PRESS_REACH = 0.04f;
+
+    /**
+     * The ray {@link #cast} looks along, in the world, for {@link #passes}: where it starts, its direction, 1 over
+     * that squared, what a ball's reach gets over for the size of its numbers and for {@link #slab}'s own allowance,
+     * and the field's ky and the zone's half height.
+     */
+    private double rayX, rayY, rayZ, rayDx, rayDy, rayDz, rayInv, raySlack;
+    private float rayKy, rayPad;
+    /**
+     * For the lanes a press passes within its reach, while {@code rayWide}: how far in front of the eye a world point
+     * is (w0·x + w1·y + w2·z + w3), how far a ray {@link #PRESS_REACH} aside on the screen is from this one for each
+     * unit of that, how far in front of the eye this ray starts and how much farther it gets each unit along.
+     */
+    private boolean rayWide;
+    private double rayW0, rayW1, rayW2, rayW3, rayReach, rayAhead, rayAway;
+    /**
+     * A ball round each turned lane's column as {@link #cast} looks at it, in the world ({@link #passes}): its
+     * centre's x, y, z and its radius (NaN: none), four floats a lane; kept while what it was made of stays: the
+     * lane's frame ({@link #frameGen}), its pose ({@link LaneLayout#poseStamp}) and, in {@code ballOf} (five floats
+     * a lane), its column's left, width and depth, the zone's half height and the field's ky.
+     */
+    private float[] ball = new float[0], ballOf = new float[0];
+    private long[] ballFrame = new long[0], ballPose = new long[0];
+    /** {@link #passes}: the ray may meet the column; only a ray within a press's reach of it may; neither. */
+    private static final int MEETS = 0, BESIDE = 1, PAST = 2;
+
+    /**
+     * What {@link #cast} needs of each lane, worked out once for all the presses on one picture ({@link #pressTable};
+     * Kelvin 2026-11-21 「最多同时移动5000轨道，轨道上限15000」: every press and every move of a finger asked each of
+     * 15 000 lanes for its column and looked whether its ball still held, a few times a frame): the lane's kind and,
+     * of an unturned one's column seen from above, its middle's x and depth and half its diagonal (three a lane); a
+     * turned one's ball is in {@link #ball}.
+     */
+    private byte[] pressKind = new byte[0];
+    private double[] pressAt = new double[0];
+    /** {@link #pressKind}: nothing to press, an unturned column, a turned one with a ball, a turned one without. */
+    private static final byte NONE = 0, FLAT = 1, BALL = 2, OPEN = 3;
+    /**
+     * What the table was made from: the layout and its count ({@link LaneLayout#generation}), this view's
+     * ({@code pressEpoch}: each {@link #update} and {@link #poseFrames}), the zone's half height and the field's ky.
+     */
+    private LaneLayout pressLay;
+    private long pressGen, pressMade = -1, pressEpoch;
+    private float pressPad, pressKy;
+    private final Crew.Job pressJob = new Crew.Job() {
+        @Override
+        public void run(int from, int to, int hand) {
+            for (int i = from; i < to; i++) pressRow(pressLay, i);
+        }
+    };
+    /** As many lanes or more are shared out among the hands ({@link Crew}), this many at a time. */
+    private static final int PRESS_WIDE = 1024, PRESS_BLOCK = 128;
+    /**
+     * The ray of {@link #cast} seen from above, for {@link #nearFlat}: its direction's length squared and that
+     * length, the reach a press gains for each unit farther off along it, and whether it runs up the columns (or so
+     * nearly that this cannot tell).
+     */
+    private double rayFlat, rayFlatRoot, raySteep;
+    private boolean rayUp;
+
+    /**
+     * Makes the press table for {@code lay} unless it holds: the layout, this view and the zone as they were when it
+     * was made. A lane's row is its own ({@link #pressRow}), so the rows are shared out among the hands.
+     */
+    private void pressTable(LaneLayout lay) {
+        long gen = lay.generation();
+        if (lay == pressLay && gen == pressGen && pressMade == pressEpoch && same(rayPad, pressPad)
+            && same(rayKy, pressKy)) {
+            return;
+        }
+        int n = lay.count();
+        if (pressKind.length < n) {
+            pressKind = new byte[n];
+            pressAt = new double[3 * n];
+        }
+        if (lay == frameLay && ballPose.length < laneFrameCount) {
+            ball = new float[4 * laneFrameCount];
+            ballOf = new float[5 * laneFrameCount];
+            ballFrame = new long[laneFrameCount];
+            ballPose = new long[laneFrameCount];
+        }
+        pressLay = lay;
+        pressGen = gen;
+        pressMade = pressEpoch;
+        pressPad = rayPad;
+        pressKy = rayKy;
+        if (n >= PRESS_WIDE) {
+            Crew.shared().run(pressJob, n, PRESS_BLOCK);
+        } else {
+            for (int i = 0; i < n; i++) pressRow(lay, i);
+        }
+    }
+
+    /**
+     * Lane i's row of the press table (it writes what is lane i's alone): its kind; an unturned column's place seen
+     * from above; a turned one's ball, made again when what it was made of has changed (the lane's frame, its pose,
+     * its column, the zone). Another layout's lanes than the frames' get no ball: it cannot tell.
+     */
+    private void pressRow(LaneLayout lay, int i) {
+        float w = lay.columnWidth(i);
+        if (!lay.active(i) || w <= 0f || !(lay.scale(i) > 0f)) { // or its groups size it to nothing
+            pressKind[i] = NONE;
+            return;
+        }
+        int f = lay.turned(i) || lay.scale(i) != 1f ? laneFrame(i) : -1;
+        if (f < 0) {
+            double deep = thick(lay.length(i));
+            int o = 3 * i;
+            pressAt[o] = lay.columnLeft(i) + 0.5 * w;
+            pressAt[o + 1] = frontOf(lay, i) - 0.5 * deep;
+            pressAt[o + 2] = 0.5 * Math.sqrt((double) w * w + deep * deep);
+            pressKind[i] = FLAT;
+            return;
+        }
+        if (lay != frameLay) {
+            pressKind[i] = OPEN;
+            return;
+        }
+        float cl = lay.columnLeft(i), th = thick(lay.length(i));
+        long pose = lay.poseStamp(i);
+        int q = 5 * i;
+        if (ballFrame[i] != frameGen[i] || ballPose[i] != pose || !same(cl, ballOf[q]) || !same(w, ballOf[q + 1])
+            || !same(th, ballOf[q + 2]) || !same(rayPad, ballOf[q + 3]) || !same(rayKy, ballOf[q + 4])) {
+            ballFrame[i] = frameGen[i];
+            ballPose[i] = pose;
+            ballOf[q] = cl;
+            ballOf[q + 1] = w;
+            ballOf[q + 2] = th;
+            ballOf[q + 3] = rayPad;
+            ballOf[q + 4] = rayKy;
+            makeBall(lay, i, f, cl, w, th);
+        }
+        pressKind[i] = BALL;
+    }
+
+    /**
+     * @return {@link #PAST} when neither the ray of {@link #cast} nor, while {@code rayWide}, a ray within a press's
+     *         reach of it can meet turned lane i's column: it passes the ball round that column by. A press then
+     *         leaves the lane out without taking its ray into the lane's frame (Kelvin 2026-11-21, weaker devices:
+     *         every press and every move of a finger went through all of My Soul Deep's 7 693 lanes that way, nearly
+     *         all of them far from the finger). {@link #BESIDE} when only a ray within that reach can,
+     *         {@link #MEETS} when this ray may or the ball cannot tell (a number that is not finite).
+     */
+    private int passes(int i) {
+        int o = 4 * i;
+        double dx = ball[o] - rayX, dy = ball[o + 1] - rayY, dz = ball[o + 2] - rayZ;
+        double along = dx * rayDx + dy * rayDy + dz * rayDz;
+        double by = dx * dx + dy * dy + dz * dz - along * along * rayInv; // the ray's line from the centre, squared
+        double reach = ball[o + 3] + raySlack;
+        if (!(by > reach * reach)) return MEETS; // also with a NaN
+        if (!rayWide) return PAST;
+        // a ray a press's reach aside on the screen is rayReach off for each unit in front of the eye: at most
+        // this much where it is in the ball
+        double ahead = rayW0 * ball[o] + rayW1 * ball[o + 1] + rayW2 * ball[o + 2] + rayW3 + ball[o + 3];
+        reach += 1.001 * rayReach * Math.max(ahead, 0.0);
+        return by > reach * reach ? PAST : BESIDE;
+    }
+
+    /**
+     * @return false when no ray within a press's reach of the ray of {@link #cast} can meet unturned lane i's column
+     *         (any height): seen from above, this ray's line passes the column's middle by farther than the column's
+     *         corner and what that reach comes to where it passes; this ray then does not meet it either, nor does
+     *         the press {@link #beside} moves it to. True also where this cannot tell.
+     */
+    private boolean nearFlat(int i) {
+        if (rayUp) return true;
+        int o = 3 * i;
+        double dx = pressAt[o] - rayX, dz = pressAt[o + 1] - rayZ;
+        double ahead = rayAhead + rayAway * (dx * rayDx + dz * rayDz) / rayFlat; // in front of the eye where it passes
+        double round = pressAt[o + 2] + rayReach * Math.max(ahead, 0.0);
+        double by = (dz * rayDx - dx * rayDz) / rayFlatRoot;
+        return !(Math.abs(by) > round / (1.0 - raySteep) * 1.001 + raySlack);
+    }
+
+    /** Notes lane i as one a press within the reach of this one may meet ({@link #cast}, again). */
+    private void noteNear(int i) {
+        if (nearCount == nearLane.length) nearLane = java.util.Arrays.copyOf(nearLane, nearCount * 2);
+        nearLane[nearCount++] = i;
+    }
+
+    /** Notes lane i as one this press does not meet but one within its reach may, for {@link #beside}. */
+    private void side(int i) {
+        if (sideCount == sideLane.length) sideLane = java.util.Arrays.copyOf(sideLane, sideCount * 2);
+        sideLane[sideCount++] = i;
+    }
+
+    /** The lanes the last wide {@link #cast} noted ({@link #noteNear}, {@link #side}), in their order. */
+    private int[] nearLane = new int[256], sideLane = new int[64];
+    private int nearCount, sideCount;
+    /** {@link #beside}: the point of the screen the press counts as made at. */
+    private float sideX, sideY;
+    /** {@link #beside} looks this many steps out, this many ways round ({@link #SPOKE}: each way's x and y). */
+    private static final int RINGS = 4, SPOKES = 16;
+    private static final float[] SPOKE = new float[2 * SPOKES];
+
+    static {
+        for (int a = 0; a < SPOKES; a++) {
+            SPOKE[2 * a] = (float) Math.cos(2.0 * Math.PI * a / SPOKES);
+            SPOKE[2 * a + 1] = (float) Math.sin(2.0 * Math.PI * a / SPOKES);
+        }
+    }
+
+    /**
+     * The point of the screen a press at (x, y) that met the column of no lane awaiting one counts as made at
+     * ({@link #toField}; Kelvin 2026-11-21 03:27 「稍微放宽一点判定范围限制」): the nearest point where a press meets
+     * the column of a lane awaiting one that this press does not meet ({@link #side}), no farther than
+     * {@link #PRESS_REACH}, looked for ring by ring round the press and then along the way it was found: into
+     * {@link #sideX}, {@link #sideY}. A press there meets that column itself, so the reach lays no lane's area over
+     * another's: lanes are judged together only where their own areas overlap (Kelvin 2026-11-21 04:00
+     * 「应该要利用这个特性的就利用，不利用的就要避开」).
+     *
+     * @return false when there is none
+     */
+    private boolean beside(LaneLayout lay, Awaits awaits, float x, float y) {
+        int n = 0;
+        for (int k = 0; k < sideCount; k++) {
+            if (awaits.awaits(sideLane[k])) sideLane[n++] = sideLane[k];
+        }
+        float step = PRESS_REACH * viewH / RINGS, best = Float.POSITIVE_INFINITY;
+        for (int j = 1; n > 0 && j <= RINGS && best == Float.POSITIVE_INFINITY; j++) {
+            for (int a = 0; a < SPOKES; a++) {
+                float ux = SPOKE[2 * a], uy = SPOKE[2 * a + 1], hi = step * j;
+                aim(x + hi * ux, y + hi * uy);
+                int lane = -1;
+                for (int k = 0; k < n && lane < 0; k++) {
+                    if (meets(lay, sideLane[k])) lane = sideLane[k];
+                }
+                if (lane < 0) continue;
+                float lo = hi - step; // the ring before met none: where that lane's area begins this way
+                for (int q = 0; q < 5; q++) {
+                    float mid = 0.5f * (lo + hi);
+                    aim(x + mid * ux, y + mid * uy);
+                    if (meets(lay, lane)) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                if (hi < best) {
+                    best = hi;
+                    sideX = x + hi * ux;
+                    sideY = y + hi * uy;
+                }
+            }
+        }
+        return best < Float.POSITIVE_INFINITY;
+    }
+
+    /** Sets {@link #near} and {@link #far} to the ray of a press at (x, y), as {@link #cast} does. */
+    private void aim(float x, float y) {
+        float nx = (x - cx) / (viewW * 0.5f);
+        float ny = (y - cy) / (viewH * 0.5f);
+        near.set(nx, ny, -1f).prj(inverse);
+        far.set(nx, ny, 1f).prj(inverse).sub(near);
+    }
+
+    /** @return true when the ray {@link #near}, {@link #far} meets lane i's column, as {@link #cast} tells it */
+    private boolean meets(LaneLayout lay, int i) {
+        float w = lay.columnWidth(i);
+        int f = lay.turned(i) || lay.scale(i) != 1f ? laneFrame(i) : -1;
+        if (f < 0) {
+            float cf = frontOf(lay, i);
+            return slab(lay.columnLeft(i), lay.columnLeft(i) + w, cf, cf - thick(lay.length(i)),
+                Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY) < Float.POSITIVE_INFINITY;
+        }
+        wNear.set(near);
+        wFar.set(far);
+        unframe(f, near, false);
+        unframe(f, far, true);
+        float g = lineL + lay.lift(i, Line.LOWER) * rayKy;
+        float u = lineU + lay.lift(i, Line.UPPER) * rayKy;
+        boolean in = slab(lay.columnLeft(i), lay.columnLeft(i) + w, 0f, -thick(lay.length(i)),
+            Math.min(g, u) - rayPad, Math.max(g, u) + rayPad) < Float.POSITIVE_INFINITY;
+        near.set(wNear);
+        far.set(wFar);
+        return in;
+    }
+
+    /**
+     * Sets lane i's ball ({@link #ball}): round the column {@link #toField} gives its slab, [cl, cl + w] across, the
+     * zone past each of its lines up and down, th deep from its front, taken through its frame f into the world, and
+     * a little over (1, a hundredth of it, and what the rounding of large numbers may come to). None (NaN) for a
+     * frame that is not a turn times a size: {@link #unframe} takes the ray back as through one.
+     */
+    private void makeBall(LaneLayout lay, int i, int f, float cl, float w, float th) {
+        int o = 4 * i, p = f * FRAME_FLOATS;
+        float g = lineL + lay.lift(i, Line.LOWER) * rayKy;
+        float u = lineU + lay.lift(i, Line.UPPER) * rayKy;
+        double x0 = cl, x1 = cl + w, y0 = Math.min(g, u) - rayPad, y1 = Math.max(g, u) + rayPad;
+        double xc = 0.5 * (x0 + x1), yc = 0.5 * (y0 + y1), zc = -0.5 * th;
+        double hx = 0.5 * Math.abs(x1 - x0), hy = 0.5 * Math.abs(y1 - y0), hz = 0.5 * Math.abs((double) th);
+        double m0 = frames[p], m1 = frames[p + 1], m2 = frames[p + 2], m3 = frames[p + 3], m4 = frames[p + 4];
+        double m5 = frames[p + 5], m6 = frames[p + 6], m7 = frames[p + 7], m8 = frames[p + 8];
+        double k = frameK[f], kk = k * k, tol = 1e-5 * kk;
+        // a turn times k: its columns k long and square to one another
+        boolean turn = Math.abs(m0 * m0 + m3 * m3 + m6 * m6 - kk) <= tol
+            && Math.abs(m1 * m1 + m4 * m4 + m7 * m7 - kk) <= tol && Math.abs(m2 * m2 + m5 * m5 + m8 * m8 - kk) <= tol
+            && Math.abs(m0 * m1 + m3 * m4 + m6 * m7) <= tol && Math.abs(m0 * m2 + m3 * m5 + m6 * m8) <= tol
+            && Math.abs(m1 * m2 + m4 * m5 + m7 * m8) <= tol;
+        if (!turn) {
+            ball[o + 3] = Float.NaN;
+            return;
+        }
+        double cx = m0 * xc + m1 * yc + m2 * zc + frames[p + 9];
+        double cy = m3 * xc + m4 * yc + m5 * zc + frames[p + 10];
+        double cz = m6 * xc + m7 * yc + m8 * zc + frames[p + 11];
+        double ak = Math.abs(k);
+        double r = ak * Math.sqrt(hx * hx + hy * hy + hz * hz);
+        double over = 1.0 + 0.01 * r + 4e-5 * ak * (Math.sqrt(xc * xc + yc * yc + zc * zc) + hx + hy + hz)
+            + 1e-5 * (Math.abs(cx) + Math.abs(cy) + Math.abs(cz));
+        ball[o] = (float) cx;
+        ball[o + 1] = (float) cy;
+        ball[o + 2] = (float) cz;
+        ball[o + 3] = (float) ((r + over) * 1.000001);
     }
 
     /** Notes lane i, whose column the ray entered at {@link #hitAt}, t along it ({@link #slabSide}: how). */
@@ -594,6 +1068,65 @@ public final class View3D implements HitFx.Projection {
     private static final float SEEN_A = 0.002f;
     /** Where {@link #toField}'s ray meets the front column of any lane, of a shown one, of one awaiting a press. */
     private final Vector3 atAny = new Vector3(), atSeen = new Vector3(), atWant = new Vector3();
+
+    /**
+     * Where lane i's column, the one a press meets ({@link #toField}), shows on the flat picture, for a tool to show
+     * where a press counts (Kelvin 2026-11-21 13:44 「显示判定区间，也就是这个三维轨道投影到二维平面上可供点击的区间」;
+     * the game itself shows none of it): into {@code out} the x and y of its eight corners, 16 floats; the outline
+     * round them is the area. An unturned column stands at any height: its corners are given as far up and down as
+     * it stays in front of the eye, no farther than 64 times the picture's height from the middle of the chart's
+     * lines.
+     *
+     * @return false when the lane takes no press this way (not active, no width, a flat field, whose lanes take a
+     *         press by its x) or its column is not in front of the eye
+     */
+    public boolean pressArea(LaneLayout lay, int i, float[] out) {
+        float w = lay.columnWidth(i);
+        if (straight && !lay.moving() || !lay.active(i) || w <= 0f || !(lay.scale(i) > 0f)) return false;
+        int f = lay.turned(i) || lay.scale(i) != 1f ? laneFrame(i) : -1;
+        float l = lay.columnLeft(i), deep = thick(lay.length(i)), front = f < 0 ? frontOf(lay, i) : 0f;
+        float[] m = cam.combined.val;
+        float y0, y1;
+        if (f >= 0) { // a turned lane's column as cast() takes it: as far as its zones reach
+            float g = lineL + lay.lift(i, Line.LOWER) * Field.ky();
+            float u = lineU + lay.lift(i, Line.UPPER) * Field.ky();
+            y0 = Math.min(g, u) - Field.zoneHalf();
+            y1 = Math.max(g, u) + Field.zoneHalf();
+        } else {
+            y0 = 0.5f * (lineL + lineU) - 64f * viewH;
+            y1 = 0.5f * (lineL + lineU) + 64f * viewH;
+            // each unit up is this much farther in front of the eye; the least its four edges are at height 0
+            float up = m[Matrix4.M31];
+            float least = m[Matrix4.M30] * l + m[Matrix4.M32] * (front - deep) + m[Matrix4.M33]
+                + Math.min(m[Matrix4.M30] * w, 0f) + Math.min(m[Matrix4.M32] * deep, 0f);
+            if (up > 0f) y0 = Math.max(y0, (1.01f * cam.near - least) / up);
+            if (up < 0f) y1 = Math.min(y1, (1.01f * cam.near - least) / up);
+            if (!(y0 < y1)) return false;
+        }
+        for (int c = 0; c < 8; c++) {
+            framePoint(f, (c & 1) == 0 ? l : l + w, (c & 2) == 0 ? y0 : y1, (c & 4) == 0 ? front - deep : front,
+                areaPt);
+            float px = areaPt[0], py = areaPt[1], pz = areaPt[2];
+            float pw = m[Matrix4.M30] * px + m[Matrix4.M31] * py + m[Matrix4.M32] * pz + m[Matrix4.M33];
+            if (!(pw > cam.near)) return false;
+            out[2 * c] = cx + 0.5f * viewW * (m[Matrix4.M00] * px + m[Matrix4.M01] * py + m[Matrix4.M02] * pz
+                + m[Matrix4.M03]) / pw;
+            out[2 * c + 1] = cy + 0.5f * viewH * (m[Matrix4.M10] * px + m[Matrix4.M11] * py + m[Matrix4.M12] * pz
+                + m[Matrix4.M13]) / pw;
+        }
+        return true;
+    }
+
+    /**
+     * @return true when a press that lands no farther than {@link #PRESS_REACH} of the picture's height from lane
+     *         i's area ({@link #pressArea}) still counts as on it while the lane awaits one: a lane turned, sized
+     *         or moved in depth (a lane of the row takes its neighbour's press by the engine's own rule)
+     */
+    public boolean pressReaches(LaneLayout lay, int i) {
+        return lay.turned(i) || lay.scale(i) != 1f || lay.moveZ(i) != 0f;
+    }
+
+    private final float[] areaPt = new float[3];
 
     /**
      * @return the lane whose column the last {@link #toField} met (its point is then on that column as drawn before
@@ -693,6 +1226,16 @@ public final class View3D implements HitFx.Projection {
     private int[] laneFrames = new int[0];
     private int[] seaFrames = new int[0];
     private int laneFrameCount, seaFrameCount;
+    /** What the lanes' frames were made with ({@link #poseFrames}): the layout, its lanes, the lines, the depth … */
+    private LaneLayout frameLay;
+    private int frameLanes;
+    private float frameYl, frameYu, frameKy, frameDepth;
+    /** … and each lane's pose's count ({@link LaneLayout#poseStamp}) and centre. */
+    private long[] framePose = new long[0];
+    private float[] frameX = new float[0];
+    /** Which making of a frame each lane's is ({@link #frameMade} then; never 0): another one, another frame. */
+    private long[] frameGen = new long[0];
+    private long frameMade;
     /** The frame the vertices, boxes and sheets go through next ({@link #frame(int)}; −1: none). */
     private int curFrame = -1;
     private final float[] axes = new float[9];
@@ -700,6 +1243,15 @@ public final class View3D implements HitFx.Projection {
     private float lineL, lineU;
     private final Matrix4 frameProj = new Matrix4();
     private final Matrix4 frameTmp = new Matrix4();
+    /**
+     * {@link #frameCombined} of each frame at depth 0, kept (16 floats a frame, {@code keptGen} the camera it was made
+     * with) while the frame and the camera's projection stay as they are: the field asks for a lane's some eight
+     * times a frame (Kelvin 2026-11-20, weaker devices). {@code camKept} is the projection {@code camGen} counts.
+     */
+    private float[] keptProj = new float[0];
+    private int[] keptGen = new int[0];
+    private final float[] camKept = new float[16];
+    private int camGen = 1;
 
     /**
      * @return true when lane i is drawn through a frame of its own: turned ({@link LaneLayout#turned}), moved in
@@ -711,6 +1263,10 @@ public final class View3D implements HitFx.Projection {
         return lay.turned(i) || lay.moveZ(i) != 0f || lay.scale(i) != 1f;
     }
 
+    private static boolean same(float a, float b) {
+        return Float.floatToRawIntBits(a) == Float.floatToRawIntBits(b);
+    }
+
     /** Sets this frame's frames: one for each lane with a frame of its own ({@link #ownFrame}) and each turned sea. */
     private void poseFrames(GameEngine e) {
         LaneLayout lay = e.layout();
@@ -719,22 +1275,38 @@ public final class View3D implements HitFx.Projection {
         seaFrameCount = chart != null ? chart.seas().size() : 0;
         if (laneFrames.length < laneFrameCount) laneFrames = new int[laneFrameCount];
         if (seaFrames.length < seaFrameCount) seaFrames = new int[seaFrameCount];
-        frameCount = 0;
         stamp++;
+        pressEpoch++;
         float ky = Field.ky();
         float yl = e.lineY(Line.LOWER);
         float yu = e.lineY(Line.UPPER);
         lineL = yl;
         lineU = yu;
-        for (int i = 0; i < laneFrameCount; i++) {
-            laneFrames[i] = -1;
-            if (!(depth > 0f) || !ownFrame(lay, i)) continue;
-            lay.axes(i, axes);
-            float f = -lay.moveZ(i) * depth / DEPTH;
-            float py = 0.5f * (yl + lay.lift(i, Line.LOWER) * ky + yu + lay.lift(i, Line.UPPER) * ky);
-            // it turns about its origin as charted, whatever the key size draws it at
-            laneFrames[i] = addFrame(lay.centre(i), py, f - 0.5f * thick(lay.chartLength(i)), f, lay.scale(i));
+        // lane i's frame is frame i, kept while it stays as it is (Kelvin 2026-11-20, weaker devices: My Soul Deep's
+        // graveyard stands still): the layout, the lines and the depth the same, its pose not made again and its
+        // centre where it was
+        boolean all = lay != frameLay || laneFrameCount != frameLanes || !same(yl, frameYl) || !same(yu, frameYu)
+            || !same(ky, frameKy) || !same(depth, frameDepth);
+        frameLay = lay;
+        frameLanes = laneFrameCount;
+        frameYl = yl;
+        frameYu = yu;
+        frameKy = ky;
+        frameDepth = depth;
+        if (framePose.length < laneFrameCount) {
+            framePose = new long[laneFrameCount];
+            frameX = new float[laneFrameCount];
+            frameGen = new long[laneFrameCount];
+            all = true;
         }
+        if (depth > 0f) frameRoom(laneFrameCount);
+        frameAll = all;
+        if (laneFrameCount >= BACK_WIDE) Crew.shared().run(frameJob, laneFrameCount, BACK_BLOCK);
+        else frameJob.run(0, laneFrameCount, 0);
+        for (int i = 0; i < laneFrameCount; i++) { // the makings counted in the lanes' order
+            if (frameGen[i] == 0) frameGen[i] = ++frameMade;
+        }
+        frameCount = laneFrameCount; // the seas' and the frozen lanes' frames come after the lanes'
         float beat = lay.beat();
         for (int j = 0; j < seaFrameCount; j++) {
             Sea s = chart.seas().get(j);
@@ -746,15 +1318,69 @@ public final class View3D implements HitFx.Projection {
     }
 
     /**
+     * {@link #poseFrames} for the lanes of a block (Kelvin 2026-11-21 「最多同时移动5000轨道，轨道上限15000」, 11-22
+     * 「即便发热也要达到至少45帧」: with thousands of lanes moving, what {@link #drawBack} works out for each lane was
+     * half a frame on one thread): lane i's frame is frame i and all it reads and writes here is lane i's own, so the
+     * hands share the lanes out ({@link Crew}) and the frames come out as one thread makes them. Which making each is
+     * ({@link #frameGen}) is counted afterwards, in the lanes' order: 0 marks one made here.
+     */
+    private final Crew.Job frameJob = new Crew.Job() {
+        @Override
+        public void run(int from, int to, int hand) {
+            LaneLayout lay = frameLay;
+            float[] a = handAxes[hand];
+            float yl = frameYl, yu = frameYu, ky = frameKy;
+            boolean all = frameAll;
+            for (int i = from; i < to; i++) {
+                long pose = lay.poseStamp(i);
+                float x = lay.centre(i);
+                if (!all && pose == framePose[i] && same(x, frameX[i])) continue;
+                framePose[i] = pose;
+                frameX[i] = x;
+                frameGen[i] = 0;
+                laneFrames[i] = -1;
+                if (!(depth > 0f) || !ownFrame(lay, i)) continue;
+                lay.axes(i, a);
+                float f = -lay.moveZ(i) * depth / DEPTH;
+                float py = 0.5f * (yl + lay.lift(i, Line.LOWER) * ky + yu + lay.lift(i, Line.UPPER) * ky);
+                // it turns about its origin as charted, whatever the key size draws it at
+                putFrame(i, a, x, py, f - 0.5f * thick(lay.chartLength(i)), f, lay.scale(i));
+                laneFrames[i] = i;
+            }
+        }
+    };
+    /** Whether {@link #frameJob} makes every lane's frame anew, and each hand's own axes to work in. */
+    private boolean frameAll;
+    private final float[][] handAxes = new float[Crew.HANDS][9];
+    /** From this many lanes on {@link #drawBack}'s work for each lane is shared out, this many lanes at a time. */
+    private static final int BACK_WIDE = 1024, BACK_BLOCK = 128;
+
+    /** Makes room for n frames. */
+    private void frameRoom(int n) {
+        if (frames.length < n * FRAME_FLOATS) frames = java.util.Arrays.copyOf(frames, 2 * n * FRAME_FLOATS);
+        if (frameK.length < n) frameK = java.util.Arrays.copyOf(frameK, 2 * n);
+        if (keptGen.length < n) {
+            keptGen = java.util.Arrays.copyOf(keptGen, 2 * n);
+            keptProj = java.util.Arrays.copyOf(keptProj, 16 * keptGen.length);
+        }
+    }
+
+    /**
      * Adds the frame turning by {@link #axes} (chart axes, z inward) and sizing by k about (px, py, pz) after a shift
      * dz in depth.
      */
     private int addFrame(float px, float py, float pz, float dz, float k) {
-        int o = frameCount * FRAME_FLOATS;
-        if (frames.length < o + FRAME_FLOATS) frames = java.util.Arrays.copyOf(frames, 2 * (o + FRAME_FLOATS));
-        if (frameK.length <= frameCount) frameK = java.util.Arrays.copyOf(frameK, 2 * frameCount + 2);
-        frameK[frameCount] = k;
-        float[] a = axes; // in the view's axes (z towards the eye): z's sign changed on both sides
+        frameRoom(frameCount + 1);
+        putFrame(frameCount, axes, px, py, pz, dz, k);
+        return frameCount++;
+    }
+
+    /** Sets frame {@code at} (there is room for it) as {@link #addFrame} adds one, turning by the axes {@code a}. */
+    private void putFrame(int at, float[] a, float px, float py, float pz, float dz, float k) {
+        int o = at * FRAME_FLOATS;
+        keptGen[at] = 0; // a new frame in this place: its kept projection is the old one's
+        frameK[at] = k;
+        // in the view's axes (z towards the eye): z's sign changed on both sides
         frames[o] = a[0];
         frames[o + 1] = a[3];
         frames[o + 2] = -a[6];
@@ -771,7 +1397,6 @@ public final class View3D implements HitFx.Projection {
         frames[o + 9] = px + frames[o] * qx + frames[o + 1] * qy + frames[o + 2] * qz;
         frames[o + 10] = py + frames[o + 3] * qx + frames[o + 4] * qy + frames[o + 5] * qz;
         frames[o + 11] = pz + frames[o + 6] * qx + frames[o + 7] * qy + frames[o + 8] * qz;
-        return frameCount++;
     }
 
     /** @return lane i's frame this frame, or −1 while it has none ({@link #ownFrame}; or the field is flat) */
@@ -825,15 +1450,25 @@ public final class View3D implements HitFx.Projection {
      */
     public int pastFrame(LaneLayout past, Note n, float yl, float yu) {
         int i = past.keyLane(n);
-        if (!active || !(depth > 0f) || i < 0 || !ownFrame(past, i)) return -1;
+        if (!active || !(depth > 0f) || i < 0) return -1;
+        int k = lanePastFrame(past, i, yl, yu);
+        if (k <= 0 || !sameAsLast(k)) return k;
+        frameCount--;
+        return k - 1;
+    }
+
+    /**
+     * @return a frame for lane i of {@code past} (a layout at an earlier moment, the chart's lines then at world y
+     *         {@code yl} and {@code yu}) as {@link #poseFrames} makes it, added this frame; −1 when it has none then
+     *         ({@link #ownFrame})
+     */
+    private int lanePastFrame(LaneLayout past, int i, float yl, float yu) {
+        if (!ownFrame(past, i)) return -1;
         past.axes(i, axes);
         float ky = Field.ky();
         float f = -past.moveZ(i) * depth / DEPTH;
         float py = 0.5f * (yl + past.lift(i, Line.LOWER) * ky + yu + past.lift(i, Line.UPPER) * ky);
-        int k = addFrame(past.centre(i), py, f - 0.5f * thick(past.chartLength(i)), f, past.scale(i));
-        if (k == 0 || !sameAsLast(k)) return k;
-        frameCount--;
-        return k - 1;
+        return addFrame(past.centre(i), py, f - 0.5f * thick(past.chartLength(i)), f, past.scale(i));
     }
 
     /** @return true when frame k turns and shifts as frame k − 1 does */
@@ -865,10 +1500,35 @@ public final class View3D implements HitFx.Projection {
      * the column glow ({@link #cull}): the separators' glow, the ticks, the line ripples and swells.
      */
     private static final float CULL_MARGIN = 64f;
-    /** Lanes whose column or field picture may show this frame ({@link #cull}); none culled past the count. */
-    private boolean[] laneSeen = new boolean[0];
+    /**
+     * Whether each lane's column or field picture may show this frame ({@link #laneSeen}): 0 not looked at yet, 1 it
+     * may, 2 it lies outside the view; none culled past the count.
+     */
+    private byte[] laneSeen = new byte[0];
     private int laneSeenCount;
-    private final float[] cullTmp = new float[3];
+    /** The lanes that may draw something this frame, in order ({@link #seenLanes}): made once after {@link #cull}. */
+    private int[] seenList = new int[0];
+    /** Whether {@link #seenLanes} lists each lane: worked out a lane at a time ({@code seenJob}). */
+    private boolean[] seenPick = new boolean[0];
+    private int seenCount;
+    private boolean seenMade;
+    private float seenBeat;
+    /** Each lane's {@link #laneScale}, worked out when first asked for after the {@link #cull} numbered so. */
+    private float[] laneScales = new float[0];
+    private int[] scaleAt = new int[0];
+    private int cullStamp;
+    /** Pixels a unit covers at clip w 1 at most, and how much a unit changes clip w at most ({@link #laneScale}). */
+    private float scaleK, scaleW;
+    /** What {@link #cull} was called with this frame, and the camera's projection then ({@link #seen}). */
+    private LaneLayout cullLay;
+    private int cullN;
+    private float cullYl, cullYu, cullDown, cullUp, cullFade;
+    private final float[] cullM = new float[16];
+    /**
+     * The six sides of the view {@link #cull} saw, four floats each: a point (x, y, z) of the world is not past a side
+     * while a·x + b·y + c·z + d ≥ 0 ({@link #boxSeen}).
+     */
+    private final float[] cullSides = new float[24];
 
     /**
      * Where point (x, y) of frame f's flat picture (on its front, f −1: the front plane) shows in the flat picture:
@@ -896,6 +1556,21 @@ public final class View3D implements HitFx.Projection {
      *         picture {@code z} reference units deeper than its plane (a key's own depth); valid until the next call
      */
     public Matrix4 frameCombined(int f, float z) {
+        boolean keep = Float.floatToRawIntBits(z) == 0; // +0 only: −0 may give other zeros
+        if (keep) {
+            float[] c = cam.combined.val;
+            for (int j = 0; j < 16; j++) {
+                if (Float.floatToRawIntBits(c[j]) != Float.floatToRawIntBits(camKept[j])) {
+                    System.arraycopy(c, 0, camKept, 0, 16); // the camera moved (the chart editor swaps it in a frame)
+                    camGen++;
+                    break;
+                }
+            }
+            if (keptGen[f] == camGen) {
+                System.arraycopy(keptProj, 16 * f, frameProj.val, 0, 16);
+                return frameProj;
+            }
+        }
         int o = f * FRAME_FLOATS;
         float dz = -z * depth / DEPTH;
         float[] m = frameTmp.val;
@@ -913,7 +1588,12 @@ public final class View3D implements HitFx.Projection {
         m[Matrix4.M23] = frames[o + 11] + frames[o + 8] * dz;
         m[Matrix4.M30] = m[Matrix4.M31] = m[Matrix4.M32] = 0f;
         m[Matrix4.M33] = 1f;
-        return frameProj.set(cam.combined).mul(frameTmp);
+        frameProj.set(cam.combined).mul(frameTmp);
+        if (keep) {
+            System.arraycopy(frameProj.val, 0, keptProj, 16 * f, 16);
+            keptGen[f] = camGen;
+        }
+        return frameProj;
     }
 
     /**
@@ -993,6 +1673,7 @@ public final class View3D implements HitFx.Projection {
     void drawBack(GameEngine e, float alpha) {
         poseFrames(e);
         laneSeenCount = 0;
+        lanesLay = null;
         if (depth <= 0f) {
             boxCount = 0;
             framed = 0;
@@ -1013,65 +1694,9 @@ public final class View3D implements HitFx.Projection {
         float fade = COLUMN_FADE * ky;
         int n = columnStops(lo, hi, down, up, fade, stops);
         cull(lay, n, yl, yu, down, up, fade);
-        for (int i = 0; a > 0f && i < lay.count(); i++) {
-            float w = lay.columnWidth(i);
-            float op = lay.opacity(i) * a;
-            if (!lay.active(i) || w <= 0f || op <= 0.002f || !laneSeen(i)) continue;
-            float l = lay.columnLeft(i);
-            float r = l + w;
-            int m = column(lay, i, n, yl, yu, down, up, fade);
-            frame(laneFrame(i));
-            tint(lay.mine(i));
-            for (int k = 0; k + 1 < m; k++) {
-                float y0 = cur[2 * k];
-                float y1 = cur[2 * k + 2];
-                float a0 = FACE_A * op * cur[2 * k + 1];
-                float a1 = FACE_A * op * cur[2 * k + 3];
-                quadZ(l, y0, a0, l, y1, a1, face);  // left side
-                quadZ(r, y0, a0, r, y1, a1, face);  // right side
-                wall(l, r, y0, a0, y1, a1, back);   // back
-                wall(l, r, y0, a0, y1, a1, front);  // front
-            }
-            for (int li = 0; li < Line.COUNT; li++) {
-                float y = e.lineY(Line.of(li)) + lay.lift(i, Line.of(li)) * ky;
-                float pa = PLANE_A * op;
-                vertex(l, y, front, plane, pa);
-                vertex(r, y, front, plane, pa);
-                vertex(r, y, back, plane, pa);
-                vertex(l, y, front, plane, pa);
-                vertex(r, y, back, plane, pa);
-                vertex(l, y, back, plane, pa);
-            }
-            frame(-1);
-        }
-        begin(GL20.GL_LINES);
-        for (int i = 0; a > 0f && i < lay.count(); i++) {
-            float w = lay.columnWidth(i);
-            float op = lay.opacity(i) * a;
-            if (!lay.active(i) || w <= 0f || op <= 0.002f || !laneSeen(i)) continue;
-            float l = lay.columnLeft(i);
-            float r = l + w;
-            int m = column(lay, i, n, yl, yu, down, up, fade);
-            frame(laneFrame(i));
-            tint(lay.mine(i));
-            for (int k = 0; k + 1 < m; k++) {
-                for (int c = 0; c < 4; c++) {
-                    float x = c % 2 == 0 ? l : r;
-                    float z = c < 2 ? front : back;
-                    vertex(x, cur[2 * k], z, edge, EDGE_A * op * cur[2 * k + 1]);
-                    vertex(x, cur[2 * k + 2], z, edge, EDGE_A * op * cur[2 * k + 3]);
-                }
-            }
-            for (int li = 0; li < Line.COUNT; li++) {
-                float y = e.lineY(Line.of(li)) + lay.lift(i, Line.of(li)) * ky;
-                vertex(l, y, back, rim, op);
-                vertex(r, y, back, rim, op);
-                vertex(l, y, front, rim, op);
-                vertex(l, y, back, rim, op);
-                vertex(r, y, front, rim, op);
-                vertex(r, y, back, rim, op);
-            }
-            frame(-1);
+        laneFx.plan(chart, lay, beat, (float) (e.visualMs() / 1000.0));
+        if (!gpuBack(lay, chart != null ? chart.lanesShown(beat) : 1f, a, n, yl, yu, down, up, fade, ky)) {
+            cpuBack(e, lay, a, n, yl, yu, down, up, fade, ky);
         }
         tint(0f);
         front = 0f;
@@ -1079,6 +1704,583 @@ public final class View3D implements HitFx.Projection {
         boxCount = 0;
         framed = 0;
         sheetCount = 0;
+    }
+
+    /**
+     * The lanes' columns placed by the GPU ({@link LaneMesh}): a record for each lane in view, which the field's
+     * passes draw from too ({@link #lanes}), and the columns in two draws (their faces, their edges).
+     *
+     * @param shown how much the chart shows its lanes
+     * @param a     the columns' opacity
+     * @return false when that cannot be done here (no GLES 3.0): nothing is drawn, {@link #cpuBack} draws them
+     */
+    private boolean gpuBack(LaneLayout lay, float shown, float a, int n, float yl, float yu, float down, float up,
+                            float fade, float ky) {
+        if (!LaneMesh.usable()) return false;
+        if (lanes == null) lanes = new LaneMesh();
+        int[] seen = seenLanes(lay);
+        int cnt = seen != null ? seenCount : 0;
+        if (!lanes.begin(cnt)) return false;
+        float[] d = lanes.data, fine = lanes.detail;
+        if (recBits.length < cnt) recBits = new byte[Math.max(cnt, seen.length)];
+        recData = d;
+        recKy = ky;
+        recA = a;
+        recShown = shown;
+        if (cnt >= BACK_WIDE) Crew.shared().run(recordJob, cnt, BACK_BLOCK);
+        else recordJob.run(0, cnt, 0);
+        recData = null;
+        byte[] bits = recBits;
+        int nf = 0, last = -1;
+        for (int q = 0; q < cnt; q++) { // what goes over the lanes in order, by what the records' makers noted
+            byte b = bits[q];
+            if ((b & 1) != 0) last = seen[q];
+            if ((b & 2) != 0) System.arraycopy(d, q * LaneMesh.REC, fine, nf++ * LaneMesh.REC, LaneMesh.REC);
+        }
+        lanes.end(cnt, nf);
+        if (a > 0f) {
+            float[] c = columnColours;
+            put(c, 0, FACE, FACE_A);
+            put(c, 4, EDGE, EDGE_A);
+            put(c, 8, PLANE, PLANE_A);
+            put(c, 12, Color.WHITE, 1f);
+            put(c, 16, MINE_FACE, 0f);
+            put(c, 20, Theme.MINE, 0f);
+            put(c, 24, MINE_PLANE, 0f);
+            put(c, 28, MINE_LIGHT, 0f);
+            laneTrails(null, lay, a, n, yl, yu, down, up, fade, ky, true);
+            lanes.columns(cam.combined, yl, yu, down, up, fade, a, c);
+            laneAlone(null, lay, a, n, yl, yu, down, up, fade, ky, true);
+        }
+        if (last >= 0) column(lay, last, n, yl, yu, down, up, fade); // as the last lane drawn leaves them
+        lanesLay = lay;
+        return true;
+    }
+
+    /**
+     * {@link #gpuBack}'s records for a block of the lanes in view: each is its lane's own, so the hands share them
+     * out (as {@link #frameJob}). With each goes a note ({@code recBits}) of what {@link #gpuBack} asks of it going
+     * over them in order, so that it reads no record for that: bit 0 the column shows at all, bit 1 it is large
+     * enough on the screen for its ticks to show (its separators are fainter than those).
+     */
+    private final Crew.Job recordJob = new Crew.Job() {
+        @Override
+        public void run(int from, int to, int hand) {
+            LaneLayout lay = cullLay;
+            float[] d = recData;
+            int[] seen = seenList;
+            byte[] bits = recBits;
+            float ky = recKy, a = recA, shown = recShown;
+            for (int q = from; q < to; q++) {
+                int i = seen[q], o = q * LaneMesh.REC;
+                record(d, o, lay, i, laneFrame(i), ky);
+                float op = d[o + 16], s = laneScale(lay, i), tick = op * shown;
+                bits[q] = (byte) ((op * a > 0.002f ? 1 : 0)
+                    | (tick > 0.01f && !(FieldRenderer.TICK_A * tick * 2f * s < FieldRenderer.FAINT) ? 2 : 0));
+                if (laneFx.alone(i)) d[o + 21] = -1f - d[o + 21]; // drawn alone afterwards (laneAlone)
+            }
+        }
+    };
+
+    /**
+     * Writes lane i's record as {@link LaneMesh} reads it to {@code d[o..]}: the rows of its frame f (−1: none), its
+     * column's place, its lines' lifts, its opacities and red, its size on the screen, its depth and reaches and
+     * which lane it is. Each hand of {@link #recordJob} writes its own lanes' records.
+     */
+    private void record(float[] d, int o, LaneLayout lay, int i, int f, float ky) {
+        if (f >= 0) { // its frame by rows: turn, then shift
+            int p = f * FRAME_FLOATS;
+            d[o] = frames[p];
+            d[o + 1] = frames[p + 1];
+            d[o + 2] = frames[p + 2];
+            d[o + 3] = frames[p + 9];
+            d[o + 4] = frames[p + 3];
+            d[o + 5] = frames[p + 4];
+            d[o + 6] = frames[p + 5];
+            d[o + 7] = frames[p + 10];
+            d[o + 8] = frames[p + 6];
+            d[o + 9] = frames[p + 7];
+            d[o + 10] = frames[p + 8];
+            d[o + 11] = frames[p + 11];
+        } else {
+            d[o] = d[o + 5] = d[o + 10] = 1f;
+            d[o + 1] = d[o + 2] = d[o + 3] = d[o + 4] = d[o + 6] = d[o + 7] = d[o + 8] = d[o + 9] = 0f;
+            d[o + 11] = 0f;
+        }
+        d[o + 12] = lay.columnLeft(i);
+        d[o + 13] = lay.columnWidth(i);
+        d[o + 14] = lay.lift(i, Line.LOWER) * ky;
+        d[o + 15] = lay.lift(i, Line.UPPER) * ky;
+        d[o + 16] = lay.opacity(i);
+        d[o + 17] = lay.lineOpacity(i);
+        d[o + 18] = lay.mine(i);
+        d[o + 19] = Math.min(laneScale(lay, i), LaneMesh.SCALE_MAX);
+        d[o + 20] = -thick(lay.length(i)); // its front is at depth 0: a lane moved in depth has a frame
+        d[o + 21] = lay.reach(i);
+        d[o + 22] = lay.reachSky(i);
+        d[o + 23] = f >= 0 ? -(i + 1) : i + 1;
+    }
+    private float[] recData;
+    private byte[] recBits = new byte[0];
+    private float recKy, recA, recShown;
+
+    private static void put(float[] out, int o, Color c, float a) {
+        out[o] = c.r;
+        out[o + 1] = c.g;
+        out[o + 2] = c.b;
+        out[o + 3] = a;
+    }
+
+    /**
+     * @return the lanes as the GPU places them this frame: the records {@link #drawBack} made for {@code lay}'s lanes
+     *         in view ({@link #seenLanes}), or null when it drew the columns on the CPU
+     */
+    LaneMesh lanes(LaneLayout lay) {
+        return lay != null && lay == lanesLay ? lanes : null;
+    }
+
+    /**
+     * Draws the lanes' afterimages ({@link LaneFx}; Kelvin 2026-11-23) under the columns: for each lane with any that
+     * shows now, each copy a column as the lane was at the copy's moment (its place, turn, size, opacity and red; the
+     * lines and reaches as now), the oldest first.
+     *
+     * @param e   the engine, for the columns made on the CPU (null with {@code gpu})
+     * @param gpu true to draw them as {@link #gpuBack} draws the columns, else as {@link #cpuBack}
+     */
+    private void laneTrails(GameEngine e, LaneLayout lay, float a, int n, float yl, float yu, float down, float up,
+                            float fade, float ky, boolean gpu) {
+        int with = laneFx.trailCount();
+        if (with == 0 || !(a > 0f)) return;
+        float beat = lay.beat();
+        int c = 0;
+        for (int t = 0; t < with && c < MAX_COPIES; t++) {
+            int i = laneFx.trailLane(t);
+            float now = i < lay.count() && lay.active(i) ? lay.opacity(i) : 0f;
+            if (!(now * a > 0.002f)) continue;
+            for (NoteTrail tr : lay.lane(i).trails7()) {
+                for (int k = tr.copies(); k >= 1 && c < MAX_COPIES; k--) {
+                    float s = tr.momentOf(beat, k), ak = tr.alphaOf(k);
+                    if (!tr.inWindow(s) || !(ak * a > 0.002f)) continue;
+                    LaneLayout p = laneFx.past(lay, i, s);
+                    float w = p.columnWidth(i);
+                    float op = Math.min(ak * p.opacity(i), NoteTrail.READABILITY_CAP * now);
+                    if (!p.active(i) || w <= 0f || !(op * a > 0.002f)) continue;
+                    int f = lanePastFrame(p, i, yl, yu);
+                    if (gpu) {
+                        fxRoom(c + 1);
+                        record(fxRecs, c * LaneMesh.REC, p, i, f, ky);
+                        fxRecs[c * LaneMesh.REC + 16] = op;
+                    } else {
+                        if (copyTris.length <= c) {
+                            copyTris = java.util.Arrays.copyOf(copyTris, 2 * c + 8);
+                            copyLines = java.util.Arrays.copyOf(copyLines, 2 * c + 8);
+                        }
+                        makeBack(e, p, i, f, c, w, op * a, n, yl, yu, down, up, fade, ky);
+                    }
+                    c++;
+                }
+            }
+        }
+        if (c == 0) return;
+        if (gpu) {
+            lanes.columnsOf(fxRecs, c, cam.combined, yl, yu, down, up, fade, a, columnColours);
+            return;
+        }
+        for (int q = 0; q < c; q++) tape(copyTris[q], GL20.GL_TRIANGLES);
+        tapeFlush(GL20.GL_TRIANGLES);
+        for (int q = 0; q < c; q++) tape(copyLines[q], GL20.GL_LINES);
+        tapeFlush(GL20.GL_LINES);
+    }
+
+    /**
+     * Draws the lanes that glitch or bend this frame ({@link LaneFx#plan}) over the columns, each picture of them
+     * (a lane, or the lanes with the same glitches and distortions, {@link LaneFx#lead}) alone through the layer that
+     * tears and bends it ({@link LaneFx#in}, {@link LaneFx#out}); without that layer, as the rest.
+     *
+     * @param e   the engine, for the columns made on the CPU (null with {@code gpu})
+     * @param gpu true to draw them as {@link #gpuBack} draws the columns, else as {@link #cpuBack}
+     */
+    private void laneAlone(GameEngine e, LaneLayout lay, float a, int n, float yl, float yu, float down, float up,
+                           float fade, float ky, boolean gpu) {
+        int count = laneFx.aloneCount();
+        if (count == 0 || !(a > 0f)) return;
+        boolean layered = laneFx.open();
+        if (fxPicture.length < count) fxPicture = new int[count];
+        if (gpu) fxRoom(count);
+        for (int k = 0; k < count; k++) {
+            if (laneFx.lead(k) != k) continue; // drawn with the lane that leads it
+            int c = 0;
+            for (int q = k; q < count; q++) {
+                if (laneFx.lead(q) != k) continue;
+                int i = laneFx.aloneLane(q);
+                float w = lay.columnWidth(i), op = lay.opacity(i) * a;
+                if (!lay.active(i) || w <= 0f || op <= 0.002f || !laneSeen(i)) continue;
+                if (layered) {
+                    if (!laneBox(lay, i, n, yl, yu, down, up, fade, laneFx.viewW(), laneFx.viewH(), fxOne)) {
+                        continue; // none of it in the view
+                    }
+                    if (c == 0) System.arraycopy(fxOne, 0, fxBox, 0, 4);
+                    fxBox[0] = Math.min(fxBox[0], fxOne[0]);
+                    fxBox[1] = Math.min(fxBox[1], fxOne[1]);
+                    fxBox[2] = Math.max(fxBox[2], fxOne[2]);
+                    fxBox[3] = Math.max(fxBox[3], fxOne[3]);
+                }
+                if (!gpu && !backKept(lay, i, w)) {
+                    makeBack(e, lay, i, laneFrame(i), -1, w, op, n, yl, yu, down, up, fade, ky);
+                }
+                fxPicture[c++] = i;
+            }
+            if (c == 0) continue;
+            if (layered) laneFx.in();
+            if (gpu) {
+                for (int q = 0; q < c; q++) {
+                    record(fxRecs, q * LaneMesh.REC, lay, fxPicture[q], laneFrame(fxPicture[q]), ky);
+                }
+                lanes.columnsOf(fxRecs, c, cam.combined, yl, yu, down, up, fade, a, columnColours);
+            } else {
+                for (int q = 0; q < c; q++) tape(backTris[fxPicture[q]], GL20.GL_TRIANGLES);
+                tapeFlush(GL20.GL_TRIANGLES);
+                for (int q = 0; q < c; q++) tape(backLines[fxPicture[q]], GL20.GL_LINES);
+                tapeFlush(GL20.GL_LINES);
+            }
+            if (layered) laneFx.out(k, fxBox);
+        }
+    }
+
+    /** Makes {@link #fxRecs} room for n records and the block {@link LaneMesh#columnsOf} fills after them. */
+    private void fxRoom(int n) {
+        int need = (n + LaneMesh.BLOCK) * LaneMesh.REC;
+        if (fxRecs.length < need) fxRecs = java.util.Arrays.copyOf(fxRecs, 2 * need);
+    }
+
+    /**
+     * Where lane i's column shows ({@link #column}, through its frame): its bounds on the screen into {@code box}
+     * (left, bottom, right, top; pixels of a viewport w × h), the whole viewport when a corner of it is not in front
+     * of the eye.
+     *
+     * @return false when none of it is in the viewport
+     */
+    private boolean laneBox(LaneLayout lay, int i, int n, float yl, float yu, float down, float up, float fade,
+                            float w, float h, float[] box) {
+        int m = column(lay, i, n, yl, yu, down, up, fade);
+        float l = lay.columnLeft(i), r = l + lay.columnWidth(i);
+        float y0 = cur[0], y1 = cur[2 * (m - 1)];
+        float[] v = cam.combined.val, at = cornerAt;
+        float x0 = Float.POSITIVE_INFINITY, x1 = Float.NEGATIVE_INFINITY;
+        float b0 = Float.POSITIVE_INFINITY, b1 = Float.NEGATIVE_INFINITY;
+        frame(laneFrame(i));
+        for (int c = 0; c < 8; c++) {
+            corner((c & 1) == 0 ? l : r, (c & 2) == 0 ? y0 : y1, (c & 4) == 0 ? front : back, at, 0);
+            float x = at[0], y = at[1], z = at[2];
+            float cw = v[Matrix4.M30] * x + v[Matrix4.M31] * y + v[Matrix4.M32] * z + v[Matrix4.M33];
+            if (!(cw > 1e-6f)) { // behind the eye: anywhere
+                x0 = b0 = Float.NEGATIVE_INFINITY;
+                x1 = b1 = Float.POSITIVE_INFINITY;
+                break;
+            }
+            float px = (v[Matrix4.M00] * x + v[Matrix4.M01] * y + v[Matrix4.M02] * z + v[Matrix4.M03]) / cw;
+            float py = (v[Matrix4.M10] * x + v[Matrix4.M11] * y + v[Matrix4.M12] * z + v[Matrix4.M13]) / cw;
+            x0 = Math.min(x0, px);
+            x1 = Math.max(x1, px);
+            b0 = Math.min(b0, py);
+            b1 = Math.max(b1, py);
+        }
+        frame(-1);
+        box[0] = Math.max(0f, (x0 + 1f) * 0.5f * w);
+        box[2] = Math.min(w, (x1 + 1f) * 0.5f * w);
+        box[1] = Math.max(0f, (b0 + 1f) * 0.5f * h);
+        box[3] = Math.min(h, (b1 + 1f) * 0.5f * h);
+        return box[0] < box[2] && box[1] < box[3];
+    }
+
+    /** The lanes' columns made and drawn on the CPU, each kept while its lane stays as it is. */
+    private void cpuBack(GameEngine e, LaneLayout lay, float a, int n, float yl, float yu, float down, float up,
+                         float fade, float ky) {
+        keepBack(lay.count(), a, yl, yu, down, up, fade, ky);
+        laneTrails(e, lay, a, n, yl, yu, down, up, fade, ky, false);
+        int[] seen = seenLanes(lay);
+        int drawn = 0;
+        for (int q = 0, cnt = seen != null ? seenCount : 0; a > 0f && q < cnt; q++) {
+            int i = seen[q];
+            float w = lay.columnWidth(i);
+            float op = lay.opacity(i) * a;
+            if (!lay.active(i) || w <= 0f || op <= 0.002f || !laneSeen(i) || laneFx.alone(i)) continue;
+            if (!backKept(lay, i, w)) makeBack(e, lay, i, laneFrame(i), -1, w, op, n, yl, yu, down, up, fade, ky);
+            tape(backTris[i], GL20.GL_TRIANGLES);
+            backDrawn[drawn++] = i;
+        }
+        tapeFlush(GL20.GL_TRIANGLES);
+        begin(GL20.GL_LINES);
+        for (int q = 0; q < drawn; q++) tape(backLines[backDrawn[q]], GL20.GL_LINES);
+        tapeFlush(GL20.GL_LINES);
+        laneAlone(e, lay, a, n, yl, yu, down, up, fade, ky, false);
+        if (drawn > 0) column(lay, backDrawn[drawn - 1], n, yl, yu, down, up, fade); // as the last lane leaves them
+        if (backHeld > BACK_HELD_MAX) dropBack(drawn);
+    }
+
+    /**
+     * Readies the kept columns for {@code count} lanes and this frame's shared values: when one of those is not what
+     * the kept ones were made with, bit for bit, every lane's is made again.
+     */
+    private void keepBack(int count, float a, float yl, float yu, float down, float up, float fade, float ky) {
+        if (backTris.length < count) {
+            backTris = java.util.Arrays.copyOf(backTris, count);
+            backLines = java.util.Arrays.copyOf(backLines, count);
+            backKey = java.util.Arrays.copyOf(backKey, count * BACK_KEY);
+            backDrawn = new int[count];
+        }
+        float[] g = backNow;
+        g[0] = a;
+        g[1] = yl;
+        g[2] = yu;
+        g[3] = down;
+        g[4] = up;
+        g[5] = fade;
+        g[6] = ky;
+        g[7] = depth;
+        g[8] = Theme.MINE.r;
+        g[9] = Theme.MINE.g;
+        g[10] = Theme.MINE.b;
+        g[11] = Theme.MINE.a;
+        boolean same = true;
+        for (int j = 0; same && j < g.length; j++) {
+            same = Float.floatToRawIntBits(g[j]) == Float.floatToRawIntBits(backAll[j]);
+        }
+        if (same) return;
+        System.arraycopy(g, 0, backAll, 0, g.length);
+        java.util.Arrays.fill(backTris, null);
+        java.util.Arrays.fill(backLines, null);
+        backHeld = 0;
+    }
+
+    /**
+     * @return true when lane i's kept column was made from the values it has this frame (its width {@code w}, opacity,
+     *         place, mine red, lines, depth, length, reaches and frame), bit for bit; else they are noted for the one
+     *         {@link #makeBack} makes next
+     */
+    private boolean backKept(LaneLayout lay, int i, float w) {
+        float[] k = keyNow;
+        k[0] = w;
+        k[1] = lay.opacity(i);
+        k[2] = lay.columnLeft(i);
+        k[3] = lay.mine(i);
+        k[4] = lay.lift(i, Line.LOWER);
+        k[5] = lay.lift(i, Line.UPPER);
+        k[6] = lay.moveZ(i);
+        k[7] = lay.length(i);
+        k[8] = lay.reach(i);
+        k[9] = lay.reachSky(i);
+        int f = laneFrame(i);
+        k[10] = f >= 0 ? 1f : 0f;
+        if (f >= 0) System.arraycopy(frames, f * FRAME_FLOATS, k, 11, FRAME_FLOATS);
+        else java.util.Arrays.fill(k, 11, BACK_KEY, 0f);
+        int o = i * BACK_KEY;
+        boolean same = backTris[i] != null;
+        for (int j = 0; same && j < BACK_KEY; j++) {
+            same = Float.floatToRawIntBits(k[j]) == Float.floatToRawIntBits(backKey[o + j]);
+        }
+        if (!same) System.arraycopy(k, 0, backKey, o, BACK_KEY);
+        return same;
+    }
+
+    /**
+     * Makes lane i's column, as {@link #drawBack} drew it lane by lane, into {@code backTris} and {@code backLines};
+     * or, for an afterimage ({@code copy} ≥ 0, {@code lay} the lane as it was then, {@code f} its frame then), into
+     * {@code copyTris} and {@code copyLines} at {@code copy}.
+     */
+    private void makeBack(GameEngine e, LaneLayout lay, int i, int f, int copy, float w, float op, int n, float yl,
+                          float yu, float down, float up, float fade, float ky) {
+        float l = lay.columnLeft(i);
+        float r = l + w;
+        int m = column(lay, i, f, n, yl, yu, down, up, fade);
+        frame(f);
+        tint(lay.mine(i));
+        // Every vertex of a column is one of its four corners at a stop or at a line: each corner is placed (through
+        // the lane's frame, as vertex() places a point) and each colour packed once, then written out as the shapes
+        // renderer would hold them (Kelvin 2026-11-20, weaker devices: while the shock wave of My Soul Deep's ending
+        // throws some 2 200 lanes about, each column is made again every frame, 56 vertices from 8 corners).
+        int rows = m + Line.COUNT;
+        float[] at = cornerAt;
+        for (int j = 0; j < rows; j++) {
+            float y = j < m ? cur[2 * j] : e.lineY(Line.of(j - m)) + lay.lift(i, Line.of(j - m)) * ky;
+            corner(l, y, front, at, 12 * j + LF);
+            corner(l, y, back, at, 12 * j + LB);
+            corner(r, y, front, at, 12 * j + RF);
+            corner(r, y, back, at, 12 * j + RB);
+            if (j < m) {
+                faceBits[j] = bits(face, FACE_A * op * cur[2 * j + 1]);
+                edgeBits[j] = bits(edge, EDGE_A * op * cur[2 * j + 1]);
+            }
+        }
+        float planeBits = bits(plane, PLANE_A * op), rimBits = bits(rim, op);
+        // the faces, a quad's corners as A, B, C, D (drawn as the triangles A B C and A C D)
+        int need = Math.max(4 * TAPE * (4 * (m - 1) + Line.COUNT), TAPE * (8 * (m - 1) + 6 * Line.COUNT));
+        if (rec == null || rec.length < need) rec = new float[Math.max(1024, need)];
+        recN = 0;
+        for (int k = 0; k + 1 < m; k++) {
+            int p = 12 * k, q = p + 12;
+            float c0 = faceBits[k], c1 = faceBits[k + 1];
+            quad(at, p + LF, c0, p + LB, c0, q + LB, c1, q + LF, c1); // left side
+            quad(at, p + RF, c0, p + RB, c0, q + RB, c1, q + RF, c1); // right side
+            quad(at, p + LB, c0, p + RB, c0, q + RB, c1, q + LB, c1); // back
+            quad(at, p + LF, c0, p + RF, c0, q + RF, c1, q + LF, c1); // front
+        }
+        for (int li = 0; li < Line.COUNT; li++) {
+            int p = 12 * (m + li);
+            quad(at, p + LF, planeBits, p + RF, planeBits, p + RB, planeBits, p + LB, planeBits);
+        }
+        if (copy < 0) backTris[i] = keep(backTris[i]);
+        else copyTris[copy] = held(copyTris[copy]);
+        // the edges
+        recN = 0;
+        for (int k = 0; k + 1 < m; k++) {
+            int p = 12 * k, q = p + 12;
+            float c0 = edgeBits[k], c1 = edgeBits[k + 1];
+            put(at, p + LF, c0);
+            put(at, q + LF, c1);
+            put(at, p + RF, c0);
+            put(at, q + RF, c1);
+            put(at, p + LB, c0);
+            put(at, q + LB, c1);
+            put(at, p + RB, c0);
+            put(at, q + RB, c1);
+        }
+        for (int li = 0; li < Line.COUNT; li++) {
+            int p = 12 * (m + li);
+            put(at, p + LB, rimBits);
+            put(at, p + RB, rimBits);
+            put(at, p + LF, rimBits);
+            put(at, p + LB, rimBits);
+            put(at, p + RF, rimBits);
+            put(at, p + RB, rimBits);
+        }
+        if (copy < 0) backLines[i] = keep(backLines[i]);
+        else copyLines[copy] = held(copyLines[copy]);
+        frame(-1);
+    }
+
+    /** Where a column's corners lie in a row of {@link #cornerAt}: left or right, front or back. */
+    private static final int LF = 0, LB = 3, RF = 6, RB = 9;
+    /** The corners of the column being made ({@link #makeBack}): a row of four for each stop, then for each line. */
+    private final float[] cornerAt = new float[12 * (2 * FADE_SEGMENTS + 2 + Line.COUNT)];
+    /** The packed colours of its faces and of its edges at each stop. */
+    private final float[] faceBits = new float[2 * FADE_SEGMENTS + 2], edgeBits = new float[2 * FADE_SEGMENTS + 2];
+
+    /** Writes (x, y, z), through the frame {@link #vertex} would put it through, to {@code out[o..o+2]}. */
+    private void corner(float x, float y, float z, float[] out, int o) {
+        if (curFrame >= 0) {
+            int f = curFrame * FRAME_FLOATS;
+            float fx = frames[f] * x + frames[f + 1] * y + frames[f + 2] * z + frames[f + 9];
+            float fy = frames[f + 3] * x + frames[f + 4] * y + frames[f + 5] * z + frames[f + 10];
+            z = frames[f + 6] * x + frames[f + 7] * y + frames[f + 8] * z + frames[f + 11];
+            x = fx;
+            y = fy;
+        }
+        out[o] = x;
+        out[o + 1] = y;
+        out[o + 2] = z;
+    }
+
+    /** @return colour c at opacity a as {@link #vertex} packs it */
+    private static float bits(Color c, float a) {
+        return Color.toFloatBits(c.r, c.g, c.b, MathUtils.clamp(a, 0f, 1f));
+    }
+
+    /** Records the corner at {@code at[p..p+2]} in the packed colour c ({@link #rec}). */
+    private void put(float[] at, int p, float c) {
+        float[] o = rec;
+        int k = recN;
+        o[k] = at[p];
+        o[k + 1] = at[p + 1];
+        o[k + 2] = at[p + 2];
+        o[k + 3] = c;
+        recN = k + TAPE;
+    }
+
+    /** Records a quad: the corners at a, b, c and d of {@code at}, each in its packed colour. */
+    private void quad(float[] at, int a, float ca, int b, float cb, int c, float cc, int d, float cd) {
+        put(at, a, ca);
+        put(at, b, cb);
+        put(at, c, cc);
+        put(at, d, cd);
+    }
+
+    /** @return the {@link #recN} floats recorded, in {@code old} when it is that long, else in an array of their own */
+    private float[] keep(float[] old) {
+        if (old != null) backHeld -= old.length;
+        backHeld += recN;
+        return held(old);
+    }
+
+    /** {@link #keep} for an afterimage's column, which is not counted in {@link #backHeld}. */
+    private float[] held(float[] old) {
+        float[] out = old != null && old.length == recN ? old : new float[recN];
+        System.arraycopy(rec, 0, out, 0, recN);
+        return out;
+    }
+
+    /** Lets go of the kept columns of the lanes not drawn this frame (the first {@code drawn} of {@code backDrawn}). */
+    private void dropBack(int drawn) {
+        backHeld = 0;
+        int q = 0; // backDrawn is in the lanes' order
+        for (int i = 0; i < backTris.length; i++) {
+            if (q < drawn && backDrawn[q] == i) {
+                backHeld += backTris[i].length + backLines[i].length;
+                q++;
+            } else {
+                backTris[i] = null;
+                backLines[i] = null;
+            }
+        }
+    }
+
+    /** Adds a kept lane's vertices to the tape, drawing it when full (whole quads or lines at a time). */
+    private void tape(float[] src, int type) {
+        if (tapeQuads == null) {
+            VertexAttribute[] as = {new VertexAttribute(Usage.Position, 3, ShaderProgram.POSITION_ATTRIBUTE),
+                new VertexAttribute(Usage.ColorPacked, 4, ShaderProgram.COLOR_ATTRIBUTE)};
+            tapeQuads = new Mesh(false, TAPE_VERTICES, 6 * TAPE_QUADS, as);
+            tapeLines = new Mesh(false, TAPE_VERTICES, 0, as);
+            short[] indices = new short[6 * TAPE_QUADS];
+            for (int k = 0, j = 0; k < indices.length; k += 6, j += 4) {
+                indices[k] = (short) j;
+                indices[k + 1] = (short) (j + 1);
+                indices[k + 2] = (short) (j + 2);
+                indices[k + 3] = (short) j;
+                indices[k + 4] = (short) (j + 2);
+                indices[k + 5] = (short) (j + 3);
+            }
+            tapeQuads.setIndices(indices);
+            tapeBuf = new float[TAPE_VERTICES * TAPE];
+        }
+        int per = (type == GL20.GL_LINES ? 2 : 4) * TAPE;
+        for (int at = 0; at < src.length; ) {
+            int room = (tapeBuf.length - tapeN) / per * per;
+            if (room == 0) {
+                tapeFlush(type);
+                continue;
+            }
+            int k = Math.min(room, src.length - at);
+            System.arraycopy(src, at, tapeBuf, tapeN, k);
+            tapeN += k;
+            at += k;
+        }
+    }
+
+    /** Draws the tape as the shapes renderer draws its vertices: its shader, the camera's projection. */
+    private void tapeFlush(int type) {
+        if (tapeN == 0) return;
+        ShaderProgram shader = shapes.getShader();
+        shader.bind();
+        shader.setUniformMatrix("u_projModelView", cam.combined);
+        if (type == GL20.GL_LINES) {
+            tapeLines.setVertices(tapeBuf, 0, tapeN);
+            tapeLines.render(shader, type);
+        } else {
+            tapeQuads.setVertices(tapeBuf, 0, tapeN);
+            tapeQuads.render(shader, type, 0, tapeN / (4 * TAPE) * 6);
+        }
+        tapeN = 0;
     }
 
     /**
@@ -1090,9 +2292,14 @@ public final class View3D implements HitFx.Projection {
      * @return the number of stops
      */
     private int column(LaneLayout lay, int i, int n, float yl, float yu, float down, float up, float fade) {
+        return column(lay, i, laneFrame(i), n, yl, yu, down, up, fade);
+    }
+
+    /** {@link #column} for lane i of {@code lay} drawn through frame f (−1: none). */
+    private int column(LaneLayout lay, int i, int f, int n, float yl, float yu, float down, float up, float fade) {
         float lg = lay.lift(i, Line.LOWER) * Field.ky();
         float ls = lay.lift(i, Line.UPPER) * Field.ky();
-        front = laneFrame(i) >= 0 ? 0f : frontOf(lay, i);
+        front = f >= 0 ? 0f : frontOf(lay, i);
         back = front - thick(lay.length(i));
         float k = lay.reach(i);
         float ks = lay.reachSky(i); // a v7 lane's own past its sky face (Kelvin 2026-11-09 18:44)
@@ -1113,30 +2320,169 @@ public final class View3D implements HitFx.Projection {
      */
     private void cull(LaneLayout lay, int n, float yl, float yu, float down, float up, float fade) {
         laneSeenCount = lay.count();
-        if (laneSeen.length < laneSeenCount) laneSeen = new boolean[laneSeenCount];
+        if (laneSeen.length < laneSeenCount) laneSeen = new byte[laneSeenCount];
+        java.util.Arrays.fill(laneSeen, 0, laneSeenCount, (byte) 0);
+        if (scaleAt.length < laneSeenCount) { // before the hands ask for the lanes' (laneScale)
+            scaleAt = new int[laneSeenCount];
+            laneScales = new float[laneSeenCount];
+        }
+        cullLay = lay;
+        cullN = n;
+        cullYl = yl;
+        cullYu = yu;
+        cullDown = down;
+        cullUp = up;
+        cullFade = fade;
+        System.arraycopy(cam.combined.val, 0, cullM, 0, 16);
+        front = 0f;
+        seenMade = false;
+        cullStamp++;
+        float[] m = cullM;
+        for (int r = 0; r < 3; r++) { // clip x, y and z each between −w and w
+            for (int c = 0; c < 4; c++) {
+                float w = m[3 + 4 * c], v = m[r + 4 * c];
+                cullSides[8 * r + c] = w + v;
+                cullSides[8 * r + 4 + c] = w - v;
+            }
+        }
+        float across = (float) Math.sqrt(m[Matrix4.M00] * m[Matrix4.M00] + m[Matrix4.M01] * m[Matrix4.M01]
+            + m[Matrix4.M02] * m[Matrix4.M02]);
+        float up2 = (float) Math.sqrt(m[Matrix4.M10] * m[Matrix4.M10] + m[Matrix4.M11] * m[Matrix4.M11]
+            + m[Matrix4.M12] * m[Matrix4.M12]);
+        scaleW = (float) Math.sqrt(m[Matrix4.M30] * m[Matrix4.M30] + m[Matrix4.M31] * m[Matrix4.M31]
+            + m[Matrix4.M32] * m[Matrix4.M32]);
+        scaleK = Math.max(0.5f * Gdx.graphics.getBackBufferWidth() * (across + scaleW),
+            0.5f * Gdx.graphics.getBackBufferHeight() * (up2 + scaleW));
+    }
+
+    /**
+     * @return at most how many screen pixels one unit of lane i's flat picture covers this frame: a bound, as if it
+     *         faced the eye at its nearest point, from the camera's projection {@link #cull} saw (a point's pixels
+     *         move by no more than the projection's rows allow for a step of one unit, the nearer the more); +∞ when
+     *         that cannot be told (no lane culled, another layout, the lane at or behind the eye). The field leaves
+     *         out the pieces of a lane too thin to show at that size (Kelvin 2026-11-20 「允许，肉眼看不出就行」: most of
+     *         My Soul Deep's lanes in view are a few pixels across, their separators hundredths of a pixel).
+     */
+    public float laneScale(LaneLayout lay, int i) {
+        if (i < 0 || i >= laneSeenCount || lay != cullLay) return Float.POSITIVE_INFINITY;
+        if (scaleAt.length < laneSeenCount) {
+            scaleAt = new int[laneSeenCount];
+            laneScales = new float[laneSeenCount];
+        }
+        if (scaleAt[i] == cullStamp) return laneScales[i];
+        int f = laneFrame(i);
+        float ky = Field.ky();
+        float w = lay.columnWidth(i);
+        float x = lay.columnLeft(i) + 0.5f * w;
+        float k = f >= 0 ? Math.abs(frameK[f]) : 1f;
+        // the eye's distance (clip w) to the nearer end of its middle line, less what its width and depth may bring
+        float near = Math.min(clipW(f, x, cullYl + lay.lift(i, Line.LOWER) * ky),
+            clipW(f, x, cullYu + lay.lift(i, Line.UPPER) * ky))
+            - scaleW * k * (0.5f * w + Math.abs(thick(lay.length(i))));
+        float s = near > 1e-4f ? k * scaleK / near : Float.POSITIVE_INFINITY;
+        if (!(s >= 0f)) s = Float.POSITIVE_INFINITY;
+        scaleAt[i] = cullStamp;
+        laneScales[i] = s;
+        return s;
+    }
+
+    /** @return the clip w of point (x, y) of frame f's flat picture in the projection {@link #cull} saw */
+    private float clipW(int f, float x, float y) {
+        float px = x, py = y, pz = 0f;
+        if (f >= 0) { // as framePoint, with nothing shared to work in: the hands ask too
+            int o = f * FRAME_FLOATS;
+            px = frames[o] * x + frames[o + 1] * y + frames[o + 2] * 0f + frames[o + 9];
+            py = frames[o + 3] * x + frames[o + 4] * y + frames[o + 5] * 0f + frames[o + 10];
+            pz = frames[o + 6] * x + frames[o + 7] * y + frames[o + 8] * 0f + frames[o + 11];
+        }
+        float[] m = cullM;
+        return m[Matrix4.M30] * px + m[Matrix4.M31] * py + m[Matrix4.M32] * pz + m[Matrix4.M33];
+    }
+
+    /**
+     * @return the lanes that may draw something of their own this frame, in order ({@link #seenCount} of them): active,
+     *         with a width, not wholly transparent and in the view ({@link #laneSeen}); null while no lane is culled
+     *         or {@code lay} is not the layout {@link #cull} saw. The field's loops go over these instead of every
+     *         lane (Kelvin 2026-11-20, weaker devices: a fifth of My Soul Deep's 7 693 lanes at most); each still
+     *         checks what it checked before.
+     */
+    public int[] seenLanes(LaneLayout lay) {
+        if (laneSeenCount == 0 || lay != cullLay || lay.count() != laneSeenCount) return null;
+        if (seenMade && Float.floatToRawIntBits(seenBeat) == Float.floatToRawIntBits(lay.beat())) return seenList;
+        if (seenList.length < laneSeenCount) {
+            seenList = new int[laneSeenCount];
+            seenPick = new boolean[laneSeenCount];
+        }
+        // whether each is listed is its own to work out: by the hands, the list then made in order
+        if (laneSeenCount >= BACK_WIDE) Crew.shared().run(seenJob, laneSeenCount, BACK_BLOCK);
+        else seenJob.run(0, laneSeenCount, 0);
+        int n = 0;
+        for (int i = 0; i < laneSeenCount; i++) {
+            if (seenPick[i]) seenList[n++] = i;
+        }
+        seenCount = n;
+        seenMade = true;
+        seenBeat = lay.beat();
+        return seenList;
+    }
+
+    /** {@link #seenLanes}' question for a block of lanes, each lane's answer into {@link #seenPick}. */
+    private final Crew.Job seenJob = new Crew.Job() {
+        @Override
+        public void run(int from, int to, int hand) {
+            LaneLayout lay = cullLay;
+            boolean[] pick = seenPick;
+            for (int i = from; i < to; i++) {
+                pick[i] = lay.active(i) && !(lay.columnWidth(i) <= 0f)
+                    && !(lay.opacity(i) == 0f && lay.lineOpacity(i) == 0f) && laneSeen(i);
+            }
+        }
+    };
+
+    /** @return how many lanes {@link #seenLanes} lists */
+    public int seenCount() {
+        return seenCount;
+    }
+
+    /**
+     * @return whether lane i's column, grown by its field picture's reach, may show in the view {@link #cull} was
+     *         called in. Worked out when a lane is first asked about ({@link #laneSeen}): a lane that draws nothing
+     *         (hidden, no width) is never asked (Kelvin 2026-11-20, weaker devices: of My Soul Deep's 7 692 lanes a
+     *         quarter show at most).
+     */
+    private boolean seen(int i) {
+        LaneLayout lay = cullLay;
+        float w = lay.columnWidth(i);
+        if (!(w > 0f)) return true;
         float ky = Field.ky();
         float reach = Math.max(Field.zoneHalf(), FieldRenderer.COLUMN_H) + CULL_MARGIN;
-        for (int i = 0; i < laneSeenCount; i++) {
-            float w = lay.columnWidth(i);
-            int f = laneFrame(i);
-            if (!(w > 0f)) {
-                laneSeen[i] = true;
-                continue;
+        int f = laneFrame(i);
+        float lg = lay.lift(i, Line.LOWER) * ky;
+        float ls = lay.lift(i, Line.UPPER) * ky;
+        float gl = cullYl + lg;
+        float gu = cullYu + ls;
+        float lo = Math.min(gl, gu), hi = Math.max(gl, gu);
+        float y0 = lo - reach;
+        float y1 = hi + reach;
+        // its column's two ends, as its first and last stop are ({@link #column}; the stops between are not needed)
+        float k = lay.reach(i), ks = lay.reachSky(i);
+        if (lg == 0f && ls == 0f && k == 1f && ks == 1f) {
+            if (cullN > 0) {
+                y0 = Math.min(y0, stops[0]);
+                y1 = Math.max(y1, stops[2 * cullN - 2]);
             }
-            int m = column(lay, i, n, yl, yu, down, up, fade);
-            float gl = yl + lay.lift(i, Line.LOWER) * ky;
-            float gu = yu + lay.lift(i, Line.UPPER) * ky;
-            float y0 = Math.min(gl, gu) - reach;
-            float y1 = Math.max(gl, gu) + reach;
-            if (m > 0) {
-                y0 = Math.min(y0, cur[0]);
-                y1 = Math.max(y1, cur[2 * m - 2]);
-            }
-            float l = lay.columnLeft(i);
-            laneSeen[i] = boxSeen(f, l - CULL_MARGIN, l + w + CULL_MARGIN, y0 - CULL_MARGIN, y1 + CULL_MARGIN,
-                Math.min(back, front), Math.max(back, front));
+        } else {
+            float below = cullDown * k, above = cullUp * ks;
+            float fb = Math.min(cullFade, below), fa = Math.min(cullFade, above);
+            float bottom = lo - below, top = hi + above;
+            y0 = Math.min(y0, fb > 0f ? bottom : bottom + fb);
+            y1 = Math.max(y1, fa > 0f ? top - fa + fa : top - fa);
         }
-        front = 0f;
+        float zf = f >= 0 ? 0f : frontOf(lay, i);
+        float zb = zf - thick(lay.length(i));
+        float l = lay.columnLeft(i);
+        return boxSeen(f, l - CULL_MARGIN, l + w + CULL_MARGIN, y0 - CULL_MARGIN, y1 + CULL_MARGIN,
+            Math.min(zb, zf), Math.max(zb, zf));
     }
 
     /**
@@ -1144,7 +2490,10 @@ public final class View3D implements HitFx.Projection {
      *         ({@link #cull}, worked out in {@link #drawBack}): nothing of them would reach the screen
      */
     public boolean laneSeen(int i) {
-        return i < 0 || i >= laneSeenCount || laneSeen[i];
+        if (i < 0 || i >= laneSeenCount) return true;
+        byte s = laneSeen[i];
+        if (s == 0) laneSeen[i] = s = seen(i) ? (byte) 1 : (byte) 2;
+        return s == 1;
     }
 
     /**
@@ -1152,19 +2501,41 @@ public final class View3D implements HitFx.Projection {
      *         camera's view (all its corners outside the same clip plane), true when it may show
      */
     private boolean boxSeen(int f, float x0, float x1, float y0, float y1, float z0, float z1) {
-        float[] m = cam.combined.val;
-        int all = 0x3f;
-        for (int c = 0; c < 8 && all != 0; c++) {
-            framePoint(f, (c & 1) == 0 ? x0 : x1, (c & 2) == 0 ? y0 : y1, (c & 4) == 0 ? z0 : z1, cullTmp);
-            float px = cullTmp[0], py = cullTmp[1], pz = cullTmp[2];
-            float cx = m[Matrix4.M00] * px + m[Matrix4.M01] * py + m[Matrix4.M02] * pz + m[Matrix4.M03];
-            float cy = m[Matrix4.M10] * px + m[Matrix4.M11] * py + m[Matrix4.M12] * pz + m[Matrix4.M13];
-            float cz = m[Matrix4.M20] * px + m[Matrix4.M21] * py + m[Matrix4.M22] * pz + m[Matrix4.M23];
-            float cw = m[Matrix4.M30] * px + m[Matrix4.M31] * py + m[Matrix4.M32] * pz + m[Matrix4.M33];
-            all &= (cx < -cw ? 1 : 0) | (cx > cw ? 2 : 0) | (cy < -cw ? 4 : 0) | (cy > cw ? 8 : 0)
-                | (cz < -cw ? 16 : 0) | (cz > cw ? 32 : 0);
+        // the box's middle and, for each side of the view, how far towards the inside its corners reach from there:
+        // all eight corners are past a side when the middle is further past it than that (as testing each corner)
+        float hx = 0.5f * Math.abs(x1 - x0), hy = 0.5f * Math.abs(y1 - y0), hz = 0.5f * Math.abs(z1 - z0);
+        float px = 0.5f * (x0 + x1), py = 0.5f * (y0 + y1), pz = 0.5f * (z0 + z1);
+        if (f >= 0) { // as framePoint, with nothing shared to work in: the hands ask too
+            int q = f * FRAME_FLOATS;
+            float x = px, y = py, z = pz;
+            px = frames[q] * x + frames[q + 1] * y + frames[q + 2] * z + frames[q + 9];
+            py = frames[q + 3] * x + frames[q + 4] * y + frames[q + 5] * z + frames[q + 10];
+            pz = frames[q + 6] * x + frames[q + 7] * y + frames[q + 8] * z + frames[q + 11];
         }
-        return all == 0;
+        // a side the middle is inside of cannot have every corner past it: the reach is worked out for the others
+        float[] s = cullSides;
+        if (f < 0) {
+            for (int k = 0; k < 24; k += 4) {
+                float a = s[k], b = s[k + 1], c = s[k + 2];
+                float d = a * px + b * py + c * pz + s[k + 3];
+                if (d >= 0f) continue;
+                float r = hx * Math.abs(a) + hy * Math.abs(b) + hz * Math.abs(c);
+                if (d + r < 0f) return false;
+            }
+            return true;
+        }
+        float[] m = frames;
+        int o = f * FRAME_FLOATS;
+        for (int k = 0; k < 24; k += 4) {
+            float a = s[k], b = s[k + 1], c = s[k + 2];
+            float d = a * px + b * py + c * pz + s[k + 3];
+            if (d >= 0f) continue;
+            float r = hx * Math.abs(a * m[o] + b * m[o + 3] + c * m[o + 6])
+                + hy * Math.abs(a * m[o + 1] + b * m[o + 4] + c * m[o + 7])
+                + hz * Math.abs(a * m[o + 2] + b * m[o + 5] + c * m[o + 8]);
+            if (d + r < 0f) return false;
+        }
+        return true;
     }
 
     /**
@@ -1284,35 +2655,15 @@ public final class View3D implements HitFx.Projection {
 
     /** Fills {@link #p3} with box k's corners in 3D: the front's four (counter-clockwise when unturned), the back's. */
     private void corners(int k) {
+        corners(k, 0f, boxes[k + 3]);
+    }
+
+    /** {@link #corners(int)} of the part of box k from {@code y0} to {@code y1} along it (a DRAG's plate). */
+    private void corners(int k, float y0, float y1) {
         float hw = boxes[k + 2] * 0.5f;
-        float len = boxes[k + 3];
-        float cos = MathUtils.cosDeg(boxes[k + 4]);
-        float sin = MathUtils.sinDeg(boxes[k + 4]);
-        float cx = MathUtils.cosDeg(boxes[k + 15]);
-        float sx = MathUtils.sinDeg(boxes[k + 15]);
-        float cy = MathUtils.cosDeg(boxes[k + 16]);
-        float sy = MathUtils.sinDeg(boxes[k + 16]);
-        float pivot = boxes[k + 17];
         for (int c = 0; c < 8; c++) {
             int f = c & 3;
-            float lx = f == 0 || f == 3 ? -hw : hw;
-            float ly = (f < 2 ? 0f : len) - pivot;
-            float lz = c < 4 ? 0f : -boxes[k + 19];
-            // about the along axis, then the across axis through the pivot; then the key's own turn
-            float ax = lx * cy + lz * sy;
-            float az = lz * cy - lx * sy;
-            float ay = ly * cx - az * sx + pivot;
-            p3[3 * c] = boxes[k] + ax * cos - ay * sin;
-            p3[3 * c + 1] = boxes[k + 1] + ax * sin + ay * cos;
-            p3[3 * c + 2] = boxes[k + 14] + ly * sx + az * cx;
-        }
-        int f = (int) boxes[k + 18];
-        for (int c = 0; f >= 0 && c < 8; c++) { // on a turned lane or sea: through its frame
-            int o = f * FRAME_FLOATS;
-            float x = p3[3 * c], y = p3[3 * c + 1], z = p3[3 * c + 2];
-            p3[3 * c] = frames[o] * x + frames[o + 1] * y + frames[o + 2] * z + frames[o + 9];
-            p3[3 * c + 1] = frames[o + 3] * x + frames[o + 4] * y + frames[o + 5] * z + frames[o + 10];
-            p3[3 * c + 2] = frames[o + 6] * x + frames[o + 7] * y + frames[o + 8] * z + frames[o + 11];
+            boxPoint(k, f == 0 || f == 3 ? -hw : hw, f < 2 ? y0 : y1, c < 4 ? 0f : -boxes[k + 19], p3, 3 * c);
         }
     }
 
@@ -1412,17 +2763,33 @@ public final class View3D implements HitFx.Projection {
         Gdx.gl.glCullFace(GL20.GL_BACK);
         begin(GL20.GL_TRIANGLES);
         float off = NoteShapes.stripeOffset(seconds); // a LANE MINE column's stripes, as its front's
+        int drags = 0;
+        BoxMesh gpu = boxMesh(); // the faces go to the GPU whole where it can take them, in the boxes' order
+        awayW = 0.5 * Gdx.graphics.getBackBufferWidth();
+        awayH = 0.5 * Gdx.graphics.getBackBufferHeight();
         for (int b = 0; b < boxCount; b++) {
             int k = b * BOX_FLOATS;
             float a = KEY_A * boxes[k + 8] * alpha;
             boolean mine = boxes[k + 20] == BOX_MINE;
             boolean column = boxes[k + 20] == BOX_COLUMN;
+            boolean drag = boxes[k + 20] == BOX_DRAG;
+            boolean sky = boxes[k + 20] == BOX_SKY;
             float hw = 0.5f * boxes[k + 2];
             float len = boxes[k + 3];
             float d = boxes[k + 19];
-            corners(k);
+            if (drag) { // its glass plate: the flat bar's share of its length, see-through
+                float half = 0.5f * NoteRenderer.DRAG_BAR * len;
+                corners(k, 0.5f * len - half, 0.5f * len + half);
+                a = DRAG_GLASS_A * boxes[k + 8] * alpha;
+                drags++;
+            } else {
+                corners(k);
+            }
+            if (!cornersSeen(0f)) continue; // wholly out of the view: nothing of it reaches the screen
             for (int c = 0; c < 4; c++) {
                 int n = (c + 1) % 4;
+                // a face turned away is culled: not made at all (a red lane's hundreds of mines, six faces each)
+                if (mine || column ? away(c, c + 4, n) : away(c, c + 4, n + 4) && away(c, n + 4, n)) continue;
                 // outward normal (back − front) × (next − this); lit from above, a little from the left
                 float ex = p3[3 * n] - p3[3 * c];
                 float ey = p3[3 * n + 1] - p3[3 * c + 1];
@@ -1435,15 +2802,25 @@ public final class View3D implements HitFx.Projection {
                 float nl = (float) Math.sqrt(nx * nx + ny * ny + (dx * ey - dy * ex) * (dx * ey - dy * ex));
                 float lit = nl > 0f ? (nx * -0.3f + ny * 0.95f) / nl : 0f;
                 float shade = 0.55f + 0.45f * Math.max(0f, lit);
+                if (sky) shade = skyShade(shade, c, n, c + 4, n + 4, nx, ny, dx * ey - dy * ex);
+                float ca = boxes[k + 8] * alpha;
                 if (column && c == 1) { // round the column from the front's right edge
-                    columnFace(1, 5, 2, hw, hw + d, 0f, len, shade, boxes[k + 8] * alpha, off);
+                    if (gpu != null) gpu.column(p3, 1, 5, 2, hw, hw + d, 0f, len, shade, ca, off, cam.combined);
+                    else columnFace(1, 5, 2, hw, hw + d, 0f, len, shade, ca, off);
                 } else if (column && c == 3) { // and from its left edge the other way
-                    columnFace(3, 7, 0, -hw, -hw - d, len, 0f, shade, boxes[k + 8] * alpha, off);
+                    if (gpu != null) gpu.column(p3, 3, 7, 0, -hw, -hw - d, len, 0f, shade, ca, off, cam.combined);
+                    else columnFace(3, 7, 0, -hw, -hw - d, len, 0f, shade, ca, off);
                 } else if (mine || column) {
-                    mineFace(c, c + 4, n, shade, a);
+                    if (gpu != null) gpu.mine(p3, c, c + 4, n, shade, a, MINE_RIM, cam.combined);
+                    else mineFace(c, c + 4, n, shade, a);
                 }
                 if (mine || column) continue;
                 tint(k, shade);
+                if (drag) glass(shade);
+                if (gpu != null) {
+                    gpu.plain(p3, c, c + 4, n + 4, n, tmp, a, cam.combined);
+                    continue;
+                }
                 corner(c, a);
                 corner(c + 4, a);
                 corner(n + 4, a);
@@ -1452,15 +2829,32 @@ public final class View3D implements HitFx.Projection {
                 corner(n, a);
             }
             if (column) {
-                columnFace(7, 6, 4, 3f * hw + d, hw + d, len, 0f, 0.45f, boxes[k + 8] * alpha, off);
+                float ca = boxes[k + 8] * alpha;
+                if (away(7, 6, 4)) continue;
+                if (gpu != null) gpu.column(p3, 7, 6, 4, 3f * hw + d, hw + d, len, 0f, 0.45f, ca, off, cam.combined);
+                else columnFace(7, 6, 4, 3f * hw + d, hw + d, len, 0f, 0.45f, ca, off);
                 continue;
             }
             if (mine) {
-                mineFace(7, 6, 4, 0.45f, a);
-                mineFace(0, 1, 3, 1f, boxes[k + 8] * alpha); // its front, as the flat picture's
+                float fa = boxes[k + 8] * alpha; // its front, as the flat picture's
+                if (gpu != null) {
+                    if (!away(7, 6, 4)) gpu.mine(p3, 7, 6, 4, 0.45f, a, MINE_RIM, cam.combined);
+                    if (!away(0, 1, 3)) gpu.mine(p3, 0, 1, 3, 1f, fa, MINE_RIM, cam.combined);
+                    continue;
+                }
+                if (!away(7, 6, 4)) mineFace(7, 6, 4, 0.45f, a);
+                if (!away(0, 1, 3)) mineFace(0, 1, 3, 1f, fa);
                 continue;
             }
-            tint(k, 0.45f);
+            if (away(7, 6, 5) && away(7, 5, 4)) continue;
+            float back = 0.45f;
+            if (sky) back = skyShade(back, 4, 5, 6, 7, p3[12] - p3[0], p3[13] - p3[1], p3[14] - p3[2]);
+            tint(k, back);
+            if (drag) glass(0.45f);
+            if (gpu != null) {
+                gpu.plain(p3, 7, 6, 5, 4, tmp, a, cam.combined);
+                continue;
+            }
             corner(7, a);
             corner(6, a);
             corner(5, a);
@@ -1468,17 +2862,129 @@ public final class View3D implements HitFx.Projection {
             corner(5, a);
             corner(4, a);
         }
+        if (gpu != null) gpu.flush(cam.combined);
         end();
         Gdx.gl.glDisable(GL20.GL_CULL_FACE);
+        if (drags > 0) drawDrags(alpha);
         if (framed > 0) drawFrames(alpha);
         boxCount = 0;
         framed = 0;
     }
 
     /**
+     * @return the GPU's hand for the key boxes' faces ({@link BoxMesh}), ready to take them, or null where they are
+     *     made here as before (no GLES 3.0, or its shader did not compile)
+     */
+    private BoxMesh boxMesh() {
+        if (!BoxMesh.usable()) return null;
+        if (boxFaces == null) boxFaces = new BoxMesh();
+        return boxFaces.begin() ? boxFaces : null;
+    }
+
+    /**
+     * @return the shader the shared batch draws the LANE MINE columns' stripes and studs through as a pattern
+     *     ({@link MineStripes}), or null where they are cut out one by one as before (no GLES 3.0, or it did not
+     *     compile)
+     */
+    ShaderProgram stripes() {
+        if (!MineStripes.usable()) return null;
+        if (mineStripes == null) mineStripes = new MineStripes();
+        return mineStripes.program();
+    }
+
+    /**
+     * Whether any of the box whose corners {@link #p3} holds may reach the screen, grown by {@code reach} view units
+     * all round (what is drawn about it: a sync frame's strips): false when its eight corners all lie past the same
+     * side of the camera's view, by more than a rounding's worth. Leaves the corners' clip x, y and w in
+     * {@link #clipX}, {@link #clipY}, {@link #clipW} for {@link #away} (Kelvin 2026-11-21 23:22 「在mate 9这种10年前的
+     * 机型上能带动至少50帧」: where the lanes turn red most of the mines' boxes lie behind the camera or beside the
+     * screen, and they were made all the same).
+     */
+    private boolean cornersSeen(float reach) {
+        float[] m = cam.combined.val;
+        float gx0 = 0f, gx1 = 0f, gy0 = 0f, gy1 = 0f, gz0 = 0f, gz1 = 0f;
+        if (reach > 0f) { // how fast each side's distance grows along its steepest way, times the reach
+            gx0 = reach * grade(m, Matrix4.M00, 1f);
+            gx1 = reach * grade(m, Matrix4.M00, -1f);
+            gy0 = reach * grade(m, Matrix4.M10, 1f);
+            gy1 = reach * grade(m, Matrix4.M10, -1f);
+            gz0 = reach * grade(m, Matrix4.M20, 1f);
+            gz1 = reach * grade(m, Matrix4.M20, -1f);
+        }
+        int all = 0x3f;
+        for (int c = 0; c < 8; c++) {
+            float x = p3[3 * c], y = p3[3 * c + 1], z = p3[3 * c + 2];
+            float px = m[Matrix4.M00] * x + m[Matrix4.M01] * y + m[Matrix4.M02] * z + m[Matrix4.M03];
+            float py = m[Matrix4.M10] * x + m[Matrix4.M11] * y + m[Matrix4.M12] * z + m[Matrix4.M13];
+            float pz = m[Matrix4.M20] * x + m[Matrix4.M21] * y + m[Matrix4.M22] * z + m[Matrix4.M23];
+            float pw = m[Matrix4.M30] * x + m[Matrix4.M31] * y + m[Matrix4.M32] * z + m[Matrix4.M33];
+            clipX[c] = px;
+            clipY[c] = py;
+            clipW[c] = pw;
+            if (all == 0) continue;
+            float aw = Math.abs(pw);
+            float ex = CLIP_EPS * (Math.abs(px) + aw);
+            float ey = CLIP_EPS * (Math.abs(py) + aw);
+            float ez = CLIP_EPS * (Math.abs(pz) + aw);
+            all &= (pw + px < -gx0 - ex ? 1 : 0) | (pw - px < -gx1 - ex ? 2 : 0) | (pw + py < -gy0 - ey ? 4 : 0)
+                | (pw - py < -gy1 - ey ? 8 : 0) | (pw + pz < -gz0 - ez ? 16 : 0) | (pw - pz < -gz1 - ez ? 32 : 0);
+        }
+        return all == 0;
+    }
+
+    /** The length of the gradient of w + sign · (the row of m that starts at {@code row}) over x, y, z. */
+    private static float grade(float[] m, int row, float sign) {
+        float gx = m[Matrix4.M30] + sign * m[row];
+        float gy = m[Matrix4.M31] + sign * m[row + 4];
+        float gz = m[Matrix4.M32] + sign * m[row + 8];
+        return (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
+    }
+
+    /**
+     * Whether the triangle of corners a, b, c ({@link #cornersSeen}'s, in the order they are drawn) is turned away from
+     * the camera for certain, so that the back-face culling {@link #drawBoxes} draws under would drop it whole: all
+     * three in front of the eye and clockwise on the screen by more than {@link #AWAY_PX} pixels for each pixel of
+     * their edges' reach (the rasteriser snaps to a fraction of a pixel). One nearly edge on, or through the eye's
+     * plane, is left to the GPU.
+     */
+    private boolean away(int a, int b, int c) {
+        float aw = clipW[a], bw = clipW[b], cw = clipW[c];
+        float near = cam.near;
+        if (!(aw > near) || !(bw > near) || !(cw > near)) return false;
+        double ax = clipX[a] / (double) aw * awayW, ay = clipY[a] / (double) aw * awayH;
+        double e1x = clipX[b] / (double) bw * awayW - ax, e1y = clipY[b] / (double) bw * awayH - ay;
+        double e2x = clipX[c] / (double) cw * awayW - ax, e2y = clipY[c] / (double) cw * awayH - ay;
+        double twice = e1x * e2y - e2x * e1y; // twice its area, counter-clockwise positive
+        return twice < -AWAY_PX * (Math.abs(e1x) + Math.abs(e1y) + Math.abs(e2x) + Math.abs(e2y));
+    }
+
+    /**
+     * A sky key's face is lit as well where it looks at the eye (Kelvin 2026-11-21 「天键的白色亮一点。特别是朝我落的
+     * 时候，太暗了根本看不清」: on a lane falling toward the player the face seen is one of the box's sides, lit from
+     * above alone, its white drawn at little over half): at least {@link #SKY_SHADE}, in full where it faces the eye
+     * squarely.
+     *
+     * @param shade the face's shade as lit from above
+     * @param a     its four corners in {@link #p3}: a, b, c, d
+     * @param nx    its outward normal, any length: nx, ny, nz
+     * @return the shade to draw it at
+     */
+    private float skyShade(float shade, int a, int b, int c, int d, float nx, float ny, float nz) {
+        float ex = cam.position.x - 0.25f * (p3[3 * a] + p3[3 * b] + p3[3 * c] + p3[3 * d]);
+        float ey = cam.position.y - 0.25f * (p3[3 * a + 1] + p3[3 * b + 1] + p3[3 * c + 1] + p3[3 * d + 1]);
+        float ez = cam.position.z - 0.25f * (p3[3 * a + 2] + p3[3 * b + 2] + p3[3 * c + 2] + p3[3 * d + 2]);
+        double len = Math.sqrt((double) nx * nx + (double) ny * ny + (double) nz * nz)
+            * Math.sqrt((double) ex * ex + (double) ey * ey + (double) ez * ez);
+        float see = len > 0.0 ? (float) (((double) nx * ex + (double) ny * ey + (double) nz * ez) / len) : 0f;
+        if (!(see > 0f)) return Math.max(shade, SKY_SHADE);
+        return Math.max(shade, SKY_SHADE + (1f - SKY_SHADE) * Math.min(1f, see));
+    }
+
+    /**
      * The sync frames of the boxes recorded with one (Kelvin 2026-11-07 19:37 「双押的时候按键的3维外框都要高亮」): the
      * four edges of the back and the four along the depth, added over the faces; the front's four are the flat
-     * picture's own frame.
+     * picture's own frame. Over its four sides and its back a hexagon mesh ({@link #meshFace}; 2026-11-20 02:19), the
+     * front's in the flat picture.
      */
     private void drawFrames(float alpha) {
         begin(GL20.GL_TRIANGLES);
@@ -1489,7 +2995,13 @@ public final class View3D implements HitFx.Projection {
             float soft = Math.max(0.5f * band, boxes[k + 13] * alpha);
             if (!(band > 0.002f)) continue;
             corners(k);
+            if (!cornersSeen(FRAME_REACH)) continue; // out of the view with its strips
             tmp.set(boxes[k + 9], boxes[k + 10], boxes[k + 11], 1f);
+            if (boxes[k + 20] == BOX_PLAIN || boxes[k + 20] == BOX_SKY) { // a key's: a mine keeps its own faces
+                float cell = boxes[k + 2] / MESH_CELLS;
+                for (int c = 0; c < 4; c++) meshFace(c, c + 4, (c + 1) % 4, cell, band, soft);
+                meshFace(7, 6, 4, cell, band, soft);
+            }
             for (int c = 0; c < 4; c++) {
                 int b4 = 3 * (c + 4);
                 int n4 = 3 * ((c + 1) % 4 + 4);
@@ -1530,6 +3042,392 @@ public final class View3D implements HitFx.Projection {
         strip(ax, ay, az, bx, by, bz, -FRAME_LINE, -FRAME_LINE - FRAME_SOFT, soft, 0f);
     }
 
+    /**
+     * The hexagon mesh over the face from corner A of {@link #p3} along to B and to D ({@link #MESH_CELLS}), in colour
+     * {@link #tmp}: on a face turned to the camera a line at {@code band} in its soft edge at {@code soft}, on one
+     * turned away (seen through the box) a thinner, fainter line.
+     */
+    private void meshFace(int A, int B, int D, float cell, float band, float soft) {
+        float ux = p3[3 * B] - p3[3 * A];
+        float uy = p3[3 * B + 1] - p3[3 * A + 1];
+        float uz = p3[3 * B + 2] - p3[3 * A + 2];
+        float vx = p3[3 * D] - p3[3 * A];
+        float vy = p3[3 * D + 1] - p3[3 * A + 1];
+        float vz = p3[3 * D + 2] - p3[3 * A + 2];
+        float lu = (float) Math.sqrt(ux * ux + uy * uy + uz * uz);
+        float lv = (float) Math.sqrt(vx * vx + vy * vy + vz * vz);
+        if (!(lu > 1f) || !(lv > 1f)) return;
+        // turned to the camera: its normal points the way the box's middle does not, toward the eye
+        float nx = uy * vz - uz * vy;
+        float ny = uz * vx - ux * vz;
+        float nz = ux * vy - uy * vx;
+        float mx = p3[3 * A] + 0.5f * (ux + vx);
+        float my = p3[3 * A + 1] + 0.5f * (uy + vy);
+        float mz = p3[3 * A + 2] + 0.5f * (uz + vz);
+        float ox = 0f, oy = 0f, oz = 0f;
+        for (int c = 0; c < 8; c++) {
+            ox += p3[3 * c];
+            oy += p3[3 * c + 1];
+            oz += p3[3 * c + 2];
+        }
+        float out = nx * (mx - ox / 8f) + ny * (my - oy / 8f) + nz * (mz - oz / 8f);
+        float eye = nx * (cam.position.x - mx) + ny * (cam.position.y - my) + nz * (cam.position.z - mz);
+        boolean facing = out * eye > 0f;
+        float line = facing ? MESH_LINE : MESH_LINE_BACK;
+        float a = band * (facing ? MESH_A : MESH_BACK_A);
+        float sa = facing ? soft * MESH_SOFT_A : 0f;
+        int segs = hexMesh(lu, lv, cell, mesh);
+        float iu = 1f / lu;
+        float iv = 1f / lv;
+        for (int j = 0; j < segs; j++) {
+            float u0 = (mesh[4 * j] + 0.5f * lu) * iu, v0 = (mesh[4 * j + 1] + 0.5f * lv) * iv;
+            float u1 = (mesh[4 * j + 2] + 0.5f * lu) * iu, v1 = (mesh[4 * j + 3] + 0.5f * lv) * iv;
+            float ax = p3[3 * A] + u0 * ux + v0 * vx;
+            float ay = p3[3 * A + 1] + u0 * uy + v0 * vy;
+            float az = p3[3 * A + 2] + u0 * uz + v0 * vz;
+            float bx = p3[3 * A] + u1 * ux + v1 * vx;
+            float by = p3[3 * A + 1] + u1 * uy + v1 * vy;
+            float bz = p3[3 * A + 2] + u1 * uz + v1 * vz;
+            edgeDir.set(bx - ax, by - ay, bz - az);
+            float len = edgeDir.len();
+            if (!(len > 1e-3f)) continue;
+            edgeDir.scl(1f / len);
+            edgeEye.set(cam.position).sub(0.5f * (ax + bx), 0.5f * (ay + by), 0.5f * (az + bz));
+            edgeSide.set(edgeDir).crs(edgeEye);
+            float sl = edgeSide.len();
+            if (!(sl > 1e-3f * edgeEye.len())) continue;
+            edgeSide.scl(1f / sl);
+            strip(ax, ay, az, bx, by, bz, -line, line, a, a);
+            if (sa > 0.002f) {
+                strip(ax, ay, az, bx, by, bz, line, line + MESH_SOFT, sa, 0f);
+                strip(ax, ay, az, bx, by, bz, -line, -line - MESH_SOFT, sa, 0f);
+            }
+        }
+    }
+
+    /**
+     * A pointy hexagon mesh over an {@code lu × lv} rectangle centred on its middle (one hexagon there), cells
+     * {@code cell} apart across (larger when the face would take more than {@link #MESH_MAX} segments), every edge
+     * once, cut to the rectangle: into {@code out} as x0, y0, x1, y1 from the middle, x along lu.
+     *
+     * @return the segments written
+     */
+    static int hexMesh(float lu, float lv, float cell, float[] out) {
+        if (!(cell > 0f) || !(lu > 0f) || !(lv > 0f)) return 0;
+        float r = cell * MESH_R;
+        float dx = 1.7320508f * r;
+        float dy = 1.5f * r;
+        float cells = (lu / dx + 3f) * (lv / dy + 3f);
+        int max = out.length / 4;
+        if (3f * cells > max) { // grow the cells till the edges fit
+            float k = (float) Math.sqrt(3f * cells / max) * 1.05f;
+            r *= k;
+            dx *= k;
+            dy *= k;
+        }
+        float hu = 0.5f * lu;
+        float hv = 0.5f * lv;
+        int j0 = -(int) Math.ceil(hv / dy) - 1;
+        int j1 = (int) Math.ceil(hv / dy) + 1;
+        int i0 = -(int) Math.ceil(hu / dx) - 1;
+        int i1 = (int) Math.ceil(hu / dx) + 1;
+        float rc = 0.8660254f * r; // r cos 30°
+        float rs = 0.5f * r;       // r sin 30°
+        int n = 0;
+        for (int j = j0; j <= j1; j++) {
+            float cy = j * dy;
+            float shift = (j & 1) != 0 ? 0.5f * dx : 0f;
+            for (int i = i0; i <= i1 && n + 3 <= max; i++) {
+                float cx = i * dx + shift;
+                // its right side, its upper right and upper left edges: the rest are its neighbours'
+                n = clipSeg(cx + rc, cy - rs, cx + rc, cy + rs, hu, hv, out, n);
+                n = clipSeg(cx + rc, cy + rs, cx, cy + r, hu, hv, out, n);
+                n = clipSeg(cx, cy + r, cx - rc, cy + rs, hu, hv, out, n);
+            }
+        }
+        return n;
+    }
+
+    /** Segment (x0, y0)–(x1, y1) cut to [−hu, hu] × [−hv, hv] (Liang–Barsky) into out at segment n; the next n. */
+    private static int clipSeg(float x0, float y0, float x1, float y1, float hu, float hv, float[] out, int n) {
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float t0 = 0f;
+        float t1 = 1f;
+        for (int k = 0; k < 4; k++) {
+            float p = k == 0 ? -dx : k == 1 ? dx : k == 2 ? -dy : dy;
+            float q = k == 0 ? x0 + hu : k == 1 ? hu - x0 : k == 2 ? y0 + hv : hv - y0;
+            if (p == 0f) {
+                if (q < 0f) return n;
+                continue;
+            }
+            float t = q / p;
+            if (p < 0f) {
+                if (t > t1) return n;
+                if (t > t0) t0 = t;
+            } else {
+                if (t < t0) return n;
+                if (t < t1) t1 = t;
+            }
+        }
+        if (!(t1 - t0 > 1e-4f)) return n;
+        out[4 * n] = x0 + t0 * dx;
+        out[4 * n + 1] = y0 + t0 * dy;
+        out[4 * n + 2] = x0 + t1 * dx;
+        out[4 * n + 3] = y0 + t1 * dy;
+        return n + 1;
+    }
+
+    /** A DRAG's glass plate's α, of its key's (the mock-up's A, Kelvin 2026-11-20 02:59: 0.32). */
+    static final float DRAG_GLASS_A = 0.32f;
+    /** A DRAG plate's rim: its line and soft edge half widths (world units) and their α. */
+    private static final float DRAG_RIM_LINE = 1f, DRAG_RIM_SOFT = 4.5f, DRAG_RIM_A = 0.8f, DRAG_RIM_SOFT_A = 0.25f;
+    /** A DRAG's gem: its facets' α, its white edges' half width (world units) and α, its glint's α. */
+    private static final float GEM_A = 0.97f, GEM_EDGE = 0.7f, GEM_EDGE_A = 0.6f, GLINT_A = 0.8f;
+    /** The light the gems are shaded by: from above, a little from the left and the front (unit, as the mock-up's). */
+    private static final float LIGHT_X = -0.2841f, LIGHT_Y = 0.8997f, LIGHT_Z = 0.3315f;
+    /** A gem's six points ({@link #gemPoints}): its two tips along the key, then round its middle. */
+    private final float[] gem = new float[18];
+    /** Which of {@link #gem}'s facets are turned to the camera (its edges pass). */
+    private final boolean[] gemShown = new boolean[8];
+    private final Color gemCol = new Color();
+    private final Color rimLine = new Color();
+    private final Color rimSoft = new Color();
+
+    /** {@link #tmp} (a box's colour shaded, {@link #tint}) as a DRAG's glass: 15 % toward {@link Theme#DRAG_LIGHT}. */
+    private void glass(float shade) {
+        tmp.r += (Theme.DRAG_LIGHT.r * shade - tmp.r) * 0.15f;
+        tmp.g += (Theme.DRAG_LIGHT.g * shade - tmp.g) * 0.15f;
+        tmp.b += (Theme.DRAG_LIGHT.b * shade - tmp.b) * 0.15f;
+    }
+
+    /**
+     * The DRAG boxes' gems and rims (Kelvin 2026-11-20 02:59, the mock-up's A 「水晶片+宝石」), over their glass plates
+     * ({@link #drawBoxes}): in the middle of each a real octahedron, its tips along the key past the plate, its facets
+     * turned to the camera shaded by {@link #LIGHT_X} from {@link Theme#DRAG_DEEP} through its colour to
+     * {@link Theme#DRAG_LIGHT}, a white glint on the brightest; then, added, the plate's twelve edges in lavender with
+     * a soft purple glow and the gem's edges in white.
+     */
+    private void drawDrags(float alpha) {
+        begin(GL20.GL_TRIANGLES);
+        for (int b = 0; b < boxCount; b++) {
+            int k = b * BOX_FLOATS;
+            if (boxes[k + 20] != BOX_DRAG) continue;
+            gemPoints(k);
+            float a = boxes[k + 8] * alpha;
+            int best = -1;
+            float bestLit = 0.6f;
+            for (int f = 0; f < 8; f++) {
+                float lit = gemFacet(f);
+                if (Float.isNaN(lit)) continue; // turned away
+                gemColour(k, lit);
+                gemTri(f, a * GEM_A);
+                if (lit > bestLit) {
+                    bestLit = lit;
+                    best = f;
+                }
+            }
+            if (best >= 0) gemGlint(best, GLINT_A * a);
+        }
+        end();
+        begin(GL20.GL_TRIANGLES);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
+        for (int b = 0; b < boxCount; b++) {
+            int k = b * BOX_FLOATS;
+            if (boxes[k + 20] != BOX_DRAG) continue;
+            float a = boxes[k + 8] * alpha;
+            float len = boxes[k + 3];
+            float half = 0.5f * NoteRenderer.DRAG_BAR * len;
+            corners(k, 0.5f * len - half, 0.5f * len + half);
+            rimSoft.set(boxes[k + 5], boxes[k + 6], boxes[k + 7], 1f);
+            rimLine.set(rimSoft).lerp(Color.WHITE, 0.55f);
+            for (int c = 0; c < 4; c++) {
+                int n = (c + 1) % 4;
+                glowEdge(p3, c, n, DRAG_RIM_LINE, DRAG_RIM_SOFT, DRAG_RIM_A * a, DRAG_RIM_SOFT_A * a);
+                glowEdge(p3, c + 4, n + 4, DRAG_RIM_LINE, DRAG_RIM_SOFT, DRAG_RIM_A * a, DRAG_RIM_SOFT_A * a);
+                glowEdge(p3, c, c + 4, DRAG_RIM_LINE, DRAG_RIM_SOFT, DRAG_RIM_A * a, DRAG_RIM_SOFT_A * a);
+            }
+            gemPoints(k);
+            for (int f = 0; f < 8; f++) gemShown[f] = !Float.isNaN(gemFacet(f));
+            rimLine.set(Color.WHITE);
+            for (int i = 0; i < 4; i++) {
+                int j = (i + 1) % 4;
+                int p = (i + 3) % 4;
+                // an edge shows when a facet beside it is turned to the camera: facets 0-3 round the first tip, 4-7
+                if (shown(p) || shown(i)) glowEdge(gem, 0, 2 + i, GEM_EDGE, 0f, GEM_EDGE_A * a, 0f);
+                if (shown(4 + p) || shown(4 + i)) glowEdge(gem, 1, 2 + i, GEM_EDGE, 0f, GEM_EDGE_A * a, 0f);
+                if (shown(i) || shown(4 + i)) glowEdge(gem, 2 + i, 2 + j, GEM_EDGE, 0f, GEM_EDGE_A * a, 0f);
+            }
+        }
+        end();
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+    }
+
+    /**
+     * Fills {@link #gem} with box k's gem: in the middle of the box, its tips along the key about 0.95 of its length
+     * from the middle (at least a quarter of its width, at most a little past its plate), 0.17 of its width across and
+     * as deep (with the view's depth, within the box).
+     */
+    private void gemPoints(int k) {
+        float w = boxes[k + 2];
+        float len = boxes[k + 3];
+        float d = boxes[k + 19];
+        float hh = MathUtils.clamp(0.95f * len, 0.25f * w, 0.2f * len + 0.3f * w);
+        float hw = 0.17f * w;
+        float hd = Math.min(0.17f * w * depth / DEPTH, 0.45f * d);
+        float mid = 0.5f * len;
+        float zc = -0.5f * d;
+        boxPoint(k, 0f, mid + hh, zc, gem, 0);
+        boxPoint(k, 0f, mid - hh, zc, gem, 3);
+        boxPoint(k, hw, mid, zc, gem, 6);
+        boxPoint(k, 0f, mid, zc + hd, gem, 9);
+        boxPoint(k, -hw, mid, zc, gem, 12);
+        boxPoint(k, 0f, mid, zc - hd, gem, 15);
+    }
+
+    /** Facet f of {@link #gem} (0-3 round the first tip, 4-7 round the second): its tip, then its two middle points. */
+    private int gemCorner(int f, int j) {
+        int i = f & 3;
+        if (j == 0) return f < 4 ? 0 : 1;
+        return 2 + (j == 1 ? i : (i + 1) % 4);
+    }
+
+    /**
+     * @return how facet f of {@link #gem} is lit (0 to 1, {@link #LIGHT_X}), or NaN when it is turned away from the
+     *         camera
+     */
+    private float gemFacet(int f) {
+        int t = 3 * gemCorner(f, 0);
+        int a = 3 * gemCorner(f, 1);
+        int b = 3 * gemCorner(f, 2);
+        float ux = gem[a] - gem[t], uy = gem[a + 1] - gem[t + 1], uz = gem[a + 2] - gem[t + 2];
+        float vx = gem[b] - gem[t], vy = gem[b + 1] - gem[t + 1], vz = gem[b + 2] - gem[t + 2];
+        float nx = uy * vz - uz * vy;
+        float ny = uz * vx - ux * vz;
+        float nz = ux * vy - uy * vx;
+        float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (!(nl > 1e-6f)) return Float.NaN;
+        // outward: away from the gem's middle (the two tips' midpoint)
+        float mx = 0.5f * (gem[0] + gem[3]), my = 0.5f * (gem[1] + gem[4]), mz = 0.5f * (gem[2] + gem[5]);
+        float cx = (gem[t] + gem[a] + gem[b]) / 3f;
+        float cy = (gem[t + 1] + gem[a + 1] + gem[b + 1]) / 3f;
+        float cz = (gem[t + 2] + gem[a + 2] + gem[b + 2]) / 3f;
+        if (nx * (cx - mx) + ny * (cy - my) + nz * (cz - mz) < 0f) nl = -nl;
+        nx /= nl;
+        ny /= nl;
+        nz /= nl;
+        if (!(nx * (cam.position.x - cx) + ny * (cam.position.y - cy) + nz * (cam.position.z - cz) > 0f)) {
+            return Float.NaN;
+        }
+        return Math.max(0f, nx * LIGHT_X + ny * LIGHT_Y + nz * LIGHT_Z);
+    }
+
+    /** @return true when facet f of {@link #gem} is turned to the camera ({@link #gemShown}) */
+    private boolean shown(int f) {
+        return gemShown[f];
+    }
+
+    /**
+     * Sets {@link #tmp} to a gem facet lit {@code lit} of box k: from as deep as {@link Theme#DRAG_DEEP} is of
+     * {@link Theme#DRAG} (its colour may be turning grey) through its colour to {@link Theme#DRAG_LIGHT}.
+     */
+    private void gemColour(int k, float lit) {
+        float r = boxes[k + 5], g = boxes[k + 6], b = boxes[k + 7];
+        float t = 0.25f + 0.75f * lit;
+        if (t < 0.5f) {
+            float s = t / 0.5f;
+            gemCol.set(r * Theme.DRAG_DEEP.r / Theme.DRAG.r, g * Theme.DRAG_DEEP.g / Theme.DRAG.g,
+                b * Theme.DRAG_DEEP.b / Theme.DRAG.b, 1f);
+            tmp.set(gemCol.r + (r - gemCol.r) * s, gemCol.g + (g - gemCol.g) * s, gemCol.b + (b - gemCol.b) * s, 1f);
+        } else {
+            float s = (t - 0.5f) / 0.5f;
+            tmp.set(r + (Theme.DRAG_LIGHT.r - r) * s, g + (Theme.DRAG_LIGHT.g - g) * s,
+                b + (Theme.DRAG_LIGHT.b - b) * s, 1f);
+        }
+    }
+
+    /** Facet f of {@link #gem} in {@link #tmp} at {@code a}. */
+    private void gemTri(int f, float a) {
+        for (int j = 0; j < 3; j++) {
+            int o = 3 * gemCorner(f, j);
+            vertex(gem[o], gem[o + 1], gem[o + 2], tmp, a);
+        }
+    }
+
+    /** A small white glint on facet f of {@link #gem}, toward its tip. */
+    private void gemGlint(int f, float a) {
+        int t = 3 * gemCorner(f, 0);
+        int p = 3 * gemCorner(f, 1);
+        int q = 3 * gemCorner(f, 2);
+        tmp.set(Color.WHITE);
+        for (int c = 0; c < 3; c++) {
+            float cx = (gem[t] + gem[p] + gem[q]) / 3f;
+            float cy = (gem[t + 1] + gem[p + 1] + gem[q + 1]) / 3f;
+            float cz = (gem[t + 2] + gem[p + 2] + gem[q + 2]) / 3f;
+            int o = c == 0 ? t : c == 1 ? p : q;
+            float k = c == 0 ? 0.55f : 0.2f;
+            vertex(cx + k * (gem[o] - cx), cy + k * (gem[o + 1] - cy), cz + k * (gem[o + 2] - cz), tmp, a);
+        }
+    }
+
+    /**
+     * Edge i to j of the points {@code p}: a line {@code line} each side in {@link #rimLine} at {@code a}, and when
+     * {@code soft} is above it a soft edge out to {@code soft} in {@link #rimSoft} from {@code sa} to nothing.
+     */
+    private void glowEdge(float[] p, int i, int j, float line, float soft, float a, float sa) {
+        float ax = p[3 * i], ay = p[3 * i + 1], az = p[3 * i + 2];
+        float bx = p[3 * j], by = p[3 * j + 1], bz = p[3 * j + 2];
+        edgeDir.set(bx - ax, by - ay, bz - az);
+        float len = edgeDir.len();
+        if (!(len > 1e-3f)) return;
+        edgeDir.scl(1f / len);
+        edgeEye.set(cam.position).sub(0.5f * (ax + bx), 0.5f * (ay + by), 0.5f * (az + bz));
+        edgeSide.set(edgeDir).crs(edgeEye);
+        float sl = edgeSide.len();
+        if (!(sl > 1e-3f * edgeEye.len())) return;
+        edgeSide.scl(1f / sl);
+        if (soft > line && sa > 0.002f) {
+            tmp.set(rimSoft);
+            strip(ax, ay, az, bx, by, bz, line, soft, sa, 0f);
+            strip(ax, ay, az, bx, by, bz, -line, -soft, sa, 0f);
+        }
+        tmp.set(rimLine);
+        strip(ax, ay, az, bx, by, bz, -line, line, a, a);
+    }
+
+    /**
+     * Into {@code out} at {@code o}: the point {@code lx} across box k, {@code ly} along it from its leading edge and
+     * {@code lz} deeper than its front (negative inward), in 3D: as {@link #corners} places its corners.
+     */
+    private void boxPoint(int k, float lx, float ly, float lz, float[] out, int o) {
+        float cos = MathUtils.cosDeg(boxes[k + 4]);
+        float sin = MathUtils.sinDeg(boxes[k + 4]);
+        float cx = MathUtils.cosDeg(boxes[k + 15]);
+        float sx = MathUtils.sinDeg(boxes[k + 15]);
+        float cy = MathUtils.cosDeg(boxes[k + 16]);
+        float sy = MathUtils.sinDeg(boxes[k + 16]);
+        float pivot = boxes[k + 17];
+        ly -= pivot;
+        // about the along axis, then the across axis through the pivot; then the key's own turn
+        float ax = lx * cy + lz * sy;
+        float az = lz * cy - lx * sy;
+        float ay = ly * cx - az * sx + pivot;
+        float x = boxes[k] + ax * cos - ay * sin;
+        float y = boxes[k + 1] + ax * sin + ay * cos;
+        float z = boxes[k + 14] + ly * sx + az * cx;
+        int f = (int) boxes[k + 18];
+        if (f >= 0) { // on a turned lane or sea: through its frame
+            int q = f * FRAME_FLOATS;
+            out[o] = frames[q] * x + frames[q + 1] * y + frames[q + 2] * z + frames[q + 9];
+            out[o + 1] = frames[q + 3] * x + frames[q + 4] * y + frames[q + 5] * z + frames[q + 10];
+            out[o + 2] = frames[q + 6] * x + frames[q + 7] * y + frames[q + 8] * z + frames[q + 11];
+        } else {
+            out[o] = x;
+            out[o + 1] = y;
+            out[o + 2] = z;
+        }
+    }
+
     /** A strip along a → b from {@code s0} to {@code s1} along {@link #edgeSide}, α {@code a0} at s0, a1 at s1. */
     private void strip(float ax, float ay, float az, float bx, float by, float bz, float s0, float s1, float a0,
                        float a1) {
@@ -1539,6 +3437,29 @@ public final class View3D implements HitFx.Projection {
         float x1 = edgeSide.x * s1;
         float y1 = edgeSide.y * s1;
         float z1 = edgeSide.z * s1;
+        if (curFrame < 0 && primitive == GL20.GL_TRIANGLES && shapes.getNumVertices() % 6 == 0) {
+            // as the six vertex() below, the room looked at and the two colours packed once (a sync frame's hexagon
+            // mesh is thousands of these)
+            if (shapes.getNumVertices() + 6 > shapes.getMaxVertices()) {
+                shapes.end();
+                shapes.begin(cam.combined, primitive);
+            }
+            float c0 = Color.toFloatBits(tmp.r, tmp.g, tmp.b, MathUtils.clamp(a0, 0f, 1f));
+            float c1 = Color.toFloatBits(tmp.r, tmp.g, tmp.b, MathUtils.clamp(a1, 0f, 1f));
+            shapes.color(c0);
+            shapes.vertex(ax + x0, ay + y0, az + z0);
+            shapes.color(c0);
+            shapes.vertex(bx + x0, by + y0, bz + z0);
+            shapes.color(c1);
+            shapes.vertex(bx + x1, by + y1, bz + z1);
+            shapes.color(c0);
+            shapes.vertex(ax + x0, ay + y0, az + z0);
+            shapes.color(c1);
+            shapes.vertex(bx + x1, by + y1, bz + z1);
+            shapes.color(c1);
+            shapes.vertex(ax + x1, ay + y1, az + z1);
+            return;
+        }
         vertex(ax + x0, ay + y0, az + z0, tmp, a0);
         vertex(bx + x0, by + y0, bz + z0, tmp, a0);
         vertex(bx + x1, by + y1, bz + z1, tmp, a1);
@@ -1923,32 +3844,12 @@ public final class View3D implements HitFx.Projection {
         tmp.set(boxes[k + 5] * shade, boxes[k + 6] * shade, boxes[k + 7] * shade, 1f);
     }
 
-    /** A side wall of a column at x from (y0, a0) to (y1, a1), from its front ({@link #front}) to its back. */
-    private void quadZ(float x, float y0, float a0, float x1, float y1, float a1, Color c) {
-        vertex(x, y0, front, c, a0);
-        vertex(x, y0, back, c, a0);
-        vertex(x1, y1, back, c, a1);
-        vertex(x, y0, front, c, a0);
-        vertex(x1, y1, back, c, a1);
-        vertex(x1, y1, front, c, a1);
-    }
-
     /** Sets the column colours ({@link #face} …) for a lane {@code k} red as a mine lane (0: the usual blue). */
     private void tint(float k) {
         face.set(FACE).lerp(MINE_FACE, k);
         edge.set(EDGE).lerp(Theme.MINE, k);
         plane.set(PLANE).lerp(MINE_PLANE, k);
         rim.set(Color.WHITE).lerp(MINE_LIGHT, k);
-    }
-
-    /** A face across a column at depth z from (y0, a0) to (y1, a1). */
-    private void wall(float l, float r, float y0, float a0, float y1, float a1, float z) {
-        vertex(l, y0, z, face, a0);
-        vertex(r, y0, z, face, a0);
-        vertex(r, y1, z, face, a1);
-        vertex(l, y0, z, face, a0);
-        vertex(r, y1, z, face, a1);
-        vertex(l, y1, z, face, a1);
     }
 
     private void begin(int type) {
@@ -2043,5 +3944,18 @@ public final class View3D implements HitFx.Projection {
     void dispose() {
         if (shapes != null) shapes.dispose();
         shapes = null;
+        if (tapeQuads != null) {
+            tapeQuads.dispose();
+            tapeLines.dispose();
+        }
+        tapeQuads = tapeLines = null;
+        if (lanes != null) lanes.dispose();
+        lanes = null;
+        if (boxFaces != null) boxFaces.dispose();
+        boxFaces = null;
+        if (mineStripes != null) mineStripes.dispose();
+        mineStripes = null;
+        laneFx.dispose();
+        lanesLay = null;
     }
 }
