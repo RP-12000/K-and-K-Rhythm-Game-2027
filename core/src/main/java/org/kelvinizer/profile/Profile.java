@@ -23,10 +23,18 @@ public class Profile {
     /**
      * Current schema version of profile files: 2 since the shells and depth of 2026-10-17, 3 since
      * that day's depth formula of 14:10, 4 since its correction at 15:22, 5 since the VISUAL HIT POINT default 0 of
-     * 2026-10-20. Older files are migrated once on load ({@link #migrateToSchema2()}, {@link #migrateToSchema4()},
-     * then {@link #migrateToSchema5()}).
+     * 2026-10-20, 6 since the difficulty shift of 0.3.0 (2026-12-11). Older files are migrated once on load
+     * ({@link #migrateToSchema2()}, {@link #migrateToSchema4()}, {@link #migrateToSchema5()}, then
+     * {@link #migrateToSchema6()}).
      */
-    public static final int SCHEMA_VERSION = 5;
+    public static final int SCHEMA_VERSION = 6;
+    /** Songs of the SINGLES route whose Deep records move to Abyss in {@link #migrateToSchema6()}. */
+    static final String[] SINGLES_0_3_0 = {
+            "Dash from my eyes", "\uD835\uDD44\uD835\uDD56\uD835\uDD5E\uD835\uDD60\uD835\uDD63\uD835\uDD5A\uD835\uDD52 "
+                    + "\u2119\uD835\uDD5D\u016B\uD835\uDD67\uD835\uDD5A\u00E6 short ver",
+            "Devouring Loop", "Confusion", "My Soul", "\u6C37\u70B9"};
+    /** The song whose Medium records move to Deep in {@link #migrateToSchema6()}. */
+    static final String MY_SOUL = "My Soul";
     /**
      * Current score scale (ARCHITECTURE §18): 2 = the 100,000,000 scale of scoring v2. A file
      * without the field (or with 1) holds 10,000,000-scale scores and is migrated once on load.
@@ -358,11 +366,74 @@ public class Profile {
         return true;
     }
 
+    /**
+     * Moves a schema 5 or older profile to the difficulty shift of 0.3.0, once (Kelvin 2026-12-11:
+     * 「首次安装0.3.0版本就把原来单曲里面deep的成绩移动到abyss，my soul medium的移动到deep」): the Deep records of the
+     * singles ({@link #SINGLES_0_3_0}) become Abyss records, then My Soul's Medium records become Deep records; the
+     * play log follows. A target that already holds a record is merged with it (best of each, plays added). Depths are
+     * recomputed by {@code ProfileStore}.
+     *
+     * @return true when the profile changed (save it)
+     */
+    public boolean migrateToSchema6() {
+        if (schemaVersion >= 6) return false;
+        for (String song : SINGLES_0_3_0) moveRecords(song, Difficulty.DEEP, Difficulty.ABYSS);
+        moveRecords(MY_SOUL, Difficulty.SHALLOW, Difficulty.DEEP);
+        schemaVersion = 6;
+        return true;
+    }
+
+    /** Moves one song's records and play-log entries from one difficulty to another (merging into an existing one). */
+    private void moveRecords(String songId, Difficulty from, Difficulty to) {
+        Map<String, ChartRecord> bySong = records != null ? records.get(songId) : null;
+        if (bySong != null) {
+            ChartRecord moved = null;
+            ChartRecord kept = null;
+            for (Map.Entry<String, ChartRecord> e : new ArrayList<>(bySong.entrySet())) {
+                Difficulty d = Difficulty.parse(e.getKey());
+                if (d == from) {
+                    bySong.remove(e.getKey());
+                    moved = merge(moved, e.getValue());
+                } else if (d == to) {
+                    bySong.remove(e.getKey());
+                    kept = merge(kept, e.getValue());
+                }
+            }
+            ChartRecord r = merge(kept, moved);
+            if (r != null) bySong.put(to.name(), r);
+        }
+        if (recentPlays != null) {
+            for (RecentPlay rp : recentPlays) {
+                if (rp != null && songId.equals(rp.songId) && Difficulty.parse(rp.difficulty) == from) {
+                    rp.difficulty = to.name();
+                }
+            }
+        }
+    }
+
+    /** @return the best of two records of one chart (either may be null): best values, plays added */
+    private static ChartRecord merge(ChartRecord a, ChartRecord b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        ChartRecord m = (a.bestScore >= b.bestScore ? a : b).copy();
+        m.bestAccuracy = Math.max(a.bestAccuracy, b.bestAccuracy);
+        m.maxCombo = Math.max(a.maxCombo, b.maxCombo);
+        m.fullCombo = a.fullCombo || b.fullCombo;
+        m.allResonance = a.allResonance || b.allResonance;
+        m.plays = a.plays + b.plays;
+        m.firstPlayedAt = a.firstPlayedAt == 0 ? b.firstPlayedAt
+                : b.firstPlayedAt == 0 ? a.firstPlayedAt : Math.min(a.firstPlayedAt, b.firstPlayedAt);
+        m.lastPlayedAt = Math.max(a.lastPlayedAt, b.lastPlayedAt);
+        m.bestDepth = Math.max(a.bestDepth, b.bestDepth);
+        return m;
+    }
+
     /** Repairs nulls and ranges after loading untrusted JSON (runs the schema migrations first). */
     void sanitize() {
         migrateToSchema2();
         migrateToSchema4();
         migrateToSchema5();
+        migrateToSchema6();
         if (ownedAvatars == null) ownedAvatars = new ArrayList<>();
         if (!AvatarCatalog.owns(this, avatarId)) avatarId = AvatarCatalog.DEFAULT;
         avatar = AvatarCatalog.specOf(avatarId);

@@ -110,7 +110,7 @@ import org.kelvinizer.ui.Ui;
  * veil and line glow, band knock-outs) stay in the {@code draw*} methods.
  */
 final class NoteRenderer {
-    /** Note body height at note size 1 (Kelvin 2026-12-10 「稍微减小一点按键的高度」: was 40). */
+    /** Note body height at note size 1 (Kelvin 2026-12-11 「改回36px那时候的样式」: 40, then this). */
     static final float NOTE_H = 36f;
     /** MINE body height at note size 1.0 (Kelvin 2026-12-10: just under a key, was 32). */
     static final float MINE_H = 33f;
@@ -2561,7 +2561,7 @@ final class NoteRenderer {
         lw *= u;
         float cLine = Color.toFloatBits(lc.r, lc.g, lc.b, alpha);
         float half = lw * 0.5f;
-        float wo = lay.patternOrigin();
+        float wo = lay.patternOrigin() + waveShift;
         float mlw = lay.patternWidth();
         int strips = NoteShapes.waveStrips(lanes, Math.abs(tideWin(x1) - tideWin(x0)), mlw);
         float xa = ax0;
@@ -2602,7 +2602,7 @@ final class NoteRenderer {
                           float a, int strips) {
         if (crests + 2 > CREST_MAX || crestPts + 2 * (strips + 1) > CREST_PTS || a <= 0.003f) return;
         float u = noteSize;
-        float wo = lay.patternOrigin();
+        float wo = lay.patternOrigin() + waveShift;
         float mlw = lay.patternWidth();
         float packed = Color.toFloatBits(c.r, c.g, c.b, Math.min(1f, a));
         float tnx = -ttR * ttSin; // a turned bar's normal, through the stretch (tideTurn)
@@ -2824,6 +2824,7 @@ final class NoteRenderer {
     private Note seaTide(Note n, float beat) {
         Sea sea = n.sea();
         if (sea == null) return null;
+        beat = n.seaBeat(beat); // past its end: turned as it was judged
         Note t = sea.tide();
         float deg = t.angleAt(entry.look(t, beat));
         if (!NoteShapes.turned(deg)) return null;
@@ -2842,6 +2843,7 @@ final class NoteRenderer {
     private boolean seaTurn(GameEngine e, Note n, float beat) {
         Note t = seaTide(n, beat);
         if (t == null) return false;
+        beat = n.seaBeat(beat);
         LaneLayout lay = e.layout();
         float lb = entry.look(t, beat);
         return tideTurn(seaDeg, t.pivotX(), t.pivotY(), seaEdge(e, t, beat), t.isUpper(), tideLeft(lay, t, lb),
@@ -2871,6 +2873,7 @@ final class NoteRenderer {
     boolean seaPoint(GameEngine e, Note n, float beat, float[] xy) {
         Note t = seaTide(n, beat);
         if (t == null) return false;
+        beat = n.seaBeat(beat);
         LaneLayout lay = e.layout();
         float lb = entry.look(t, beat);
         tidePivot(t.pivotX(), t.pivotY(), seaEdge(e, t, beat), t.isUpper(), tideLeft(lay, t, lb),
@@ -2986,6 +2989,9 @@ final class NoteRenderer {
         }
         // a TIDE STREAM's head is its line's TIDE drop (Kelvin 2026-10-22), the band behind it drawn in drawBands
         wavePhase = n.waveSpeed() * beat;
+        // its waves and pearls ride with the bar as it slides: still at a wave speed of 0 (Kelvin 2026-12-11: 「天线浪花
+        // 判定线横移的时候，怎么感觉天线浪花在往下移动啊？地线当时感觉也在波动，尽管选择的波速是0」)
+        waveShift = n.spanned() ? n.offsetXAt(lb) * Field.kx() : 0f;
         mineTint = mine;
         tideDrop = !mine; // a TIDE STREAM's head in the drop's colours too (Kelvin 2026-12-11)
         float count = stacked(e, i, beat);
@@ -3007,7 +3013,11 @@ final class NoteRenderer {
         tideDrop = false;
         mineTint = false;
         wavePhase = 0f;
+        waveShift = 0f;
     }
+
+    /** How far the TIDE being drawn has slid its bar (window x): its waves and pearls are laid out from there. */
+    private float waveShift;
 
     /** First and last pearl index of the row {@link #beadRange} set last. */
     private int beadFirst, beadLast;
@@ -3038,7 +3048,8 @@ final class NoteRenderer {
             beadFirst = 0;
             beadLast = -1;
         } else {
-            float o = tideX(lay.patternOrigin()) + (beadShift - 2f) * s; // one pair to the left covers the shift
+            // one pair to the left covers the shift
+            float o = tideX(lay.patternOrigin() + waveShift) + (beadShift - 2f) * s;
             beadFirst = (int) Math.ceil((a - o) / s - 0.5f);
             beadLast = Math.min((int) Math.floor((b - o) / s - 0.5f), beadFirst + n - 1);
         }
@@ -3046,7 +3057,7 @@ final class NoteRenderer {
 
     /** @return centre x of pearl i of a row over {@code [a, b]} ({@link #beadRange}). */
     private float beadX(LaneLayout lay, int i, int n, float a, float b, float s) {
-        if (lay.tiled()) return tideX(lay.patternOrigin()) + (i + beadShift - 2f + 0.5f) * s;
+        if (lay.tiled()) return tideX(lay.patternOrigin() + waveShift) + (i + beadShift - 2f + 0.5f) * s;
         if (beadShift == 0f) return NoteShapes.beadX(i, n, a, b);
         float j = (i + beadShift) % n; // a row in a finite window wraps around
         return a + (b - a) * (j + 0.5f) / n;

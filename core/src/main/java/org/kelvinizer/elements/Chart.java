@@ -698,7 +698,8 @@ public final class Chart {
     /**
      * Sets the 垂判 / 无垂判 switches (chart key {@code vjudge}, 2026-12-10): {beat, 1 = 垂判 (whole columns) or 0 = 无垂判
      * (a touch counts for a line only within the judge zone around it)}. Sorted by beat (file order on a tie, the last
-     * one wins there); null or empty = 无垂判 for the whole chart. The loader calls it, and so may an editor.
+     * one wins there); null or empty = 垂判 for the whole chart (the default since 2026-12-11, Kelvin 「默认是有垂判的，无垂判
+     * 的时候才要特殊标注」). The loader calls it, and so may an editor.
      */
     public void setVJudge(List<float[]> list) {
         if (list == null || list.isEmpty()) {
@@ -720,8 +721,8 @@ public final class Chart {
     }
 
     /**
-     * @return true when 垂判 is on at {@code beat}: the last switch at or before it says so; 无垂判 (false) before the
-     *         first switch and when the chart has none
+     * @return true when 垂判 is on at {@code beat}: the last switch at or before it says so; 垂判 (true, the default since
+     *         2026-12-11) before the first switch and when the chart has none
      */
     public boolean vJudgeAt(float beat) {
         int lo = 0, hi = vjBeats.length - 1, at = -1;
@@ -734,7 +735,7 @@ public final class Chart {
                 hi = mid - 1;
             }
         }
-        return at >= 0 && vjOn[at];
+        return at < 0 || vjOn[at];
     }
 
     /** @return the beats of the 垂判 / 无垂判 switches, sorted; the chart's own array, do not modify it. */

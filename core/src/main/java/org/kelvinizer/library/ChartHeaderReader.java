@@ -98,8 +98,10 @@ public final class ChartHeaderReader {
                     case "chartConstant":
                     case "constant": h.chartConstant = text(p, v); break;
                     case "format":
+                        // 3D "2.x" reads as v5, the chart file version "3.x" (2026-12-11) as v6
                         h.format = v != null && v.isNumeric() ? p.getIntValue()
-                                : v == JsonToken.VALUE_STRING && p.getText().trim().startsWith("2") ? 5 : 0; // 3D "2.x" reads as v5
+                                : v == JsonToken.VALUE_STRING && p.getText().trim().startsWith("2") ? 5
+                                : v == JsonToken.VALUE_STRING && p.getText().trim().startsWith("3") ? 6 : 0;
                         break;
                     case "level": h.level = text(p, v); break;
                     case "bpm":

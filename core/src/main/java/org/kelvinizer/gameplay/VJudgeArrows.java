@@ -46,7 +46,7 @@ final class VJudgeArrows {
         if (beats.length == 0) return;
         boolean[] on = chart.vJudgeOn();
         double now = e.visualMs();
-        boolean before = false; // 无垂判 before the first switch
+        boolean before = true; // 垂判 before the first switch (the default since 2026-12-11): no arrows at the start
         for (int k = 0; k < beats.length; k++) {
             boolean state = on[k];
             if (state != before) {

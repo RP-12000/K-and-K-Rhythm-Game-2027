@@ -176,6 +176,9 @@ final class TideWash {
     private final float[] effReach = new float[Line.COUNT];
     private final boolean[] effVeil = new boolean[Line.COUNT];
     private final boolean[] effEcho = new boolean[Line.COUNT];
+    /** Window x the hit spans: a TIDE with a length washes only under itself; NaN = the whole window. */
+    private final float[] effX0 = new float[Line.COUNT];
+    private final float[] effX1 = new float[Line.COUNT];
     // tide level and drain per line
     private final float[] level = new float[Line.COUNT];
     private final float[] drainT = new float[Line.COUNT];
@@ -237,6 +240,8 @@ final class TideWash {
             effReach[l] = 0f;
             effVeil[l] = false;
             effEcho[l] = false;
+            effX0[l] = Float.NaN;
+            effX1[l] = Float.NaN;
             level[l] = 0f;
             drainT[l] = -100f;
             drainH[l] = 0f;
@@ -279,7 +284,16 @@ final class TideWash {
      * 30 %) and, unless the particle quality is Off, the line swell.
      */
     void hit(Line line, boolean resonance, float now) {
-        if (start(line, resonance ? REACH_RESONANCE : REACH_ECHO, true, !resonance, now)
+        hit(line, resonance, now, Float.NaN, Float.NaN);
+    }
+
+    /**
+     * {@link #hit(Line, boolean, float)} under window x {@code x0}..{@code x1} only: a TIDE with a length washes the
+     * part it spans (Kelvin 2026-12-11: 「没有一整个屏幕长的浪花，被击打时打击特效宽度只占它所在长度的那一部分」); NaN = the
+     * whole window. Two hits of a line in one frame wash both parts.
+     */
+    void hit(Line line, boolean resonance, float now, float x0, float x1) {
+        if (start(line, resonance ? REACH_RESONANCE : REACH_ECHO, true, !resonance, now, x0, x1)
             && quality != HitFx.QUALITY_OFF) {
             swells++;
             if (field != null) {
@@ -290,7 +304,7 @@ final class TideWash {
 
     /** A TIDE STREAM of {@code line} completed: one rise/recede at 30 % in its head's colour, no veil. */
     void complete(Line line, boolean resonance, float now) {
-        start(line, REACH_COMPLETE, false, !resonance, now);
+        start(line, REACH_COMPLETE, false, !resonance, now, Float.NaN, Float.NaN);
     }
 
     /**
@@ -298,12 +312,19 @@ final class TideWash {
      *
      * @return true when the line's effect starts or takes this trigger's look
      */
-    private boolean start(Line line, float reach, boolean veil, boolean echo, float t) {
+    private boolean start(Line line, float reach, boolean veil, boolean echo, float t, float x0, float x1) {
         if (line == null) return false;
         int l = line.ordinal();
         triggers++;
-        if (effT[l] == t) { // one effect per line per frame: keep the larger reach
+        if (effT[l] == t) { // one effect per line per frame: keep the larger reach, over both parts
             effVeil[l] |= veil;
+            if (Float.isNaN(x0) || Float.isNaN(effX0[l])) {
+                effX0[l] = Float.NaN;
+                effX1[l] = Float.NaN;
+            } else {
+                effX0[l] = Math.min(effX0[l], x0);
+                effX1[l] = Math.max(effX1[l], x1);
+            }
             if (reach <= effReach[l]) return false;
             effReach[l] = reach;
             effEcho[l] = echo;
@@ -313,6 +334,8 @@ final class TideWash {
         effReach[l] = reach;
         effVeil[l] = veil;
         effEcho[l] = echo;
+        effX0[l] = x0;
+        effX1[l] = x1;
         return true;
     }
 
@@ -522,13 +545,7 @@ final class TideWash {
         LaneLayout lay = e.layout();
         float x0 = lay.windowLeft() + INSET;
         float x1 = lay.windowRight() - INSET;
-        float w = x1 - x0;
-        if (!(w > 8f)) return;
-        float f = Math.min(END_FEATHER, w * 0.25f);
-        xa = x0;
-        xb = x0 + f;
-        xc = x1 - f;
-        xd = x1;
+        if (!columns(x0, x1)) return;
         // α factor of every additive part: reduceFlashing halves it, the normal-blend draw scales it
         float am = (reduce ? 0.5f : 1f) * ADD_GAIN;
         boolean widen = quality != HitFx.QUALITY_OFF;
@@ -553,8 +570,8 @@ final class TideWash {
             for (int s = 0; s < MAX_EMITTERS; s++) {
                 if (emActive[s] && emLine[s] == l && !duplicate(s)) streamBands(s, ly, dir, gap, am, lh, la);
             }
-            // the hit: lifted water, then the band
-            if (!effActive(l)) continue;
+            // the hit: lifted water, then the band, under the TIDE's own length when it has one
+            if (!effActive(l) || !hitColumns(l, x0, x1)) continue;
             float t = now - effT[l];
             float reach = reduce ? Math.min(effReach[l], REACH_REDUCED) : effReach[l];
             float peak = reach * gap;
@@ -584,6 +601,7 @@ final class TideWash {
                 // over the lifted water: see over()
                 band(ly + dir * centre, sigma, over(a * am * ek, waterAt(centre, top, wa * am * ek)), c);
             }
+            columns(x0, x1);
         }
         if (reduce) return;
         // veils last, so a veil also dims the other line's band beneath it
@@ -591,8 +609,29 @@ final class TideWash {
             float v = veilAlpha(l);
             if (v <= 0.002f) continue;
             Line line = Line.of(l);
+            boolean hitVeil = effActive(l) && effVeil[l] && !drainActive(l);
+            if (hitVeil && !hitColumns(l, x0, x1)) continue;
             veil(e.lineY(line), line == Line.UPPER ? -1f : 1f, gap(e, line), v);
+            columns(x0, x1);
         }
+    }
+
+    /** Sets the column edges {@link #xa}..{@link #xd} for a strip from x0 to x1; false when too narrow to draw. */
+    private boolean columns(float x0, float x1) {
+        float w = x1 - x0;
+        if (!(w > 8f)) return false;
+        float f = Math.min(END_FEATHER, w * 0.25f);
+        xa = x0;
+        xb = x0 + f;
+        xc = x1 - f;
+        xd = x1;
+        return true;
+    }
+
+    /** Sets the columns for line l's hit: its part of the window {@code x0}..{@code x1}; false when nothing shows. */
+    private boolean hitColumns(int l, float x0, float x1) {
+        if (Float.isNaN(effX0[l])) return true;
+        return columns(Math.max(x0, effX0[l]), Math.min(x1, effX1[l]));
     }
 
     /** Veil α of line {@code l} now: the hit's (not a completion's) and a drain's, the larger. */

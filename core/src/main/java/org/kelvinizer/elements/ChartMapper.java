@@ -339,8 +339,9 @@ public final class ChartMapper {
                 : null;
             boolean tide = type == NoteType.UNIVERSAL || type == NoteType.TIDE_MINE;
             // a TIDE as a bar of its own length (2026-12-02): "width", its middle "x" (0 when not written); only such
-            // a TIDE slides sideways (offsetX, offsetXEvents)
-            boolean span = tide && r.width > 0f && !Float.isInfinite(r.width);
+            // a TIDE slides sideways (offsetX, offsetXEvents); "width": 0 is a TIDE of length 0 (2026-12-11), not
+            // drawn; without "width" it runs across the window, as long as 3840 (two screens) in the editors
+            boolean span = tide && r.width >= 0f && !Float.isInfinite(r.width);
             boolean slides = type.inLane() || span;
             Note note = new Note(type, line, laneId, r.appearance, r.judgement, r.duration, r.height,
                 movement, r.rotation, r.disappear, heights, trails, glitches, r.pivotX, r.pivotY, distortions,

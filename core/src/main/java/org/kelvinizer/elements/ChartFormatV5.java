@@ -26,12 +26,18 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * arrays. The song-wide values are not in the file but in {@code song.json} ({@link SongInfo}). Reading fills
  * {@link ChartMapper}'s raw model, so values are sanitised by the same rules as the old formats; the meaning of every
  * value is that of format v4. Format 6 (Kelvin 2026-12-11) is v5 with the lanes numbered from the centre line, −3.5 …
- * 3.5 for the eight lanes ({@link ChartMapper#laneFromFile}); it is what is written, and v5 is still read.
+ * 3.5 for the eight lanes ({@link ChartMapper#laneFromFile}); it is what is written, as {@code "format": "3.0"} (the chart
+ * file version, {@link #VERSION}, 2026-12-11; {@code 6} until then), and v5 and 6 are still read.
  */
 public final class ChartFormatV5 {
     static final int FORMAT = 5;
     /** The format written: 6 = 5 with the lanes numbered from the centre line ({@link ChartMapper#laneFromFile}). */
     static final int WRITTEN = 6;
+    /**
+     * The chart file version written as {@code "format"} (Kelvin 2026-12-11: 「谱面文件版本都改为3.0」): format 6 under
+     * its new name. A string {@code "3.x"} reads as {@link #WRITTEN}; the numbers 5 and 6 still read as before.
+     */
+    public static final String VERSION = "3.0";
 
     private ChartFormatV5() {
     }
@@ -43,13 +49,48 @@ public final class ChartFormatV5 {
             while (p.nextToken() == JsonToken.FIELD_NAME) {
                 String name = p.currentName();
                 JsonToken v = p.nextToken();
-                if ("format".equals(name)) return v != null && v.isNumeric() && p.getDoubleValue() >= FORMAT;
+                if ("format".equals(name)) return v != null && structure(p, v) >= FORMAT;
                 p.skipChildren();
             }
         } catch (IOException e) {
             return false; // the old-format reader reports it
         }
         return false;
+    }
+
+    /**
+     * @return the format of a {@code "format"} value: a number as it is (5, 6), a string {@code "3.x"} (the chart file
+     *         version, {@link #VERSION}) {@link #WRITTEN}, anything else 0
+     */
+    static int structure(JsonParser p, JsonToken v) throws IOException {
+        if (v == JsonToken.VALUE_NUMBER_INT || v == JsonToken.VALUE_NUMBER_FLOAT) return (int) p.getDoubleValue();
+        if (v != JsonToken.VALUE_STRING) return 0;
+        try {
+            double d = Double.parseDouble(p.getText().trim());
+            return d >= 3.0 && d < 4.0 ? WRITTEN : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * For readers that see {@code "format"} as text (the editor's JSON tree): "3.0"/"3" → {@link #WRITTEN},
+     * "5"/"6" → as it is, anything else (old "2.x", missing, unreadable) → 0.
+     */
+    public static int structure(String format) {
+        if (format == null) return 0;
+        try {
+            double d = Double.parseDouble(format.trim());
+            if (d >= 3.0 && d < 4.0) return WRITTEN;
+            return d >= FORMAT ? (int) d : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** @return true when a chart with this {@code "format"} numbers its lanes from the centre (format 6 / "3.0") */
+    public static boolean centredLanes(String format) {
+        return structure(format) >= WRITTEN;
     }
 
     // ------------------------------------------------------------------ reading
@@ -71,7 +112,7 @@ public final class ChartFormatV5 {
             String name = p.currentName();
             JsonToken v = p.nextToken();
             switch (name) {
-                case "format": c.formatVersion = (int) floatValue(p, v, FORMAT); break;
+                case "format": c.formatVersion = Math.max(FORMAT, structure(p, v)); break;
                 case "charter": c.charter = text(p, v); break;
                 case "constant": c.chartConstant = text(p, v); break;
                 case "laneCount": c.hasLaneCount = true; c.laneCount = intValue(p, v); break;
@@ -576,7 +617,7 @@ public final class ChartFormatV5 {
     static void write(Chart chart, JsonGenerator g, EditorData extra, boolean withSong) throws IOException {
         g.setPrettyPrinter(new Layout());
         g.writeStartObject();
-        g.writeNumberField("format", WRITTEN);
+        g.writeStringField("format", VERSION);
         if (chart.charter() != null && !chart.charter().isEmpty()) g.writeStringField("charter", chart.charter());
         String constant = chart.chartConstant();
         if (constant != null) {

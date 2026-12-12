@@ -140,8 +140,10 @@ public final class Note {
     private int tetherId;
     /** A DROP's or STREAM's link group id ({@link #link(int)}), 0 for none. */
     private int linkId;
-    /** A TIDE drawn as a bar of its own length ({@link #span}): its middle and length; width 0 = across the window. */
+    /** A TIDE drawn as a bar of its own length ({@link #span}): its middle and length (0 allowed). */
     private float spanX, spanWidth;
+    /** True once {@link #span} gave this TIDE a length; false for one across the window. */
+    private boolean spanned;
     /** A key on a sea: its x, reference units right of the screen's centre line. */
     private float freeX;
     /** The sea of the TIDE a key is bound to ({@link #boundTo}), set by the chart. */
@@ -546,7 +548,8 @@ public final class Note {
      * a chart, and only for a TIDE or a red TIDE.
      *
      * @param x     reference units right of the lanes' axis
-     * @param width reference units, more than 0
+     * @param width reference units, 0 or more (Kelvin 2026-12-11 「0长度浪花可以被允许」: a TIDE of length 0 is not
+     *              drawn, but its keys still land on it and a real one is still judged)
      * @return this note
      */
     public Note span(float x, float width) {
@@ -554,16 +557,17 @@ public final class Note {
         if (type != NoteType.UNIVERSAL && type != NoteType.TIDE_MINE) {
             throw new IllegalArgumentException("only a TIDE or a red TIDE has a length: " + this);
         }
-        if (!(width > 0f) || Float.isInfinite(width) || Float.isNaN(x) || Float.isInfinite(x)) {
+        if (!(width >= 0f) || Float.isInfinite(width) || Float.isNaN(x) || Float.isInfinite(x)) {
             throw new IllegalArgumentException("span " + x + " " + width);
         }
         spanX = x;
         spanWidth = width;
+        spanned = true;
         return this;
     }
 
     /** @return true for a TIDE drawn as a bar of its own length ({@link #span}), false for one across the window. */
-    public boolean spanned() { return spanWidth > 0f; }
+    public boolean spanned() { return spanned; }
 
     /** @return a {@link #spanned()} TIDE's middle, reference units right of the lanes' axis (0 for other notes). */
     public float spanX() { return spanX; }
@@ -779,10 +783,20 @@ public final class Note {
      * @return how far this key's sea slides it sideways at {@code beat}: its TIDE's {@link #offsetXAt} (a TIDE with a
      * length slides its bar, and the keys on it ride along, Kelvin 2026-12-04: 「手机上72拍的长条回有y轴位移」: made
      * up in the TIDE's height, the slide only matched a 16:10 screen); 0 for a key in a lane or a TIDE. The key is
-     * judged where it is slid to.
+     * judged where it is slid to. Past its end beat it stays where it was then ({@link #seaBeat}).
      */
     public float seaSlideAt(float beat) {
-        return sea != null ? sea.tide().offsetXAt(beat) : 0f;
+        return sea != null ? sea.tide().offsetXAt(seaBeat(beat)) : 0f;
+    }
+
+    /**
+     * @return the beat a key on a sea reads its TIDE at: {@code beat} until its end beat, then its end beat, so a key
+     *         drawn after it is judged (its hit afterglow) stays where it was judged instead of riding along with the
+     *         TIDE (Kelvin 2026-12-11: 「判定完了以后没有立刻抵达下一个音」, a key of My Soul Deep's opening jumping
+     *         with its 浪花 to the next key's height after it was hit)
+     */
+    public float seaBeat(float beat) {
+        return Math.min(beat, endBeat());
     }
 
     /**

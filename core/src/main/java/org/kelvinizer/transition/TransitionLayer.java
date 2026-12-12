@@ -131,7 +131,7 @@ public final class TransitionLayer implements Disposable {
     private final StringBuilder artTitle = new StringBuilder(48), artArtist = new StringBuilder(48),
         artDiff = new StringBuilder(16), artDiffMark = new StringBuilder(2), artCharter = new StringBuilder(48),
         artIllustrator = new StringBuilder(48);
-    private final Color artAccent = new Color(Theme.GROUND_SIG);
+    private final Color artAccent = new Color(Theme.GROUND_NOTE);
     private final Color irisColor = new Color(Theme.CURTAIN_BOTTOM);
     private final Color c1 = new Color(), c2 = new Color(), clear = new Color();
 
@@ -193,7 +193,7 @@ public final class TransitionLayer implements Disposable {
         artIllustrator.setLength(0);
         if (charter != null) artCharter.append(charter);
         if (illustrator != null) artIllustrator.append(illustrator);
-        artAccent.set(accent != null ? accent : Theme.GROUND_SIG);
+        artAccent.set(accent != null ? accent : Theme.GROUND_NOTE);
     }
 
     /**
@@ -497,10 +497,10 @@ public final class TransitionLayer implements Disposable {
         Theme.mix(Theme.CURTAIN_BOTTOM, Theme.ABYSS_BLACK, 0.35f, c2);
         draw.rectGradientV(l, bo, w, yL - bo, c2, Theme.CURTAIN_BOTTOM, 1f);
         if (edgeA > 0.01f) {
-            draw.sprite(draw.glowV(), l + w * 0.5f, yU, w, 70f, Theme.GROUND_SIG, 0.18f * edgeA);
-            draw.sprite(draw.glowV(), l + w * 0.5f, yL, w, 70f, Theme.GROUND_SIG, 0.18f * edgeA);
-            draw.rect(l, yU, w, 2f, Theme.GROUND_SIG, 0.6f * edgeA);
-            draw.rect(l, yL - 2f, w, 2f, Theme.GROUND_SIG, 0.6f * edgeA);
+            draw.sprite(draw.glowV(), l + w * 0.5f, yU, w, 70f, Theme.GROUND_NOTE, 0.18f * edgeA);
+            draw.sprite(draw.glowV(), l + w * 0.5f, yL, w, 70f, Theme.GROUND_NOTE, 0.18f * edgeA);
+            draw.rect(l, yU, w, 2f, Theme.GROUND_NOTE, 0.6f * edgeA);
+            draw.rect(l, yL - 2f, w, 2f, Theme.GROUND_NOTE, 0.6f * edgeA);
         }
         if (seamA > 0.01f) drawCurtainSeam(b, l, w, seamA);
         if (phase == Phase.COVERED && glitch != null) {
@@ -512,12 +512,12 @@ public final class TransitionLayer implements Disposable {
         float scanT = phase == Phase.COVERED ? Anim.clamp01(t / 0.25f) : 1f;
         float beamX = l + w * Anim.POW2_OUT.apply(scanT);
         // seam: dim ahead of the beam, lit behind it
-        draw.sprite(draw.glowV(), l + w * 0.5f, SEAM_Y, w, 90f, Theme.GROUND_SIG, 0.20f * a);
-        draw.rect(l, SEAM_Y - 1f, w, 2f, Theme.GROUND_SIG, 0.35f * a);
-        draw.rect(l, SEAM_Y - 1f, beamX - l, 2f, Theme.GROUND_SIG, a);
+        draw.sprite(draw.glowV(), l + w * 0.5f, SEAM_Y, w, 90f, Theme.GROUND_NOTE, 0.20f * a);
+        draw.rect(l, SEAM_Y - 1f, w, 2f, Theme.GROUND_NOTE, 0.35f * a);
+        draw.rect(l, SEAM_Y - 1f, beamX - l, 2f, Theme.GROUND_NOTE, a);
         if (scanT < 1f) {
-            draw.sprite(draw.streak(), beamX - 210f, SEAM_Y, 420f, 22f, Theme.GROUND_SIG, 0.9f * a);
-            draw.glowDot(beamX, SEAM_Y, 120f, Theme.GROUND_SIG, 0.7f * a);
+            draw.sprite(draw.streak(), beamX - 210f, SEAM_Y, 420f, 22f, Theme.GROUND_NOTE, 0.9f * a);
+            draw.glowDot(beamX, SEAM_Y, 120f, Theme.GROUND_NOTE, 0.7f * a);
             draw.glowDot(beamX, SEAM_Y, 34f, Theme.WHITE, 0.9f * a);
         }
         if (label.length() > 0) {
@@ -529,7 +529,7 @@ public final class TransitionLayer implements Disposable {
                 float pw = tw + 64f, ph = cap + 34f;
                 float px = Ui.CX - pw * 0.5f, py = SEAM_Y - ph * 0.5f;
                 draw.roundRect(px, py, pw, ph, ph * 0.5f, Theme.CURTAIN_TOP, la);
-                draw.roundRectStroke(px, py, pw, ph, ph * 0.5f, 1.5f, Theme.GROUND_SIG, 0.8f * la);
+                draw.roundRectStroke(px, py, pw, ph, ph * 0.5f, 1.5f, Theme.GROUND_NOTE, 0.8f * la);
                 fonts.draw(b, Fonts.Role.UI_LABEL, cap, label, Ui.CX, SEAM_Y, Fonts.VCENTER, Theme.INK1, la);
             }
         }
@@ -584,10 +584,10 @@ public final class TransitionLayer implements Disposable {
             float la = 1f - Anim.clamp01((t - (openDuration() - 0.15f)) / 0.15f);
             float l = Ui.left(), w = Ui.worldW();
             if (la > 0.003f) {
-                draw.sprite(draw.glowV(), l + w * 0.5f, eU, w, 56f, Theme.SKY_SIG, 0.45f * la);
-                draw.sprite(draw.glowV(), l + w * 0.5f, eL, w, 56f, Theme.GROUND_SIG, 0.45f * la);
-                draw.rect(l, eU - 2f, w, 4f, Theme.SKY_SIG, la);
-                draw.rect(l, eL - 2f, w, 4f, Theme.GROUND_SIG, la);
+                draw.sprite(draw.glowV(), l + w * 0.5f, eU, w, 56f, Theme.SKY_NOTE, 0.45f * la);
+                draw.sprite(draw.glowV(), l + w * 0.5f, eL, w, 56f, Theme.GROUND_NOTE, 0.45f * la);
+                draw.rect(l, eU - 2f, w, 4f, Theme.SKY_NOTE, la);
+                draw.rect(l, eL - 2f, w, 4f, Theme.GROUND_NOTE, la);
             }
         }
         if (art != null) {
@@ -619,14 +619,14 @@ public final class TransitionLayer implements Disposable {
             if (hi > lo) draw.rect(l, lo, r - l, hi - lo, CYAN_EDGE, alpha);
         }
         if (to > ub) draw.rectGradientV(l, ub, r - l, to - ub, PEARL_MID, PEARL_FAR, alpha);
-        if (lb > bo) draw.rectGradientV(l, bo, r - l, lb - bo, CYAN_FAR, Theme.GROUND_SIG, alpha);
+        if (lb > bo) draw.rectGradientV(l, bo, r - l, lb - bo, CYAN_FAR, Theme.GROUND_NOTE, alpha);
         float step = (r - l) / WALL_COLS, fa = 0.55f * foam * alpha;
         float px = l, pu = eU + wob * wave(l, 0f), pl = eL - wob * wave(l, 1.7f);
         for (int i = 1; i <= WALL_COLS; i++) {
             float x = l + i * step;
             float yu = eU + wob * wave(x, 0f), yl = eL - wob * wave(x, 1.7f);
-            if (pu < to || yu < to) draw.quadV(px, pu, ub, x, yu, ub, Theme.SKY_SIG, PEARL_MID, alpha);
-            if (pl > bo || yl > bo) draw.quadV(px, lb, pl, x, lb, yl, Theme.GROUND_SIG, CYAN_EDGE, alpha);
+            if (pu < to || yu < to) draw.quadV(px, pu, ub, x, yu, ub, Theme.SKY_NOTE, PEARL_MID, alpha);
+            if (pl > bo || yl > bo) draw.quadV(px, lb, pl, x, lb, yl, Theme.GROUND_NOTE, CYAN_EDGE, alpha);
             if (fa > 0.003f) {
                 draw.quadV(px, pu - 3f, pu + 3f, x, yu - 3f, yu + 3f, Color.WHITE, Color.WHITE, fa);
                 draw.quadV(px, pl - 3f, pl + 3f, x, yl - 3f, yl + 3f, FOAM_CYAN, FOAM_CYAN, fa);
@@ -774,7 +774,7 @@ public final class TransitionLayer implements Disposable {
         float inner = wl + LABEL_GAP + wn;
         float s = Math.min(1f, (maxW - 2f * ROW_PAD) / Math.max(1f, inner));
         float bx = x - 40f * (1f - Anim.POW3_OUT.apply(p)), bottom = top - ROW_H, cy = bottom + ROW_H * 0.5f;
-        pill(bx, bottom, inner * s + 2f * ROW_PAD, ROW_H, Theme.GROUND_SIG, a);
+        pill(bx, bottom, inner * s + 2f * ROW_PAD, ROW_H, Theme.GROUND_NOTE, a);
         float tx = bx + ROW_PAD;
         fonts.draw(b, Fonts.Role.UI_LABEL, CAP_LABEL * s, label, tx, cy, Align.left | Fonts.VCENTER, Theme.INK2, a);
         fonts.draw(b, Fonts.Role.UI, CAP_NAME * s, name, tx + (wl + LABEL_GAP) * s, cy, Align.left | Fonts.VCENTER,
@@ -790,7 +790,7 @@ public final class TransitionLayer implements Disposable {
         float inner = wt + (wd > 0f ? DIFF_GAP + wd : 0f);
         float s = Math.min(1f, (maxW - 2f * ROW_PAD) / Math.max(1f, inner));
         float bx = x - 40f * (1f - Anim.POW3_OUT.apply(p)), bottom = top - TITLE_H, cy = bottom + TITLE_H * 0.5f;
-        pill(bx, bottom, inner * s + 2f * ROW_PAD, TITLE_H, Theme.SKY_SIG, a);
+        pill(bx, bottom, inner * s + 2f * ROW_PAD, TITLE_H, Theme.SKY_NOTE, a);
         float tx = bx + ROW_PAD;
         fonts.draw(b, Fonts.Role.UI_BOLD, CAP_TITLE * s, artTitle, tx, cy, Align.left | Fonts.VCENTER, Theme.INK1, a);
         if (wd > 0f) {
@@ -819,7 +819,7 @@ public final class TransitionLayer implements Disposable {
             float p = Anim.POW3_IN.apply(Anim.clamp01(t / closeDuration()));
             float r = irisR * p;
             if (r > 1f) {
-                draw.sprite(draw.ringSoft(), focusX, focusY, r / 0.42f, r / 0.42f, Theme.GROUND_SIG, 0.22f);
+                draw.sprite(draw.ringSoft(), focusX, focusY, r / 0.42f, r / 0.42f, Theme.GROUND_NOTE, 0.22f);
                 draw.shapes().setColor(irisColor);
                 draw.shapes().filledCircle(focusX, focusY, r);
                 draw.shapes().setColor(Color.WHITE);
@@ -837,7 +837,7 @@ public final class TransitionLayer implements Disposable {
             float rr = irisR * (0.18f + 0.82f * Anim.POW3_OUT.apply(raw));
             float ra = (1f - raw) * (1f - raw);
             draw.circle(focusX, focusY, rr, 4f, Theme.INK1, ra);
-            draw.sprite(draw.ringSoft(), focusX, focusY, rr / 0.42f, rr / 0.42f, Theme.GROUND_SIG, 0.10f * ra);
+            draw.sprite(draw.ringSoft(), focusX, focusY, rr / 0.42f, rr / 0.42f, Theme.GROUND_NOTE, 0.10f * ra);
         }
     }
 

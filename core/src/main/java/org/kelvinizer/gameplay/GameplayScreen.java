@@ -1020,7 +1020,7 @@ public class GameplayScreen extends KkScreen<Main> {
                     float x = universal ? ev.touchX : ex;
                     if (!universal) fx.tap(x, ly, ev.judgement, 1f, sky); // TIDE: no point effect (DESIGN §19.2)
                     hitFeedback(line, ly, x, universal, high);
-                    if (universal) tideWash.hit(line, ev.judgement == Judgement.RESONANCE, runTime);
+                    if (universal) washHit(line, ev, runTime);
                     else contact(line, ly, true, auto); // TIDE: no contact ring at the finger either (§19.2)
                     if (!linked) hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
                     if (auto && autoHitMs == null) game.audio().playHit(ev.judgement);
@@ -1117,6 +1117,24 @@ public class GameplayScreen extends KkScreen<Main> {
     /**
      * Hit ripple (High) or bead and EARLY/LATE chevron for a judged lane hit (TIDE: the tide wash, in consumeEvents).
      */
+    /**
+     * A TIDE hit's wash: under the TIDE's own length when it has one and lies flat (Kelvin 2026-12-11), else across
+     * the window.
+     */
+    private void washHit(Line line, GameEvent ev, float now) {
+        float x0 = Float.NaN, x1 = Float.NaN;
+        if (ev.note >= 0) {
+            Note n = chart.notes()[ev.note];
+            float lb = engine.visualBeat();
+            if (n.spanned() && !NoteShapes.turned(n.angleAt(lb))) {
+                LaneLayout lay = engine.layout();
+                x0 = NoteRenderer.tideLeft(lay, n, lb);
+                x1 = NoteRenderer.tideRight(lay, n, lb);
+            }
+        }
+        tideWash.hit(line, ev.judgement == Judgement.RESONANCE, now, x0, x1);
+    }
+
     private void hitFeedback(Line line, float ly, float x, boolean universal, boolean high) {
         if (line == null || universal) return; // TIDE: the tide wash swells the whole line instead (DESIGN §19.2)
         if (high) field.ripple(line, x, 4f, runTime);

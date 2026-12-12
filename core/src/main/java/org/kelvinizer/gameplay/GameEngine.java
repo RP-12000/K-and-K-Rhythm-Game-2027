@@ -47,7 +47,8 @@ import java.util.Arrays;
  *       「不要那个“重合判定区间点击可同时判定”的规则了，容易误触」; until 8.26 one touch judged both, and the other line's
  *       TIDE group of that beat).</li>
  *   <li><b>垂判 / 无垂判</b> (2026-12-10, chart key {@code vjudge}, {@link Chart#vJudgeAt}): the whole columns above
- *       hold only while 垂判 is on. 无垂判 is the default (no switches, and before the first): a touch then counts for a
+ *       hold only while 垂判 is on, the default (no switches, and before the first; 2026-12-11, as before 8.45). Under
+ *       无垂判 (only after a switch to it) a touch counts for a
  *       note only within {@link Field#zoneHalf} (480·ky) of the line it is judged on, for every line at once:
  *       vertically from where the note's lane crosses its (possibly tilted) line, across the TIDE for a key on a sea,
  *       at the touch's x for a TIDE; the fingers that cover a TIDE STREAM count the same way. Keys and mines are as
@@ -353,8 +354,8 @@ public final class GameEngine {
     private final NodeLine[] frameNodes = {new NodeLine(), new NodeLine()};
     private final NodeLine[] evNodes = {new NodeLine(), new NodeLine()};
     /** 垂判 on (whole columns) at the frame / at the input event; false = 无垂判 (2026-12-10). */
-    private boolean frameVj;
-    private boolean evVj;
+    private boolean frameVj = true; // 垂判 by default (2026-12-11)
+    private boolean evVj = true;
 
     // tether chains (2026-12-10): DRAGs with the same tether id, in time order
     /** Per note: the next / previous DRAG of its chain, −1 for none (and for notes on no tether). */
@@ -2972,7 +2973,7 @@ public final class GameEngine {
      */
     private float noteY(Note n, float beat, LaneLayout lay, float lowerY, float upperY) {
         Sea sea = n.sea();
-        if (sea != null) return Field.y(sea.yAt(beat));
+        if (sea != null) return Field.y(sea.yAt(n.seaBeat(beat))); // stays where it was judged
         float y = lineY(n.line(), lowerY, upperY);
         if (!n.type().inLane()) return y; // a TIDE is a line of its own: drawn across, at the middle
         int l = n.line().ordinal();

@@ -110,6 +110,11 @@ public final class ProfileStore {
      * its move to shells and depth ({@link Profile#migrateToSchema2()}); never rotated.
      */
     static final String SCHEMA1_BACKUP_SUFFIX = ".json.schema1.bak";
+    /**
+     * Suffix of the one-time copy of a schema 5 profile taken before the record move of 0.3.0
+     * ({@link Profile#migrateToSchema6()}); never rotated.
+     */
+    static final String SCHEMA5_BACKUP_SUFFIX = ".json.schema5.bak";
 
     private final FileHandle root;
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
@@ -331,12 +336,17 @@ public final class ProfileStore {
             }
             if (p.schemaVersion < 2) {
                 // 2026-10-17: EXP → shells, rating → depth, fifteen grades (Profile.migrateToSchema2)
-                backupBeforeSchemaMigration(e.id);
+                backupBeforeSchemaMigration(e.id, SCHEMA1_BACKUP_SUFFIX);
                 log("Profile " + e.id + ": moved to shells and depth");
             }
             if (p.schemaVersion < 4) {
                 // 14:10 / 15:22: depth without the score factor, depth history restarted (Profile.migrateToSchema4)
                 log("Profile " + e.id + ": depth formula of 2026-10-17 15:22");
+            }
+            if (p.schemaVersion < 6) {
+                // 0.3.0: single Deep records → Abyss, My Soul Medium → Deep (Profile.migrateToSchema6)
+                backupBeforeSchemaMigration(e.id, SCHEMA5_BACKUP_SUFFIX);
+                log("Profile " + e.id + ": records moved for the difficulties of 0.3.0");
             }
             if (p.schemaVersion < Profile.SCHEMA_VERSION) {
                 // 2026-10-20 22:37: the VISUAL HIT POINT default 0, the old 20 moved to it (Profile.migrateToSchema5)
@@ -429,6 +439,10 @@ public final class ProfileStore {
         return LegacyUserDataImporter.available();
     }
 
+    /**
+     * Recomputes every record's chart depth from the library's current constants (0 for a chart no longer there) and
+     * the player depth; when that changed, adds a point to the depth history. Called on load and on import.
+     */
     private void refreshDepths(Profile p) {
         if (library != null) {
             for (Map.Entry<String, Map<String, ChartRecord>> e : p.records.entrySet()) {
@@ -436,8 +450,9 @@ public final class ProfileStore {
                 if (song == null) continue;
                 for (Map.Entry<String, ChartRecord> r : e.getValue().entrySet()) {
                     Difficulty d = Difficulty.parse(r.getKey());
-                    if (d == null || !song.has(d)) continue;
-                    float m = Depth.chartDepth(song.constant(d), r.getValue().bestScore);
+                    if (d == null) continue;
+                    // a chart no longer there counts nothing (its best score stays for when it comes back)
+                    float m = song.has(d) ? Depth.chartDepth(song.constant(d), r.getValue().bestScore) : 0f;
                     if (Math.abs(m - r.getValue().bestDepth) > 1e-3f) {
                         r.getValue().bestDepth = m;
                         dirtyProfiles.add(p.id);
@@ -447,18 +462,26 @@ public final class ProfileStore {
         }
         float before = p.depth;
         p.depth = computeDepth(p);
-        if (Math.abs(before - p.depth) > 1e-3f) dirtyProfiles.add(p.id);
+        if (Math.abs(before - p.depth) > 1e-3f) {
+            dirtyProfiles.add(p.id);
+            // chart constants changed: the DST 10 dive profile gets a point at the new depth (Kelvin 2026-12-11
+            // 「每次定数更新就重新计算一次深度值，同步在dst10的趋势线里面」)
+            if (p.playCount > 0 && p.depthHistory != null) {
+                p.depthHistory.add(new Profile.DepthPoint(System.currentTimeMillis(), p.depth));
+                while (p.depthHistory.size() > Profile.DEPTH_HISTORY_MAX) p.depthHistory.remove(0);
+            }
+        }
     }
 
     /** Keeps the schema 1 file as {@code <id>.json.schema1.bak} once (best effort). */
-    private void backupBeforeSchemaMigration(String id) {
+    private void backupBeforeSchemaMigration(String id, String suffix) {
         FileHandle src = profileFile(id);
-        FileHandle dst = root.child(id + SCHEMA1_BACKUP_SUFFIX);
+        FileHandle dst = root.child(id + suffix);
         if (!isFile(src) || isFile(dst)) return;
         try {
             writeSynced(dst, src.readBytes());
         } catch (IOException | RuntimeException e) {
-            log("Profile " + id + ": schema 1 backup failed: " + e.getMessage());
+            log("Profile " + id + ": backup " + suffix + " failed: " + e.getMessage());
         }
     }
 
@@ -885,6 +908,7 @@ public final class ProfileStore {
         deleteQuietly(f.sibling(f.name() + ".tmp"));
         deleteQuietly(root.child(id + SCALE1_BACKUP_SUFFIX));
         deleteQuietly(root.child(id + SCHEMA1_BACKUP_SUFFIX));
+        deleteQuietly(root.child(id + SCHEMA5_BACKUP_SUFFIX));
         return true;
     }
 
