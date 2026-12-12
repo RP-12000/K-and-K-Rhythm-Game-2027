@@ -776,11 +776,17 @@ public class GameplayScreen extends KkScreen<Main> {
         // under a curtain, a veil or a glitch mark the frame is drawn off screen, where they read it, and shown once at
         // the end (Kelvin 2026-12-06: copying the window made Mate 9 drop frames; any number of them copies nothing)
         boolean glitchMarks = marks.anyGlitch(time);
+        // curtains and veils together, veils in 3 passes or more, or 12 curtains or more: the scene at 85 %, stretched
+        // onto the window; the HUD after the curtains is drawn on the window itself (Kelvin 2026-12-12: Mate 9 fell
+        // to 46 frames a second under 3 curtains and 2 veils, to 31 under 20 small veils)
+        VeilRenderer.lowRes = curtained && veiled || veilFx.passes() >= 3 || curtainFx.showing() >= 12;
         if (veiled) {
             // the veils' pre-passes read nothing of the frame: done before it, so they do not break into it
             LaneLayout lay = engine.layout();
+            if (VeilRenderer.lowRes) VeilRenderer.scaleViewport(true);
             veilFx.prePasses(batch, engine.lineY(Line.LOWER), field.strokeHalf(Line.LOWER, runTime),
                 engine.lineY(Line.UPPER), field.strokeHalf(Line.UPPER, runTime), lay.windowLeft(), lay.windowRight());
+            if (VeilRenderer.lowRes) VeilRenderer.scaleViewport(false);
         }
         if (curtained || veiled || glitchMarks) curtainFx.sceneBegin(batch);
         // with no curtain or glitch mark after them, the veils are the last to read the frame
@@ -892,6 +898,11 @@ public class GameplayScreen extends KkScreen<Main> {
         float l = Field.boxLeft(), b = Field.boxBottom();
         boxArea.set(l, b, Field.boxRight() - l, Field.boxTop() - b);
         viewport.calculateScissors(batch.getTransformMatrix(), boxArea, boxScissor);
+        if (VeilRenderer.lowRes) {
+            // the scene is smaller than the window (VeilRenderer.LOW_RES): so is the box on it
+            float k = VeilRenderer.sceneScale;
+            boxScissor.set(boxScissor.x * k, boxScissor.y * k, boxScissor.width * k, boxScissor.height * k);
+        }
         batch.flush();
         return ScissorStack.pushScissors(boxScissor);
     }
