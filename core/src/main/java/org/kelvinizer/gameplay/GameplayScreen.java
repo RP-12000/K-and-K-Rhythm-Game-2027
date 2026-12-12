@@ -309,7 +309,7 @@ public class GameplayScreen extends KkScreen<Main> {
     private static final int PREP_DONE = 1 << 20;
 
     /**
-     * The heavy part of loading a run, one piece a frame, so the loading cover keeps moving (Anna 2026-12-06: the
+     * The heavy part of loading a run, one piece a frame, so the loading cover keeps moving (Kelvin 2026-12-06: the
      * first time into a song the cover stood still for 1 to 4 s): the veil and curtain shaders and buffers, the
      * HUD's and the pause menu's font pages, the backdrop art, then a hidden rehearsal of the chart's veils and
      * curtains ({@link #rehearse}), so the first frames that really show them make nothing new and wait for nothing
@@ -620,11 +620,6 @@ public class GameplayScreen extends KkScreen<Main> {
     /** @return seconds into the start pre-roll (DESIGN §5.11), or −1 outside it. */
     public float preroll() {
         return preroll;
-    }
-
-    /** @return seconds left in the resume countdown, or −1. */
-    public float resumeCountdown() {
-        return countdown;
     }
 
     private void applyOffsets() {
@@ -1025,7 +1020,8 @@ public class GameplayScreen extends KkScreen<Main> {
             boolean sky = line == Line.UPPER; // explicit: lines may cross y = 540 (no guessing from y)
             boolean universal = ev.has(GameEvent.FLAG_UNIVERSAL);
             boolean auto = ev.has(GameEvent.FLAG_AUTO);
-            boolean linked = ev.has(GameEvent.FLAG_LINK); // a link member: its text and early / late come with the group
+            // a link member: its text and early / late come with the group
+            boolean linked = ev.has(GameEvent.FLAG_LINK);
             switch (ev.type) {
                 case GameEvent.HIT: {
                     float x = universal ? ev.touchX : ex;
@@ -1040,7 +1036,8 @@ public class GameplayScreen extends KkScreen<Main> {
                     break;
                 }
                 case GameEvent.JUDGE: // a link group's one judgement text and early / late (its worst member)
-                    if (line != null && ev.judgement != Judgement.LOST && settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
+                    if (line != null && ev.judgement != Judgement.LOST
+                        && settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
                         feedback.chevron(ex, line, ly, ev.dtMs > 0f, runTime);
                     }
                     hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);

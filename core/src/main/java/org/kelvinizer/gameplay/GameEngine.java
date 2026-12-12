@@ -53,9 +53,9 @@ import java.util.Arrays;
  *       vertically from where the note's lane crosses its (possibly tilted) line, across the TIDE for a key on a sea,
  *       at the touch's x for a TIDE; the fingers that cover a TIDE STREAM count the same way. Keys and mines are as
  *       before.</li>
- *   <li><b>Line nodes</b> (2026-12-11, {@link JudgementLine#nodes}): a line bent by nodes lifts a key's landing point and
- *       its judge zone by the polyline's height at the key's lane centre ({@link NodeLine}); the key turns with that
- *       stretch of the line. Added on top of the tilt below.</li>
+ *   <li><b>Line nodes</b> (2026-12-11, {@link JudgementLine#nodes}): a line bent by nodes lifts a key's landing point
+ *       and its judge zone by the polyline's height at the key's lane centre ({@link NodeLine}); the key turns with
+ *       that stretch of the line. Added on top of the tilt below.</li>
  *   <li><b>Tilted lines</b> (2026-12-10, {@link JudgementLine#angleAt}): a key in a lane lands where its lane's centre
  *       crosses its turned line ({@link #landY}); it is still judged by its lane.</li>
  *   <li><b>Tethers</b> (2026-12-10, {@link Note#tether()}): the DRAGs of a chain belong to one hand. Whoever takes a
@@ -823,7 +823,9 @@ public final class GameEngine {
                 yr = new float[m + 2];
             }
             int c = 0;
-            if (ns.get(0).x > JudgementLine.BODY_LEFT) c = put(c, axis + (JudgementLine.BODY_LEFT - LaneLayout.TILE_CENTRE) * sx, 0f, 0f);
+            if (ns.get(0).x > JudgementLine.BODY_LEFT) {
+                c = put(c, axis + (JudgementLine.BODY_LEFT - LaneLayout.TILE_CENTRE) * sx, 0f, 0f);
+            }
             for (int i = 0; i < m; i++) {
                 JudgementLine.Node k = ns.get(i);
                 c = put(c, axis + (k.x - LaneLayout.TILE_CENTRE) * sx, k.yAt(beat) * ky, k.y2At(beat) * ky);
@@ -1014,8 +1016,8 @@ public final class GameEngine {
      * becomes the grade every member is scored with (2026-12-10). It is shown once, as one {@link GameEvent#JUDGE}
      * with the Δt of the member that gave it (the largest |Δt| on a tie); each member's own effects played at its press
      * ({@link GameEvent#FLAG_LINK}, 「打击特效各用各的」). A DROP or ended STREAM that waited is scored now; a STREAM
-     * still running is scored with it when it ends, or is cut off now (LOST, no text of its own) when the group is LOST.
-     * Members LOST on their own (missed, or a STREAM let go) were scored LOST already.
+     * still running is scored with it when it ends, or is cut off now (LOST, no text of its own) when the group is
+     * LOST. Members LOST on their own (missed, or a STREAM let go) were scored LOST already.
      */
     private void settleLink(int g, double t) {
         if (linkDone[g]) return;
@@ -2013,8 +2015,8 @@ public final class GameEngine {
             holdOwner[i] = pointer;
             pHold[pointer] = i;
             holdOffSince[i] = Float.NaN;
-            emitHold(GameEvent.HOLD_START, i, inputLayout.keyCentre(n), noteY(n, evBeat, inputLayout, evLowerY, evUpperY),
-                pointer, t, GameEvent.FLAG_REGRAB);
+            emitHold(GameEvent.HOLD_START, i, inputLayout.keyCentre(n),
+                noteY(n, evBeat, inputLayout, evLowerY, evUpperY), pointer, t, GameEvent.FLAG_REGRAB);
             return true;
         }
         return false;
@@ -2074,8 +2076,8 @@ public final class GameEngine {
         removeActive(k);
         keeper.record(Judgement.LOST, 0f);
         emit(GameEvent.HOLD_END, Judgement.LOST, dt[i], holdX(n),
-            noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY), ownerX(o), ownerY(o), n.laneIndex(), n.line(), i, 1,
-            ownerPointer(o), at, ownerFlags(o) | holdFlags(n) | (linkCascading ? GameEvent.FLAG_LINK : 0));
+            noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY), ownerX(o), ownerY(o), n.laneIndex(), n.line(),
+            i, 1, ownerPointer(o), at, ownerFlags(o) | holdFlags(n) | (linkCascading ? GameEvent.FLAG_LINK : 0));
         int g = linkOf[i];
         if (g >= 0 && !linkCascading) { // the members of its link group still running follow (cascadeLinks)
             if (Double.isNaN(linkBreakAt[g]) || at < linkBreakAt[g]) linkBreakAt[g] = at;
@@ -2302,7 +2304,8 @@ public final class GameEngine {
     // ------------------------------------------------------------------ mines
 
     private boolean onMine(Note m, float x, float y, LaneLayout lay, float lowerY, float upperY) {
-        if (Math.abs(y - lineYAt(m.line(), m.isTideMine() ? x : lay.keyCentre(m), lay, lowerY, upperY)) > Field.zoneHalf()) return false;
+        float at = lineYAt(m.line(), m.isTideMine() ? x : lay.keyCentre(m), lay, lowerY, upperY);
+        if (Math.abs(y - at) > Field.zoneHalf()) return false;
         if (m.isTideMine()) return true; // anywhere in its line's zone, as a TIDE
         // its own spot: its lane's centre, or between two lanes (Kelvin 2026-12-04), as a key there
         return Math.abs(x - lay.keyCentre(m)) <= MINE_BOX * 0.5f * lay.keyWidth(m);
@@ -2374,7 +2377,8 @@ public final class GameEngine {
      * ({@link LaneLayout#keyCentre}, {@link LaneLayout#keyWidth}) (edges included).
      */
     private boolean onLaneMine(Note m, float x, float y, LaneLayout lay, float lowerY, float upperY) {
-        if (Math.abs(y - lineYAt(m.line(), m.isTideMine() ? x : lay.keyCentre(m), lay, lowerY, upperY)) > Field.zoneHalf()) return false;
+        float at = lineYAt(m.line(), m.isTideMine() ? x : lay.keyCentre(m), lay, lowerY, upperY);
+        if (Math.abs(y - at) > Field.zoneHalf()) return false;
         if (m.isTideMine()) return true; // a TIDE STREAM MINE: its line's whole zone
         return Math.abs(x - lay.keyCentre(m)) <= LANE_MINE_BOX * 0.5f * lay.keyWidth(m);
     }
@@ -2684,11 +2688,6 @@ public final class GameEngine {
         return GameEvent.FLAG_DRAG | (pointer == PTR_KEY ? GameEvent.FLAG_KEYBOARD : 0);
     }
 
-    /** @return when DRAG i was caught before its time (judge ms), or NaN (not caught, judged, or not a DRAG) */
-    public float dragCaughtMs(int i) {
-        return state[i] == STATE_PENDING ? caughtMs[i] : Float.NaN;
-    }
-
     private void loseGroup(Note n) {
         Note[] arr = uniStream[n.line().ordinal()];
         int from = n.groupStart();
@@ -2783,16 +2782,6 @@ public final class GameEngine {
         out.timeMs = evTime[s];
         out.flags = evFlags[s];
         return true;
-    }
-
-    /** @return events waiting in the ring. */
-    public int pendingEvents() {
-        return evSize;
-    }
-
-    /** @return events dropped because the ring was full (the consumer fell behind). */
-    public int droppedEvents() {
-        return evDropped;
     }
 
     // ================================================================== helpers
@@ -2920,8 +2909,9 @@ public final class GameEngine {
     }
 
     /**
-     * @return y of {@code line} at world x at the last frame's visual time: on a tilted line (2026-12-10) the line turns
-     *         about the middle of the screen, so this is {@link #lineY(Line)} plus the slope times the distance from it
+     * @return y of {@code line} at world x at the last frame's visual time: on a tilted line (2026-12-10) the line
+     *         turns about the middle of the screen, so this is {@link #lineY(Line)} plus the slope times the distance
+     *         from it
      */
     public float lineYAt(Line line, float x) {
         int l = line.ordinal();
@@ -2937,15 +2927,17 @@ public final class GameEngine {
         return t == 0f ? 0f : (float) Math.toDegrees(Math.atan(t));
     }
 
-    /** @return the frame's nodes of {@code line} in the world (2026-12-11; {@code n} 0 = straight): read, do not change. */
+    /**
+     * @return the frame's nodes of {@code line} in the world (2026-12-11; {@code n} 0 = straight): read, do not change.
+     */
     NodeLine lineNodes(Line line) {
         return frameNodes[line.ordinal()];
     }
 
     /**
      * @return the extra turn a key is drawn with on its tilted line (2026-12-10 「母线上的键跟母线一起倾斜」): the line's
-     *         {@link #lineAngle} for a tap, DRAG or MINE in a lane or between lanes; 0 for a key on a sea (it turns with
-     *         its TIDE), a STREAM (its body runs along its lane) and a LANE MINE
+     *         {@link #lineAngle} for a tap, DRAG or MINE in a lane or between lanes; 0 for a key on a sea (it turns
+     *         with its TIDE), a STREAM (its body runs along its lane) and a LANE MINE
      */
     public float tiltDeg(Note n) {
         if (n.sea() != null || !n.type().inLane() || n.type() == NoteType.HOLD || n.isLaneMine()) return 0f;
@@ -3129,11 +3121,6 @@ public final class GameEngine {
         return grade[i] >= 0 ? Judgement.byOrdinal(grade[i]) : null;
     }
 
-    /** @return the signed timing error of note i (head for holds), ms. */
-    public float noteDtMs(int i) {
-        return dt[i];
-    }
-
     /**
      * @return judge time (song ms) at which note i got its current state: hit, hold start then
      *         hold end, LOST (time + TIER2 for misses), mine touched / passed (T + MINE_WINDOW_MS);
@@ -3159,18 +3146,6 @@ public final class GameEngine {
      */
     public boolean isHoldHeld(int i) {
         return state[i] == STATE_HOLDING && holdOwner[i] != OWNER_DETACHED && Float.isNaN(holdOffSince[i]);
-    }
-
-    /**
-     * @return true while a TIDE STREAM of {@code line} runs and is held (it has a finger, or
-     *         autoplay): the tide level of DESIGN §19.2 stays up
-     */
-    public boolean tideHeld(Line line) {
-        for (int k = 0; k < activeCount; k++) {
-            int i = active[k];
-            if (notes[i].line() == line && notes[i].isTideStream() && isHoldHeld(i)) return true;
-        }
-        return false;
     }
 
     /** @return true while a TIDE STREAM of {@code line} runs (held or in a lapse). */

@@ -8,7 +8,6 @@ import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Matrix4;
 import org.kelvinizer.elements.Chart;
 import org.kelvinizer.elements.LaneLayout;
-import org.kelvinizer.elements.Line;
 import org.kelvinizer.elements.Note;
 import org.kelvinizer.elements.NoteDistortion;
 import org.kelvinizer.elements.NoteGlitch;
@@ -245,14 +244,18 @@ final class NoteRenderer {
 
     private Note[] notes = new Note[0];
     private int count;
-    /** Indices of the notes on a tether (2026-12-10: DRAGs and a chain's DROP / STREAM / TIDE start), in chart order. */
+    /**
+     * Indices of the notes on a tether (2026-12-10: DRAGs and a chain's DROP / STREAM / TIDE start), in chart order.
+     */
     private int[] tethered = new int[0];
     private int tetherCount;
     private final float[] tetherA = new float[2];
     private final float[] tetherB = new float[2];
     private final float[] tetherC = new float[2];
     private final float[] tetherT = new float[2];
-    /** Link bars (2026-12-10): the pending keys of link groups this frame, their group, head centre, half width, sky. */
+    /**
+     * Link bars (2026-12-10): the pending keys of link groups this frame, their group, head centre, half width, sky.
+     */
     private static final int LINK_MAX = 256;
     private static final float LINK_W = 5f, LINK_A = 0.9f, LINK_GLOW = 16f, LINK_GLOW_A = 0.45f;
     private final int[] linkGroup = new int[LINK_MAX];
@@ -770,7 +773,8 @@ final class NoteRenderer {
                     float pad = 0.5f * lay.keyWidth(n) * GameEngine.MINE_BOX; // any rotation
                     far = mineHeight() + pad;
                     // as drawMine: a body turned toward its line also reaches its height
-                    near = FLAT_CULL + pad + turnReach(up, n.angleAt(lb) + (up ? 180f : 0f) + e.tiltDeg(n), 0f, mineHeight());
+                    near = FLAT_CULL + pad
+                        + turnReach(up, n.angleAt(lb) + (up ? 180f : 0f) + e.tiltDeg(n), 0f, mineHeight());
                     break;
                 }
                 case UNIVERSAL:
@@ -822,7 +826,8 @@ final class NoteRenderer {
             if (n.type().inLane()) { // where drawLaneNote and drawMine put it
                 boolean mine = n.type() == NoteType.MINE;
                 y = NoteShapes.anchorY(n, lb, lay.keyCentre(n) + n.offsetXAt(lb) * Field.kx(), y, pos,
-                    mine ? MINE_H : NOTE_H, mine ? mineHeight() : noteHeight(), n.angleAt(lb) + (up ? 180f : 0f) + e.tiltDeg(n));
+                    mine ? MINE_H : NOTE_H, mine ? mineHeight() : noteHeight(),
+                    n.angleAt(lb) + (up ? 180f : 0f) + e.tiltDeg(n));
             }
             // as drawTide and drawBand: a turned TIDE is not culled
             boolean turnedTide = !n.type().inLane() && NoteShapes.turned(n.angleAt(lb)) || seaTide(n, beat) != null;
@@ -935,8 +940,8 @@ final class NoteRenderer {
 
     /**
      * @return how nearly TIDE drop i lies on the one before it of its group, 0 (apart by {@link #NEAR_GAP} or more, or
-     *         not alike otherwise) to 1 (alike, {@link #tideHead}). A nearly alike drop fades into the head before it as
-     *         that head grows bolder ({@link #stacked}), so two TIDEs closing in on each other merge smoothly
+     *         not alike otherwise) to 1 (alike, {@link #tideHead}). A nearly alike drop fades into the head before it
+     *         as that head grows bolder ({@link #stacked}), so two TIDEs closing in on each other merge smoothly
      *         (Kelvin 2026-12-11: 「my soul medium410拍附近的浪花重叠的瞬间总是会有瞬间变化」)
      */
     private float near(GameEngine e, int i, Note n, float beat) {
@@ -982,8 +987,8 @@ final class NoteRenderer {
     /**
      * Draws the tethers (2026-12-10: 「用淡黄色的线连起来，有点类似于arcaea的蛇」), beneath the notes: a pale yellow line
      * with a soft glow and a thin white core from each tethered DRAG to the next one of its chain, both where they are
-     * drawn now, while either of them is on screen (an end not out yet runs on along the way its note comes in). Once the first
-     * of the two is judged, the line keeps the slant it had then (2026-12-11: 「刚刚判定完的
+     * drawn now, while either of them is on screen (an end not out yet runs on along the way its note comes in). Once
+     * the first of the two is judged, the line keeps the slant it had then (2026-12-11: 「刚刚判定完的
      * 按键和下一个即将判定的按键之间的tether角度会变化，看着有点怪」) and starts where it crosses the hit point's height,
      * at a head marked by a small white glowing dot that slides along the judgement line to the next DRAG; the line is
      * gone once the next DRAG is judged.
@@ -1303,8 +1308,8 @@ final class NoteRenderer {
 
     /**
      * @return true while note n is parked off screen at raw distance {@code p} ({@link Note#HIDDEN_POSITION}): a TIDE
-     *         with its own length ({@link Note#spanned}) only at that very value, so a turned one can slide along itself
-     *         any distance past its line (Kelvin 2026-12-02, the skewers of My Soul's opening: 「从对应的方向生出一个两倍屏幕
+     *         with its own length ({@link Note#spanned}) only at that very value, so a turned one can slide along
+     *         itself any distance past its line (Kelvin 2026-12-02, the skewers of My Soul's opening: 「从对应的方向生出一个两倍屏幕
      *         长度的红色浪花，像烤串一样平行于按键插入按键」); any other note from that distance on
      */
     static boolean parked(Note n, float p) {
@@ -1614,7 +1619,10 @@ final class NoteRenderer {
         return reach;
     }
 
-    /** How far inside the edge of a box {@code h} high a note's halo starts: the texture pack's, else {@link #GLOW_INSET}. */
+    /**
+     * How far inside the edge of a box {@code h} high a note's halo starts: the texture pack's, else
+     * {@link #GLOW_INSET}.
+     */
     private static float glowInset(NoteSkin.Piece p, float h) {
         return p == null || p.glowInset < 0f ? GLOW_INSET : p.glowInset * h / p.height;
     }
@@ -2467,7 +2475,8 @@ final class NoteRenderer {
      * The thread and the wave are unchanged.
      *
      * @return quads submitted (at most {@link NoteShapes#t4Quads}, or the longer line's
-     *         {@link NoteShapes#waveStrips(int, float, float)}, plus, with {@code gold}, {@link NoteShapes#t4PearlQuads})
+     *         {@link NoteShapes#waveStrips(int, float, float)}, plus, with {@code gold},
+     *         {@link NoteShapes#t4PearlQuads})
      */
     int paintTideT4(float x0, float x1, float y, boolean up, float grey, float jx, float alpha, LaneLayout lay,
                     float seconds, boolean glow, boolean gold) {
@@ -2923,7 +2932,8 @@ final class NoteRenderer {
         boolean block = n.isBlockMine();
         LaneLayout lay = e.layout();
         if (block && !n.fake()) {
-            // as a LANE MINE's lane: the closed line glows across the window while it blocks (a fake one blocks nothing)
+            // as a LANE MINE's lane: the closed line glows across the window while it blocks (a fake one blocks
+            // nothing)
             float b = NoteShapes.blockLook(e.judgeMs(), n.judgementMs(), n.endMs(), GameEngine.LANE_MINE_LEAD_MS);
             if (b > 0f) {
                 addGlow(G_V, (lay.windowLeft() + lay.windowRight()) * 0.5f, e.landY(n),
@@ -3628,12 +3638,6 @@ final class NoteRenderer {
             batch.draw(quarter, cx + l, cy + d, -l, -d, p, p, 1f, 1f, th);
         }
     }
-
-    /**
-     * Quads of a glow drawn around one hole: the slabs left and right of it, the rows below and
-     * above it and its four corner triangles. Each further hole adds 7.
-     */
-    static final int HOLED_GLOW_QUADS = 8;
 
     // the glow being cut around its holes (see holedGlow)
     private float hgx;

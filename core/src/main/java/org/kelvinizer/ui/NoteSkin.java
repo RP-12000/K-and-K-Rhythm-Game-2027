@@ -35,8 +35,8 @@ import java.nio.ByteBuffer;
  * end caps keep their aspect (scaled with the box height) and the middle stretches to the box width. A piece may give
  * a second set of layers for the sky line, drawn as they look on the sky line (leading edge at the top); they are
  * turned over when packed. The key piece may also mark a key sharing its beat (other layers, a frame and a halo in
- * the line's sync colour) in place of the built-in rim. {@link #load} only reads files (no GL); {@link Draw} packs the images into its atlas,
- * resolves the regions and applies the colours. The format is in docs/SKINS.md.
+ * the line's sync colour) in place of the built-in rim. {@link #load} only reads files (no GL); {@link Draw} packs the
+ * images into its atlas, resolves the regions and applies the colours. The format is in docs/SKINS.md.
  */
 public final class NoteSkin {
     /** Folder of the packs (internal assets). */
@@ -52,7 +52,10 @@ public final class NoteSkin {
     public static final int TINT_NOTE = 0, TINT_BASE = 1, TINT_DEEP = 2;
     /** Layer tints: the image's own colours, {@link Theme#MINE}, {@link Theme#MINE_CORE}, a fixed colour. */
     public static final int TINT_IMAGE = 3, TINT_MINE = 4, TINT_MINE_CORE = 5, TINT_FIXED = 6;
-    /** Layer tint: the sync highlight of the note's line ({@link Theme#SYNC_HIGHLIGHT_SKY}, {@link Theme#SYNC_HIGHLIGHT}). */
+    /**
+     * Layer tint: the sync highlight of the note's line ({@link Theme#SYNC_HIGHLIGHT_SKY},
+     * {@link Theme#SYNC_HIGHLIGHT}).
+     */
     public static final int TINT_SYNC = 7;
 
     /** Most layers per piece, so a note keeps within the quad bounds of NoteRenderer (3 quads a layer). */
@@ -147,7 +150,9 @@ public final class NoteSkin {
             return up ? sky : ground;
         }
 
-        /** @return the layers of a key, sharing its beat ({@code sync}: the pack's sync layers if it has them) or not */
+        /**
+         * @return the layers of a key, sharing its beat ({@code sync}: the pack's sync layers if it has them) or not
+         */
         public Layer[] layers(boolean up, boolean sync) {
             if (sync && syncGround != null) return up ? syncSky : syncGround;
             return up ? sky : ground;
@@ -302,7 +307,9 @@ public final class NoteSkin {
                 }
             }
         }
-        if (capL < 0f || capR < 0f || capL + capR > w) throw new GdxRuntimeException(what + ": caps wider than the image");
+        if (capL < 0f || capR < 0f || capL + capR > w) {
+            throw new GdxRuntimeException(what + ": caps wider than the image");
+        }
         Piece piece = new Piece(w, h, capL, capR, v.getFloat("glowInset", -1f), Math.max(0f, v.getFloat("glow", 1f)),
             halo(v.get("halo"), what + ".halo"), ground, sky);
         piece.syncGround = syncGround;

@@ -26,8 +26,8 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * arrays. The song-wide values are not in the file but in {@code song.json} ({@link SongInfo}). Reading fills
  * {@link ChartMapper}'s raw model, so values are sanitised by the same rules as the old formats; the meaning of every
  * value is that of format v4. Format 6 (Kelvin 2026-12-11) is v5 with the lanes numbered from the centre line, −3.5 …
- * 3.5 for the eight lanes ({@link ChartMapper#laneFromFile}); it is what is written, as {@code "format": "3.0"} (the chart
- * file version, {@link #VERSION}, 2026-12-11; {@code 6} until then), and v5 and 6 are still read.
+ * 3.5 for the eight lanes ({@link ChartMapper#laneFromFile}); it is what is written, as {@code "format": "3.0"} (the
+ * chart file version, {@link #VERSION}, 2026-12-11; {@code 6} until then), and v5 and 6 are still read.
  */
 public final class ChartFormatV5 {
     static final int FORMAT = 5;
@@ -737,7 +737,9 @@ public final class ChartFormatV5 {
         g.writeEndObject();
     }
 
-    /** Writes a line's nodes (2026-12-11), {@code i} for a node on a line between lanes, else {@code x}; none = nothing. */
+    /**
+     * Writes a line's nodes (2026-12-11), {@code i} for a node on a line between lanes, else {@code x}; none = nothing.
+     */
     private static void writeNodes(JsonGenerator g, String field, List<JudgementLine.Node> nodes, EditorData extra)
         throws IOException {
         if (nodes.isEmpty()) return;

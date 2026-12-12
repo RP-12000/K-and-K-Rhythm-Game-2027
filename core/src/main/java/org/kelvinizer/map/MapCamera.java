@@ -83,11 +83,6 @@ final class MapCamera {
         return zMax;
     }
 
-    /** The zoom the camera is at, or is gliding to. */
-    float targetZoom() {
-        return gliding ? gz1 : zoom;
-    }
-
     // ------------------------------------------------------------------ configuration
     /** Size of the HUD (screen) world, i.e. the visible area at zoom 1. */
     void setViewport(float hudW, float hudH) {

@@ -6,9 +6,9 @@ package org.kelvinizer.library;
  *
  * <p>How a chart constant is shown to players (Kelvin 2026-10-13 23:11, 23:12): the whole number
  * with a superscript mark from the tenths digit: {@link #MINUS} for .0–.2, none for .3–.6 and
- * {@link #PLUS} for .7–.9 (Kelvin 2026-12-11; .3 was {@link #MINUS} before). The value is rounded to one decimal first (16.96 reads 17⁻). Text that
- * is not a number is shown as authored, with no mark. The superscript's size, lift and gap are
- * {@code Theme.CONST_MARK_*}. Sorting, filters, rating and EXP keep the exact value.
+ * {@link #PLUS} for .7–.9 (Kelvin 2026-12-11; .3 was {@link #MINUS} before). The value is rounded to one decimal first
+ * (16.96 reads 17⁻). Text that is not a number is shown as authored, with no mark. The superscript's size, lift and gap
+ * are {@code Theme.CONST_MARK_*}. Sorting, filters, rating and EXP keep the exact value.
  */
 public final class ConstantLabel {
     /** The marks: the lower, middle and upper part of a whole number. */

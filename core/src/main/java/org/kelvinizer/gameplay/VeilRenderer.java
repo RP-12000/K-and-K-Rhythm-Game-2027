@@ -63,8 +63,9 @@ import java.nio.IntBuffer;
  * half-resolution buffer: the frame is brought down once for all of them ({@link #prePass}) and they are laid over
  * it as the frame goes onto the window, in the same pass. A veil's half-resolution pass is done before the frame
  * begins ({@link #prePasses}) and keeps the distance to the outline, so the full-resolution pass works the exact
- * outline out only near it (Kelvin 2026-12-06: the same picture, fewer passes on Mate 9). The copy ({@code glCopyTexSubImage2D}) is left only for when those buffers cannot
- * be made. No allocation per frame (the buffers are made again only when the viewport size changes).
+ * outline out only near it (Kelvin 2026-12-06: the same picture, fewer passes on Mate 9). The copy
+ * ({@code glCopyTexSubImage2D}) is left only for when those buffers cannot be made. No allocation per frame (the
+ * buffers are made again only when the viewport size changes).
  */
 public final class VeilRenderer implements Disposable {
     /** Seconds of one loop of the veil's own motion. */
@@ -1909,7 +1910,9 @@ public final class VeilRenderer implements Disposable {
         }
     }
 
-    /** Draws into the frame again after a buffer of this class (the window, or a curtain's scene), viewport as given. */
+    /**
+     * Draws into the frame again after a buffer of this class (the window, or a curtain's scene), viewport as given.
+     */
     private static void backToFrame(int x, int y, int w, int h) {
         if (drawingInto != null) {
             drawingInto.bind();
@@ -1942,7 +1945,8 @@ public final class VeilRenderer implements Disposable {
      * @return {@code f} when it is w × h already, else a new w × h buffer ({@code f} disposed)
      * @throws IllegalStateException when a buffer cannot be made: the first failure is logged once and no buffer is
      *                               tried again this session (Kelvin 2026-12-06: on Andarium or a phone short of memory
-     *                               the effects then fall back to the copy, or are left out, without retrying each frame)
+     *                               the effects then fall back to the copy, or are left out, without retrying each
+     *                               frame)
      */
     private static FrameBuffer buffer(FrameBuffer f, int w, int h) {
         if (f != null && f.getWidth() == w && f.getHeight() == h) return f;

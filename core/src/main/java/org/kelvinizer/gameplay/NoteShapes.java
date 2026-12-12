@@ -342,7 +342,9 @@ public final class NoteShapes {
     public static final float WAVE_LINE_MULTI = 9f;
     /** Ground: vertical strips per lane width (DESIGN brief: 8–12). */
     public static final int WAVE_STRIPS_PER_LANE = 8;
-    /** Ground: most strips one wave line is cut into, however long the TIDE ({@link #waveStrips(int, float, float)}). */
+    /**
+     * Ground: most strips one wave line is cut into, however long the TIDE ({@link #waveStrips(int, float, float)}).
+     */
     public static final int WAVE_STRIPS_MAX = 2048;
     /** Ground: reach of the soft glow on each side of the wave line, in line widths (a gaussian fall-off). */
     public static final float WAVE_GLOW = 2.7f;
@@ -402,24 +404,12 @@ public final class NoteShapes {
     // ================================================================== LANE MINE column
     /** Column inset from each lane edge (DESIGN §20.2). */
     public static final float LANE_MINE_INSET = 6f;
-    /** Column fill ({@code mineCore}) opacity. */
-    public static final float LANE_MINE_FILL_A = 0.85f;
-    /** Hazard stripe period, measured across the stripes (45°). */
-    public static final float STRIPE_PERIOD = 24f;
-    /** Hazard stripe width, measured across the stripe. */
-    public static final float STRIPE_WIDTH = 10f;
-    /** Hazard stripe ({@code mine}) opacity. */
-    public static final float STRIPE_A = 0.35f;
     /** Stripe drift toward the line, units per song second along the column. */
     public static final float STRIPE_SPEED = 40f;
     /** Rim width on both long sides. */
     public static final float LANE_MINE_RIM = 3f;
     /** Stud side. */
     public static final float STUD = 6f;
-    /** Stud spacing along each rim. */
-    public static final float STUD_STEP = 64f;
-    /** Tail cap thickness. */
-    public static final float LANE_MINE_CAP = 3f;
     /** The column's fade after its end (ms, DESIGN §20.2). */
     public static final float LANE_MINE_END_FADE_MS = 120f;
     /** Ramp-in of the blocking veil and line glow at the start of the block (ms). */
@@ -435,8 +425,6 @@ public final class NoteShapes {
      * ripples and ticks stay as bright as elsewhere (Kelvin 2026-10-12 02:58; mock-up fix N8).
      */
     public static final float OTHER_LINE_GAP = 10f;
-    /** √2: a 45° stripe is √2 times longer along the column than across it. */
-    private static final float SQRT2 = 1.4142135f;
 
     private NoteShapes() {
     }
@@ -667,11 +655,13 @@ public final class NoteShapes {
     /**
      * Strips of a ground T4 TIDE's wave line whose waves run {@code length} long (Kelvin 2026-12-03 「波浪咋现在都是直角的？」):
      * {@link #waveStrips(int)} across the window, and on a longer TIDE (its own length, {@link Note#spanned}, e.g. two
-     * screens) enough that every wave still gets {@link #WAVE_STRIPS_PER_LANE} strips, at most {@link #WAVE_STRIPS_MAX}.
-     * Before, a TIDE two screens long had the window's strip count, 4 to a wave, and its wave turned into a zigzag.
+     * screens) enough that every wave still gets {@link #WAVE_STRIPS_PER_LANE} strips, at most
+     * {@link #WAVE_STRIPS_MAX}. Before, a TIDE two screens long had the window's strip count, 4 to a wave, and its wave
+     * turned into a zigzag.
      *
      * @param lanes         {@link org.kelvinizer.elements.LaneLayout#patternLanes}
-     * @param length        how long the line is in wave units (window x; a stretched, turned TIDE counts its window span)
+     * @param length        how long the line is in wave units (window x; a stretched, turned TIDE counts its window
+     *                      span)
      * @param meanLaneWidth {@link org.kelvinizer.elements.LaneLayout#patternWidth}: one wave
      * @return {@link #waveStrips(int)}, or more for a line longer than {@code lanes} waves
      */
@@ -759,27 +749,6 @@ public final class NoteShapes {
     }
 
     // ================================================================== LANE MINE column
-
-    /** @return the stripe period along the column (45° stripes: period × √2). */
-    public static float stripeAxisPeriod() {
-        return STRIPE_PERIOD * SQRT2;
-    }
-
-    /** @return a stripe's thickness along the column (width × √2). */
-    public static float stripeAxisWidth() {
-        return STRIPE_WIDTH * SQRT2;
-    }
-
-    /**
-     * @return the stripe offset along the column at song second {@code seconds}, in
-     *         {@code [0, stripeAxisPeriod())}: it falls at {@link #STRIPE_SPEED}, so the stripes
-     *         drift toward the line, and freezes with the song on pause
-     */
-    public static float stripeOffset(float seconds) {
-        float p = stripeAxisPeriod();
-        float o = (-STRIPE_SPEED * seconds) % p;
-        return o < 0f ? o + p : o;
-    }
 
     /** @return half width of a LANE MINE column in a lane {@code laneWidth} wide (inset 6 each side). */
     public static float laneMineHalfWidth(float laneWidth) {

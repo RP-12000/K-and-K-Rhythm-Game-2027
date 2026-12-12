@@ -493,8 +493,8 @@ final class FieldRenderer {
     }
 
     /**
-     * Normal block B: line cores (4 px, α .95 × the chart's line opacity, across the window; drawn as 48 rippling segments
-     * while a High-quality ripple runs; lifted up to 4 px toward the field and up to 2 px thicker
+     * Normal block B: line cores (4 px, α .95 × the chart's line opacity, across the window; drawn as 48 rippling
+     * segments while a High-quality ripple runs; lifted up to 4 px toward the field and up to 2 px thicker
      * during a TIDE swell) and lane ticks (2×20 {@code ink1 @ .75}), which pop in from the centre
      * outward during the first 0.35 s ({@code introT}).
      */
@@ -550,12 +550,16 @@ final class FieldRenderer {
     /** Stretch ends of a bent line inside the window ({@link #stretches}). */
     private float[] segX = new float[16];
 
-    /** @return true when {@code line} is bent by nodes this frame: drawn stretch by stretch in the world, tilt included. */
+    /**
+     * @return true when {@code line} is bent by nodes this frame: drawn stretch by stretch in the world, tilt included.
+     */
     private static boolean bent(GameEngine e, Line line) {
         return e.lineNodes(line).n > 0;
     }
 
-    /** @return y of {@code line} at world x as shown (nodes and tilt included); {@code right}: just right of a break. */
+    /**
+     * @return y of {@code line} at world x as shown (nodes and tilt included); {@code right}: just right of a break.
+     */
     private float ny(GameEngine e, Line line, float x, boolean right) {
         return showY(e.lineYAt(line, right ? x + 0.01f : x));
     }
@@ -621,7 +625,9 @@ final class FieldRenderer {
         draw.rect(x - 1f, y - 10f * k, 2f, 20f * k, Theme.INK1, TICK_A * a);
     }
 
-    /** {@link #drawAdditive} for a bent line: glows along each stretch; lane glows and beads where they meet the line. */
+    /**
+     * {@link #drawAdditive} for a bent line: glows along each stretch; lane glows and beads where they meet the line.
+     */
     private void bentAdditive(GameEngine e, LaneLayout lay, Line line, int li, float wl, float wr, float tier,
                               float beatPulse, float lineA, float now, float shimmer, Color c) {
         int n = stretches(e, line, wl, wr);
@@ -781,8 +787,8 @@ final class FieldRenderer {
 
     /**
      * Additive block: line glows ({@code glow_v} 48 tall × combo tier, α .18 + beat pulse), the
-     * TIDE swell glow (hit colour, α .35 × its envelope, on the lifted line), both × the chart's line opacity, approach glows,
-     * LOST / mine flashes, hit beads and lane column glows.
+     * TIDE swell glow (hit colour, α .35 × its envelope, on the lifted line), both × the chart's line opacity, approach
+     * glows, LOST / mine flashes, hit beads and lane column glows.
      *
      * @param combo     current combo (glow height tiers 1.0 / 1.15 / 1.3 at 0 / 50 / 100)
      * @param beatPulse 0..1 beat pulse (adds α .10)

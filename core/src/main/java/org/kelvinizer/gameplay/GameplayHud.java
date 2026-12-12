@@ -53,7 +53,7 @@ import org.kelvinizer.ui.Ui;
  * it. Combo, word, meter and counters keep the zone-overlap rule.
  *
  * <p><b>Behaviour (§5.5, §18.1).</b> The score ({@link #SCORE_DIGITS} digits, no group commas while
- * playing (Anna 2026-12-08), leading zeros dim: {@code 000000000}; it only ever rises) eases to each
+ * playing (Kelvin 2026-12-08), leading zeros dim: {@code 000000000}; it only ever rises) eases to each
  * new value in 120 ms and its changed digit cells pop; with FC / AR INDICATOR on (Kelvin 2026-10-18
  * 16:17) it is light blue while every
  * judgement so far is RESONANCE, purple while the combo holds through ECHOs and white once it broke (a LOST or

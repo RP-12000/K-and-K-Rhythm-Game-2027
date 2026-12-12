@@ -250,7 +250,8 @@ public final class PreviewRun {
             if (line == null) continue;
             float ly = engine.lineY(line);
             boolean sky = line == Line.UPPER;
-            boolean linked = ev.has(GameEvent.FLAG_LINK); // a link member: its text and early / late come with the group
+            // a link member: its text and early / late come with the group
+            boolean linked = ev.has(GameEvent.FLAG_LINK);
             if (ev.type == GameEvent.JUDGE) {
                 if (ev.judgement != Judgement.LOST && st.showsEarlyLate(ev.judgement, ev.dtMs)) {
                     feedback.chevron(ev.x, line, ly, ev.dtMs > 0f, runTime);
@@ -260,7 +261,9 @@ public final class PreviewRun {
                 fx.tap(ev.x, ly, ev.judgement, 1f, sky);
                 if (high) field.ripple(line, ev.x, 4f, runTime);
                 else field.bead(line, ev.x, runTime);
-                if (!linked && st.showsEarlyLate(ev.judgement, ev.dtMs)) feedback.chevron(ev.x, line, ly, ev.dtMs > 0f, runTime);
+                if (!linked && st.showsEarlyLate(ev.judgement, ev.dtMs)) {
+                    feedback.chevron(ev.x, line, ly, ev.dtMs > 0f, runTime);
+                }
                 feedback.contact(ev.touchX, ly, true, runTime);
                 LaneLayout lay = engine.layout();
                 if (ev.lane >= 0 && ev.lane < lay.count() && lay.active(ev.lane)) {

@@ -114,8 +114,8 @@ public final class JudgementLine {
     /**
      * As the other constructors, plus the lines' nodes (2026-12-11).
      *
-     * @param upperNodes sky line nodes (copied and sorted by x; nodes outside the body or at a NaN x are dropped; null =
-     *                   none)
+     * @param upperNodes sky line nodes (copied and sorted by x; nodes outside the body or at a NaN x are dropped; null
+     *                   = none)
      * @param lowerNodes ground line nodes
      */
     public JudgementLine(float upper, float lower, List<Events> upperEvents, List<Events> lowerEvents,
@@ -246,13 +246,6 @@ public final class JudgementLine {
     /** @return true when either line has nodes. */
     public boolean hasNodes() {
         return !upperNodes.isEmpty() || !lowerNodes.isEmpty();
-    }
-
-    /** @return a copy of these lines with other nodes (null = none): for the chart editor. */
-    public JudgementLine withNodes(List<Node> upper, List<Node> lower) {
-        return new JudgementLine(upperBase, lowerBase, upperEvents, lowerEvents, laneScaleBase, laneScaleEvents,
-            cameraBase, cameraEvents, opacityEvents, upperAngleBase, upperAngleEvents, lowerAngleBase, lowerAngleEvents,
-            upper, lower);
     }
 
     /**

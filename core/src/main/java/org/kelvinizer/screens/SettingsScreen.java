@@ -179,11 +179,6 @@ public class SettingsScreen extends ShellScreen {
         rail.select(tab, false);
     }
 
-    /** The tab currently shown. */
-    public int selectedTab() {
-        return tab;
-    }
-
     // ------------------------------------------------------------------ helpers
     private Settings s() {
         Profile p = game.profiles().active();

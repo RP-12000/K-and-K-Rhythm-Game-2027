@@ -305,11 +305,6 @@ public final class PauseControl {
         return pending && dt >= 0L && dt <= DOUBLE_TAP_NS;
     }
 
-    /** Pointer arming the hold / single-tap mode, or −1. */
-    public int armedPointer() {
-        return armPointer;
-    }
-
     /** Forgets a pending first tap and any armed pointer (on pause, resume and a new run). */
     public void reset() {
         pending = false;

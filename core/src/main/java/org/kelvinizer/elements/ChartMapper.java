@@ -348,7 +348,8 @@ public final class ChartMapper {
                 r.waveSpeed, slides ? r.offsetX : 0f, slides ? r.offsetXEvents : null, orbit, r.fake);
             if (tide && binds.contains(r.bind)) note.bind(r.bind);
             if (Note.tetherable(type) && r.tether > 0) note.tether(r.tether); // a tether chain (2026-12-10)
-            if ((type == NoteType.TAP || type == NoteType.HOLD) && r.link > 0) note.link(r.link); // a link group (2026-12-10)
+            // a link group (2026-12-10)
+            if ((type == NoteType.TAP || type == NoteType.HOLD) && r.link > 0) note.link(r.link);
             if (span) {
                 note.span(Float.isNaN(r.x) || Float.isInfinite(r.x) ? 0f : r.x, r.width);
             }

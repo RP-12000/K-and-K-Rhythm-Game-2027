@@ -28,10 +28,11 @@ import java.util.Map;
  * 二维默认轨道不同的键加 {@code offsetX}，只跨一部分轨道的浪花写 {@code x}、{@code width}。三维才有的东西（轨道的运动和转向、组、
  * 相机、水幕水帘、轨道的残影故障扭曲、红色轨道）不读。</p>
  *
- * <p>Reads a 3D-version chart (chart version 2.x, format v7 "simple functions": a string top-level {@code "format"} such as
- * {@code "2.5"}, notes under {@code keys}) into the 2D version by rewriting it as v5 JSON for {@link ChartFormatV5}. Both the
- * game and the chart editor (which compiles the game sources) load through here; the file is unchanged until the editor saves
- * it as v5. 3D-only content (lane motion and rotation, groups, camera, volumes, lane effects, red lanes) is dropped.</p>
+ * <p>Reads a 3D-version chart (chart version 2.x, format v7 "simple functions": a string top-level {@code "format"}
+ * such as {@code "2.5"}, notes under {@code keys}) into the 2D version by rewriting it as v5 JSON for
+ * {@link ChartFormatV5}. Both the game and the chart editor (which compiles the game sources) load through here; the
+ * file is unchanged until the editor saves it as v5. 3D-only content (lane motion and rotation, groups, camera,
+ * volumes, lane effects, red lanes) is dropped.</p>
  */
 final class ChartFormat3D {
     private static final float DEFAULT_WIDTH = 240f;
@@ -147,14 +148,15 @@ final class ChartFormat3D {
         if (Boolean.TRUE.equals(k.get("fake"))) n.put("fake", true);
         n.put("beat", clean(beat));
         List<Map<String, Object>> tail = segs(k.get("H"));
-        boolean longNote = "stream".equals(type) || "streamMine".equals(type) || "tide".equals(type) || "tideMine".equals(type);
+        boolean longNote = "stream".equals(type) || "streamMine".equals(type) || "tide".equals(type)
+                || "tideMine".equals(type);
         if (longNote) {
             float end = tail.isEmpty() ? beat + 1f / 64f : Math.max(beat, f(tail.get(tail.size() - 1), "tf"));
             n.put("duration", clean(end - beat));
             float height = tail.isEmpty() ? 0f : valueAt(tail, beat);
             n.put("height", clean(height));
-            if (!(tail.size() == 1 && near(f(tail.get(0), "ti"), beat) && f(tail.get(0), "xf") == 0f && e(tail.get(0)) == 1f)
-                    && !tail.isEmpty()) {
+            if (!(tail.size() == 1 && near(f(tail.get(0), "ti"), beat) && f(tail.get(0), "xf") == 0f
+                    && e(tail.get(0)) == 1f) && !tail.isEmpty()) {
                 n.put("heightEvents", events(tail));
             }
         }
@@ -165,7 +167,8 @@ final class ChartFormat3D {
         if (offset != 0f) n.put("offsetX", clean(offset));
         Object o = k.get("o");
         if (o instanceof Number && ((Number) o).floatValue() < 1f) {
-            float end = ((Number) n.get("beat")).floatValue() + (n.containsKey("duration") ? ((Number) n.get("duration")).floatValue() : 0f);
+            float end = ((Number) n.get("beat")).floatValue()
+                    + (n.containsKey("duration") ? ((Number) n.get("duration")).floatValue() : 0f);
             float v = Math.max(0f, ((Number) o).floatValue());
             n.put("opacityEvents", List.of(event(f(h.get(0), "ti"), end, v, v, 1f)));
         } else if (o instanceof List) {
@@ -175,7 +178,9 @@ final class ChartFormat3D {
         return n;
     }
 
-    /** A function's segments as v5 events; gaps between segments hold the previous end value (v7 holds, v5 does not). */
+    /**
+     * A function's segments as v5 events; gaps between segments hold the previous end value (v7 holds, v5 does not).
+     */
     private static List<Object> events(List<Map<String, Object>> segs) {
         List<Object> out = new ArrayList<>();
         for (int i = 0; i < segs.size(); i++) {

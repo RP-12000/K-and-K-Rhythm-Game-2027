@@ -167,14 +167,6 @@ public final class Depth {
         return i;
     }
 
-    /** @return progress 0..1 through the tier of depth {@code m} (the result screen's mini gauge). */
-    public static float tierProgress(int m) {
-        int v = Math.max(0, m);
-        int t = tierOf(v);
-        int a = tierMeters(t);
-        return (v - a) / (float) (tierMeters(t + 1) - a);
-    }
-
     /**
      * The depth crest's tier, 1 to 16 (Kelvin 2026-10-30 20:40): {@link #tierOf} plus one, every depth from 13,500 m
      * on in tier 16 (the rainbow). Tiers 7–9, 10–12 and 13–15 are the abyss, glow and heart-sea families at levels 1–3.

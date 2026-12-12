@@ -462,22 +462,12 @@ public final class EdgeEntry {
         return start[i];
     }
 
-    /** @return the earliest entry beat at the current extent (+∞ when no note enters from the edge). */
-    public float firstEntryBeat() {
-        return firstEntry;
-    }
-
     /**
      * @return the first beat any note can be drawn at the current extent: the smallest
      *         {@link #drawFrom} (+∞ for a chart without notes); the run starts before it
      */
     public float firstDrawBeat() {
         return firstDraw;
-    }
-
-    /** @return number of notes that enter from the edge at the current extent. */
-    public int enteringCount() {
-        return entering;
     }
 
     /** @return a counter bumped whenever the entry beats change ({@link #begin}, a new extent). */

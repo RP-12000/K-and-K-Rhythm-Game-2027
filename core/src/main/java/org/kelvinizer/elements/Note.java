@@ -136,7 +136,10 @@ public final class Note {
     private int boundTo;
     /** A TIDE's binding id ({@link #bind(int)}); 0 for a note that carries no bound keys. */
     private int bindId;
-    /** The tether chain id ({@link #tether(int)}): a DRAG, or the DROP / STREAM / TIDE that starts a chain; 0 when on none. */
+    /**
+     * The tether chain id ({@link #tether(int)}): a DRAG, or the DROP / STREAM / TIDE that starts a chain; 0 when on
+     * none.
+     */
     private int tetherId;
     /** A DROP's or STREAM's link group id ({@link #link(int)}), 0 for none. */
     private int linkId;
@@ -615,7 +618,9 @@ public final class Note {
      */
     public Note link(int id) {
         if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
-        if (type != NoteType.TAP && type != NoteType.HOLD) throw new IllegalArgumentException("not a link type: " + this);
+        if (type != NoteType.TAP && type != NoteType.HOLD) {
+            throw new IllegalArgumentException("not a link type: " + this);
+        }
         if (id < 1) throw new IllegalArgumentException("link id " + id);
         linkId = id;
         return this;
@@ -697,14 +702,6 @@ public final class Note {
      */
     public boolean isSustained() { return type == NoteType.HOLD || hasTideBand() || isBlockMine(); }
 
-    /**
-     * @return the note's English display name (DROP, STREAM, MINE, LANE MINE, TIDE or TIDE STREAM;
-     *         from {@link NoteType})
-     */
-    public String displayName() { return type.display(duration > 0f); }
-
-    /** @return the note's Chinese display name (水滴, 水流, 水雷, 轨道水雷, 浪花 or 潮汐). */
-    public String displayNameZh() { return type.displayZh(duration > 0f); }
     /** @return {@code judgement + duration} in beats. */
     public float endBeat() { return judgement + duration; }
     /** @return hold tail (TIDE STREAM band, LANE MINE column) length in ref units as authored. */
@@ -814,8 +811,8 @@ public final class Note {
     public boolean fake() { return fake || strictLine(); }
 
     /**
-     * @return true when the chart marked the note {@code "fake"} itself; unlike {@link #fake()} not true for a bound red
-     *         TIDE that is only not marked (2026-12-02: a marked red TIDE stays fake once its keys are unbound)
+     * @return true when the chart marked the note {@code "fake"} itself; unlike {@link #fake()} not true for a bound
+     *         red TIDE that is only not marked (2026-12-02: a marked red TIDE stays fake once its keys are unbound)
      */
     public boolean markedFake() { return fake; }
 

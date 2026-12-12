@@ -2536,3 +2536,12 @@ Kelvin 2026-12-12：水帘和水幕同屏时，Mate 9 掉帧。对比了三种�
   * 全屏 3 水帘 + 2 水幕在水帘分层以后是 58.0 帧。My Soul Deep 全曲平均 60.3 帧，最低 59.5 帧。
 * 当时比较过的另外两种做法：水幕不折射，是 60.4 / 52.5 帧；所有水幕共用一张半分辨率的底图，是 52.6 / 46.7 帧。
 * 还没解决：20 个互相重叠的小水幕（54 帧），以及很多水幕加很多水帘同屏（54 帧）还到不了 60 帧。重叠的水幕必须一遍一遍地画，每一遍都要复制一次整个画面。
+
+### 8.71 整理代码（2026-12-12，Kelvin）
+
+Kelvin 2026-12-12：「整理一遍游戏代码」。
+
+* 只改写法，玩法和画面都不变。删掉的代码，游戏和制谱器（K & K Rhythm Game Charter）都没有用到；制谱器用整理后的游戏代码照样能编译。除了删掉的部分，编译出来的字节码和整理前一样，只有判定水雷的 `GameEngine.onMine` / `onLaneMine` 多了一个局部变量（为了折行）。
+* 删掉没人用的：`Note.displayName` / `displayNameZh`；`JudgementLine.withNodes`（折点已经不编了）；`GameEngine` 的 `dragCaughtMs`、`pendingEvents`、`droppedEvents`、`noteDtMs`、`tideHeld`；`GameplayScreen.resumeCountdown`；`GameKeys.slotFor`；`EdgeEntry.firstEntryBeat` / `enteringCount`；`PauseControl.armedPointer`；`SongClock.isMusicStarted`；`TransitionLayer.isCovered`；`Backdrop.setAutoFallback`；`Depth.tierProgress`；`MapCamera.targetZoom`；`SettingsScreen.selectedTab`；`CornerHud.capsuleCenterY`；`StatsBlock.earlyLateWidth`；`NoteRenderer.HOLED_GLOW_QUADS`；`NoteShapes` 里轨道水雷斜纹的旧常量和函数（`STRIPE_PERIOD`、`STRIPE_WIDTH`、`STRIPE_A`、`LANE_MINE_FILL_A`、`STUD_STEP`、`LANE_MINE_CAP`、`stripeAxisPeriod`、`stripeAxisWidth`、`stripeOffset`）。现在的斜纹是 `NoteRenderer` 自己算的。
+* 没删的：文档里写明给测试用、给编辑器用或者特意留着的，都没动。包括 `MapScreen.selectedSong` / `isDescending` / `songHudPosition`、`ResultScreen.isChoreographyDone`、`SongClock.setReseekOnResume`、`PlayResult.Builder.resonanceEarlyLate`、`RecordOutcome.Builder.unlockList`、水花的 `describe` / `colourOf` / `describeDrop`、`ChartFormatV5.centredLanes`、`Ui.freeBandBottom`、`PauseControl.pausesAtOnce`、`TrailPlan.lastCopy`。
+* 超过 120 字的 55 行都折了行：注释接到下一行，代码在运算符处断开，行尾注释挪到上一行。`NoteRenderer` 去掉一个没用的 import；两处注释里的「Anna」改成 Kelvin。
