@@ -34,7 +34,9 @@ import java.util.Set;
  * tool: {@code ChartUpgrade [--check] <song folder>...} ({@code --check} only reports).
  */
 public final class ChartUpgrade {
-    private static final String[] CHART_NAMES = {"Surface.json", "Shallow.json", "Deep.json", "Abyss.json"};
+    /** Chart files of a song folder, in both namings (Difficulty). */
+    private static final String[] CHART_NAMES =
+        {"Surface.json", "Shallow.json", "Medium.json", "Deep.json", "Abyss.json"};
     /** Editor-only top-level keys of the old charts, moved into {@code "editor"}. */
     private static final String[] EDITOR_KEYS = {"iterations", "flowBpmList", "fallBy"};
     /** Editor-only keys of old note events, kept on the v5 events. */
@@ -182,7 +184,7 @@ public final class ChartUpgrade {
         if (notes == null) return;
         Map<String, ArrayDeque<Note>> byKey = new HashMap<>();
         for (Note n : chart.notes()) {
-            byKey.computeIfAbsent(noteKey(n.type().json, n.line().json, n.type().inLane() ? n.laneId() : 0,
+            byKey.computeIfAbsent(noteKey(n.type().json, n.line().json, n.type().inLane() ? n.lanePos() : 0f,
                 n.judgement()), k -> new ArrayDeque<>()).add(n);
         }
         for (JsonValue v = notes.child; v != null; v = v.next) {
@@ -196,7 +198,7 @@ public final class ChartUpgrade {
             String type = v.getString("type", "").trim().toLowerCase(Locale.ROOT);
             String line = v.getString("line", "lower").trim().toLowerCase(Locale.ROOT);
             ArrayDeque<Note> q = byKey.get(
-                    noteKey(type, line, v.getInt("lane", 0), v.getFloat("judgement", Float.NaN)));
+                    noteKey(type, line, v.getFloat("lane", 0f), v.getFloat("judgement", Float.NaN)));
             Note n = q != null ? q.poll() : null;
             if (!any) continue;
             if (n == null) {
@@ -279,8 +281,11 @@ public final class ChartUpgrade {
         return n;
     }
 
-    private static String noteKey(String type, String line, int lane, float judgement) {
-        return type + '|' + line + '|' + lane + '|' + Math.round(judgement * 10000.0);
+    private static String noteKey(String type, String line, float lane, float judgement) {
+        // the lane as written: a DRAG's may be a decimal between two lanes
+        // lower case on both sides: the chart's "tideMine" and the text's, which the caller lowers
+        return type.toLowerCase(Locale.ROOT) + '|' + line + '|' + Math.round(lane * 1000.0) + '|'
+            + Math.round(judgement * 10000.0);
     }
 
     /** @return a JSON value as maps, lists, strings, numbers and booleans */

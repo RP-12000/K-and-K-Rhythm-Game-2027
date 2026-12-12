@@ -74,6 +74,7 @@ final class TrailRenderer {
     private final EdgeEntry entry;
     private final TrailGeometry geo = new TrailGeometry();
     private final Color col = new Color();
+    private final Color colDeep = new Color();
 
     private Chart chart;
     private Note[] notes = new Note[0];
@@ -280,7 +281,7 @@ final class TrailRenderer {
         if (trailedCount == 0) return;
         float beat = e.visualBeat();
         if (Float.isNaN(beat)) return;
-        geo.setShift(painter.hitShift()); // copies follow the live notes' VISUAL HIT POINT
+        geo.setShift(painter.hitShift(), painter.tideShift()); // copies follow the live notes' VISUAL HIT POINT
         // the quality budget, lowered when the live notes leave less room in the shared batch
         liveQuads = painter.quadsBound(e) + Math.max(0, extraQuads);
         budget = TrailPlan.frameBudget(!lowQuality, liveQuads);
@@ -301,7 +302,7 @@ final class TrailRenderer {
             NoteTrail t = seg[c];
             if (TrailPlan.noCopies(n, t, outcome)) continue;
             boolean up = n.isUpper();
-            float lineY = e.lineY(n.line());
+            float lineY = e.landY(n);
             float livePos = following ? entry.position(i, n, beat) : NoteRenderer.position(n, beat);
             boolean liveHidden = hidden(livePos);
             if (liveHidden && t.mode() == NoteTrail.Mode.LEVEL) continue; // level copies keep the hidden distance
@@ -417,6 +418,7 @@ final class TrailRenderer {
     private int quadsPerCopy(Note n) {
         switch (n.type()) {
             case HOLD: return NoteRenderer.HOLD_QUADS;
+            case DRAG: return NoteRenderer.DRAG_QUADS;
             case MINE: return n.isLaneMine() ? NoteRenderer.LANE_MINE_COPY_QUADS : NoteRenderer.MINE_QUADS;
             case UNIVERSAL:
             case TIDE_MINE:
@@ -487,7 +489,7 @@ final class TrailRenderer {
      */
     private float placeCopy(GameEngine e, int k, Note n, float s, float beat) {
         TrailGeometry g = geo;
-        if (!place(n, seg[cNote[k]].mode(), s, beat, e.layout(), e.lineY(n.line()))) return 0f;
+        if (!place(n, seg[cNote[k]].mode(), s, beat, e.layout(), e.landY(n))) return 0f;
         boolean up = n.isUpper();
         switch (n.type()) {
             case MINE: {
@@ -562,7 +564,9 @@ final class TrailRenderer {
         float w = painter.headWidth(g.laneWidth);
         float h = painter.noteHeight();
         float a = TrailPlan.copyAlpha(seg[cNote[k]], j, stride, opacity, cLive[k]);
-        Color base = up ? Theme.SKY_SIG : Theme.GROUND_NOTE;
+        boolean drag = n.type() == NoteType.DRAG;
+        Color base = drag ? Theme.DRAG : up ? Theme.SKY_NOTE : Theme.GROUND_NOTE;
+        Color deep = up ? Theme.SKY_NOTE_DEEP : Theme.GROUND_NOTE_DEEP;
         float headMul = 1f;
         float ribHead = NoteShapes.ribbonHeadAlpha(false);
         float ribTail = NoteShapes.ribbonTailAlpha(false);
@@ -574,19 +578,24 @@ final class TrailRenderer {
             if (hold) {
                 float m = MathUtils.clamp(age / MISS_FADE_MS, 0f, 1f);
                 Theme.mix(base, Theme.MISSED, m, col);
+                Theme.mix(deep, Theme.MISSED, m, colDeep);
                 headMul = 1f - 0.70f * m;
                 ribHead += (NoteShapes.RIBBON_BROKEN_HEAD_A - ribHead) * m;
                 ribTail += (NoteShapes.RIBBON_BROKEN_TAIL_A - ribTail) * m;
             } else {
-                Theme.mix(base, Theme.MISSED, MathUtils.clamp(age / MISS_GREY_MS, 0f, 1f), col);
+                float m = MathUtils.clamp(age / MISS_GREY_MS, 0f, 1f);
+                Theme.mix(base, Theme.MISSED, m, col);
+                Theme.mix(deep, Theme.MISSED, m, colDeep);
                 a *= 1f - MathUtils.clamp(age / MISS_FADE_MS, 0f, 1f);
             }
         } else {
             col.set(base);
+            colDeep.set(deep);
         }
         if (a <= NoteRenderer.MIN_ALPHA) return 0;
+        if (drag) return painter.paintDrag(up, g.x, g.y, w, h, g.rot, col, a);
         float rw = hold ? NoteShapes.ribbonWidth(g.laneWidth, up) : 0f;
-        return painter.paintLaneNote(g.x, g.y, w, h, g.rot, col, a, headMul, ribHead, ribTail, tail, rw,
+        return painter.paintLaneNote(up, g.x, g.y, w, h, g.rot, col, colDeep, a, headMul, ribHead, ribTail, tail, rw,
             NoteShapes.ribbonEdge(rw, up), lost);
     }
 
@@ -610,8 +619,9 @@ final class TrailRenderer {
             float tail = Math.min(g.tail, NoteRenderer.MAX_TAIL_DRAW);
             q += painter.paintLaneMineColumn(g.x, g.y, g.rot, g.laneWidth, tail, a, 0f,
                 e.lineY(n.line().other()), false, false);
+            return q; // no red head (2026-12-11)
         }
-        return q + painter.paintMine(g.x, g.y, mw, mh, g.rot, a);
+        return q + painter.paintMine(n.isUpper(), g.x, g.y, mw, mh, g.rot, a);
     }
 
     /**
@@ -652,6 +662,7 @@ final class TrailRenderer {
         bx0 = t0;
         int q = 0;
         painter.mineTint = n.isTideMine();
+        painter.tideDrop = !n.isTideMine(); // a drop's or TIDE STREAM's copy in the drop's colours (Kelvin 2026-12-11)
         if (stream) {
             float tail = Math.min(g.tail, NoteRenderer.MAX_TAIL_DRAW);
             q += painter.paintTideBand(bx0, bx1, g.y, tail, up, 1f, grey, Float.NaN, painter.tideReach(), a);
@@ -661,6 +672,7 @@ final class TrailRenderer {
         painter.wavePhase = n.waveSpeed() * s;
         q += painter.paintTideT4(x0, x1, g.y, up, grey, 0f, a, g.layout, seconds, false);
         painter.wavePhase = 0f;
+        painter.tideDrop = false;
         painter.mineTint = false;
         if (turned) painter.tideTurnEnd();
         return q;

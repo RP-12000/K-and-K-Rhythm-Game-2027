@@ -360,10 +360,10 @@ public class IntroductionScreen extends GameplayScreen {
      */
     private float anchorX(GuidingText g) {
         switch (g.anchor()) {
-            case SAFE_LEFT:
-                return Ui.safeLeft() + g.x();
+            case SAFE_LEFT: // the HUD's corners: the field box's (2026-12-06)
+                return Field.safeLeft() + g.x();
             case SAFE_RIGHT:
-                return Ui.safeRight() + g.x();
+                return Field.safeRight() + g.x();
             case HUD_SCORE:
             case HUD_CHIP: {
                 if (!tourBox(g.anchor(), box)) return g.x();

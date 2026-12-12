@@ -55,6 +55,17 @@ public final class GameEvent {
     public static final int MINE = 4;
     /** A touch or key press that judged nothing ({@link #line} null = outside both zones). */
     public static final int EMPTY = 5;
+    /**
+     * A DRAG was caught before its time ({@link #FLAG_DRAG}): it will be a RESONANCE {@link #HIT} at
+     * {@link #timeMs}, its time, so its hit sound can be timed now. Nothing to show.
+     */
+    public static final int CATCH = 6;
+    /**
+     * A link group's judgement (2026-12-10, {@link org.kelvinizer.elements.Note#link()}): the group's worst head grade,
+     * shown once as the judgement text and early / late ({@link #dtMs} of the member that gave it; {@link #note} that
+     * member). No effect of its own: each member's HIT / HOLD_START / LOST plays its effects with {@link #FLAG_LINK}.
+     */
+    public static final int JUDGE = 7;
 
     /** The judged note was in the neighbouring lane (30 % tolerance). */
     public static final int FLAG_NEIGHBOUR = 1;
@@ -81,8 +92,15 @@ public final class GameEvent {
      * hit by the same tap or key at exactly the same beat (ARCHITECTURE §20 joint judging).
      */
     public static final int FLAG_JOINT = 1 << 8;
+    /** HIT, CATCH or LOST of a DRAG (Kelvin 2026-11-05; on the 2D route 2026-11-27). */
+    public static final int FLAG_DRAG = 1 << 9;
+    /**
+     * Event of a link group member (2026-12-10): its effects play as usual, but its judgement text and early / late are
+     * left to the group's {@link #JUDGE} (or, for a member cut off with the group, to the one LOST that cut it).
+     */
+    public static final int FLAG_LINK = 1 << 10;
 
-    /** Event type ({@link #HIT} … {@link #EMPTY}). */
+    /** Event type ({@link #HIT} … {@link #JUDGE}). */
     public int type;
     /** Grade, or null (MINE, EMPTY). */
     public Judgement judgement;

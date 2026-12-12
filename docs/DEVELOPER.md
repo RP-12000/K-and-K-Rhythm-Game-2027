@@ -17,7 +17,7 @@
 | `android/src/main/java/org/kelvinizer/android/` | Android 启动器（`AndroidLauncher`）。清单文件 `AndroidManifest.xml` 和图标目录 `res/` 在 `android/` 目录下 |
 | `assets/` | 资源：谱面和曲绘（`Charts/`）、教程（`Introduction/`）、地图数据（`maps/`）、字体（`fonts/`）、开源许可证全文（`licenses/`）、粒子（`ParticleEffects/`）、音效和结算音乐槽位（`Sounds/`、`Audio/`）、背景图。桌面运行时它也是工作目录 |
 | `docs/` | 文档 |
-| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.1.0-beta.1）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
+| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.2.1）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
 
 构建要点：
 
@@ -51,7 +51,7 @@
 4. 游戏中：每次触摸和按键先交给 `gameplay/GameEngine`（判定、计分，输出 `GameEvent`），然后才交给 `gameplay/PauseControl`；判定了音符、重新按住长条或按在进行中的 TIDE STREAM 上的按下不算暂停点击（碰水雷的按下也不算）。BACK / Esc 和键盘的 Pause 键直接暂停。每帧 `GameEngine.update()` 之后，`GameplayScreen` 读取事件，驱动 `GameplayHud`、`FeedbackLayer`、`fx/HitFx`、`TideWash`、`FieldRenderer`，再按 DESIGN §5.1 的顺序绘制：背景 → 判定区提示、轨道分隔线、潮水冲刷 → 连击数和判定字 → 判定线、TIDE STREAM 光带、LANE MINE 光柱、残影和音符 → 加法混合的光和打击特效 → 教程说明、倒计时、结束横幅 → 最上层（暂停遮罩、四角 HUD、暂停菜单）。
 5. 歌曲结束（最后一个音符过去、音乐也放完之后再等 1.5 s，`GameEngine.finishAtMs()`）：`GameEngine.fillResult` 生成 `play/PlayResult`，`Main.showResult` 用 `ProfileStore.recordPlay` 记录成绩（得到 `play/RecordOutcome`），在 ASCENT 转场下准备 `screens/ResultScreen`。
 6. 结算画面的 CONTINUE 用 IRIS 转场回到地图，地图播放返回动画。
-7. 教程是 `gameplay/IntroductionScreen`（继承 `GameplayScreen`），由 `Main.startTutorial()` 打开，谱面是 `assets/Introduction/Surface.json`。
+7. 教程是 `gameplay/IntroductionScreen`（继承 `GameplayScreen`），由 `Main.startTutorial()` 打开，谱面是 `assets/Introduction/Shallow.json`（旧命名 `Surface.json`）。
 
 ---
 
@@ -112,7 +112,7 @@
 | `ChapterMeta` | 一个章节（地图上的一个深度层）：id、英文名、中文名、副标题、深度范围、是否“未探明”、歌曲列表。来自 `Charts/index.json`。 |
 | `ConstantLabel` | 定数怎么显示给玩家：整数加右上角的小号 `-` / `+`（.0–.3 是 `-`，.4–.6 不加，.7–.9 是 `+`；DESIGN §1.3）。排序、筛选、评分仍用精确值。 |
 | `ChartHeaderReader` | 只读谱面开头的字段（v5：格式、谱师、定数；旧格式还有标题、曲师、画师、BPM、难度名），让曲库加载很快。v5 谱面的歌曲信息由 `SongLibrary` 从 `song.json` 读。 |
-| `Difficulty` | 四个难度 SURFACE / SHALLOW / DEEP / ABYSS，对应 `Surface.json` / `Shallow.json` / `Deep.json` / `Abyss.json`。名字也是存档的键，不要改。画面上显示的名字在 `ui/Theme.DIFFICULTY_NAMES`：2026-10-27 起是 SHALLOW / MEDIUM / DEEP / ABYSS。 |
+| `Difficulty` | 四个难度 SURFACE / SHALLOW / DEEP / ABYSS，谱面文件 `fileName()` 是 `Shallow.json` / `Medium.json` / `Deep.json` / `Abyss.json`（2026-11-10 起和显示名一致）；旧命名 `oldFileName()` 是 `Surface.json` / `Shallow.json` / `Deep.json` / `Abyss.json`，照样认，文件夹里有 `Surface.json` 就是旧命名（`oldNames`）。名字也是存档的键，不要改。画面上显示的名字在 `ui/Theme.DIFFICULTY_NAMES`：2026-10-27 起是 SHALLOW / MEDIUM / DEEP / ABYSS。 |
 | `SongLibrary` | 曲库：读 manifest，在每个歌曲文件夹里找音乐、谱面、曲绘、背景图和结算音乐；按需加载完整谱面（`loadChart`）和曲绘；教程也作为一首“伪歌曲”放在这里。 |
 | `SongMeta` | 一首歌的头信息：id（= 文件夹名，也是存档的键）、各难度的定数（精确值、谱面里写的文字、显示用的整数和上标）、文件、试听起点、结算音乐起点、地图上的位置微调、曲绘取景（`jacket16x9`、`jacketCircle`，`crop` 和 `circleSquare` 算裁剪）。 |
 
@@ -365,7 +365,7 @@
 | **音符的样子** | 数字和规则：`gameplay/NoteShapes`；绘制：`gameplay/NoteRenderer`；残影：`gameplay/TrailRenderer`；故障：`gameplay/GlitchCapture`（图样的数字在它的常量和 `emit` 里）；扭曲：`GlitchCapture.bend`，晃动的公式在 `gameplay/VeilRenderer.wobbleX/Y`；漩涡：`gameplay/VeilRenderer`（着色器的数字在它的字符串里）；颜色：`ui/Theme`；小图：`ui/Draw` 的图集 | sync 的规则（金珍珠和高亮边框共用）在 `NoteShapes.showsPearl`；sync 高亮边框的粗细、强度在 `NoteRenderer` 的 `HL_*` 常量，颜色是 `Theme.SYNC_HIGHLIGHT`、`SYNC_HIGHLIGHT_SKY`、`MINE_HIGHLIGHT`；透明度大于 1 的闪烁在 `Note.shownOpacity`；上下线重叠的两个常量 `SKY_HOLE_PAD`、`SKY_TIDE_STREAM_INSET`（改成 `*_FIRST` 就是第一版方案） |
 | **HUD 的位置和大小** | `gameplay/GameplayHud`（四角、连击、判定字、误差条）；暂停按钮的位置和触摸区：`gameplay/PauseControl`；安全边：`ui/Ui` | 布局数字见 DESIGN §5.2–§5.4 |
 | **暂停规则** | `gameplay/PauseControl`（双击 300 ms、按住 0.35 s、单击；`judges` 决定哪些按下不算）；输入顺序和按键（返回键、Esc、Pause）：`gameplay/GameplayScreen`；暂停菜单：`gameplay/PauseMenu`；默认方式：`profile/Settings.pauseMode`；引擎的暂停和恢复：`GameEngine.pause()` / `resume()` | 规则见 DESIGN §5.12 |
-| **教程的课程和字幕** | 谱面 `assets/Introduction/Surface.json` 是 Kelvin 手写的（2026-10-17）；字幕、拍点常量和暂停那一行的三种说法（`PAUSE_LABEL_EN` / `PAUSE_LABEL_ZH`）在 `gameplay/IntroductionGuidelines`，按谱面手工排，直接改。演示动画和 SKIP：`gameplay/IntroductionScreen`；字幕的样式和锚点：`gameplay/GuidingText`。改完检查字幕有没有挡住音符 | 课程表见 DESIGN §10.2，步骤见 §6.4 |
+| **教程的课程和字幕** | 谱面 `assets/Introduction/Shallow.json`（旧命名 `Surface.json`）是 Kelvin 手写的（2026-10-17）；字幕、拍点常量和暂停那一行的三种说法（`PAUSE_LABEL_EN` / `PAUSE_LABEL_ZH`）在 `gameplay/IntroductionGuidelines`，按谱面手工排，直接改。演示动画和 SKIP：`gameplay/IntroductionScreen`；字幕的样式和锚点：`gameplay/GuidingText`。改完检查字幕有没有挡住音符 | 课程表见 DESIGN §10.2，步骤见 §6.4 |
 | **打击特效和粒子** | `fx/HitFx`（入口、画质）；水花：`fx/Splash` 和 `fx/SplashForm`（两种样子的数字）；圆波纹：`fx/WaterRings`；LOST 的粒子文件 `assets/ParticleEffects/lost.p`（发射器名称不能改，颜色由代码覆盖）；TIDE 的潮水：`gameplay/TideWash`；水雷冲击环和轨道上的字：`gameplay/FeedbackLayer`；判定线的闪光和涌起：`gameplay/FieldRenderer` | 见 `docs/ASSET_SLOTS.md` §4 |
 | **颜色** | `ui/Theme`（全部颜色常量）；深海背景随深度的配色：`ui/DepthPalette` | 地图专用的少量颜色在 `map/MapStyle` |
 | **字体和中文字库** | `ui/Fonts`（角色、字高、中文自动切换）；字体文件 `assets/fonts/` | 中文字体 `NotoSansSC-Medium.ttf` 是 Noto Sans SC 的子集（GB2312 加日文常用汉字），加中文前先确认字都在里面（§6.5）。授权见 `docs/ASSET_SLOTS.md` §3 |
@@ -391,7 +391,7 @@
 完整步骤见 `docs/ASSET_SLOTS.md` §5。简要：
 
 1. 新建 `assets/Charts/<歌曲 id>/`。文件夹名就是歌曲 id，也是存档的键，之后不要改名。
-2. 放入音乐 `<歌曲 id>.ogg`（或 `.mp3` / `.wav`）、至少一个谱面（`Surface.json`、`Shallow.json`、`Deep.json`、`Abyss.json`）、曲绘 `jacket.png`；可选 `bg.png`、`result.ogg`。
+2. 放入音乐 `<歌曲 id>.ogg`（或 `.mp3` / `.wav`）、至少一个谱面（`Shallow.json`、`Medium.json`、`Deep.json`、`Abyss.json`；旧命名 `Surface.json`、`Shallow.json`、`Deep.json`、`Abyss.json` 也认）、曲绘 `jacket.png`；可选 `bg.png`、`result.ogg`。
 3. 在 `assets/Charts/index.json` 某个章节的 `songs` 里加上 id（可以用对象写法加 `previewStartMs` / `previewEndMs`、`resultMusicStartMs`、`map` 微调；试听段也可以写在歌曲文件夹的 `song.json` 里，谱面编辑器写的就是它）。
 4. 重新构建（更新 `assets/assets.txt`），在地图上检查。
 
@@ -411,9 +411,9 @@
 
 ### 6.4 改教程（手写谱面，手排字幕）
 
-教程的谱面 `assets/Introduction/Surface.json` 是 Kelvin 手写的（2026-10-17，102 个音符）；字幕类 `gameplay/IntroductionGuidelines` 里每条字幕的拍点和位置是按这份谱面手工排的。原来的生成脚本已经不用了。
+教程的谱面 `assets/Introduction/Shallow.json`（旧命名 `Surface.json`）是 Kelvin 手写的（2026-10-17，102 个音符）；字幕类 `gameplay/IntroductionGuidelines` 里每条字幕的拍点和位置是按这份谱面手工排的。原来的生成脚本已经不用了。
 
-1. **改谱面**：直接改 `Surface.json`（或用谱面编辑器）。改了音符的拍点、轨道或线，就要看一遍附近的字幕：字幕（尤其是带底板的说明）不能挡住还没判定的音符。
+1. **改谱面**：直接改 `Shallow.json`（旧命名 `Surface.json`；或用谱面编辑器）。改了音符的拍点、轨道或线，就要看一遍附近的字幕：字幕（尤其是带底板的说明）不能挡住还没判定的音符。
 2. **改字幕**：在 `IntroductionGuidelines` 里改 `add(...)` 那一行（英文、中文、开始和结束拍、淡入淡出、位置、字号、样式、锚点），演示窗口改类里的常量（如 `MINE_DEMO_START`、`LANE_MINE_BEAT`）。居中的字幕要在它那一课的音符出现以前消失；来不及时放在一侧的底板上，压在这段时间里空着的轨道上。英文说明可以断成两到四行。
 3. **检查**：在 16:9、20:9 和 4:3 下各看一遍教程（英文和中文）：每条字幕不能挡住还没判定的音符、不能超出安全区、不能和别的字幕重叠。结尾两句没有底板的对白压在最后的和弦上可以接受（音符从字后面经过）。
 4. 演示动画、SKIP 按钮这些代码在 `gameplay/IntroductionScreen`，它读 `IntroductionGuidelines` 里的拍点常量。

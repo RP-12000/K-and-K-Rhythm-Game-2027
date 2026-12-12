@@ -85,6 +85,20 @@ final class TouchMarks {
     }
 
     /**
+     * @return whether {@link #draw} will draw a glitch mark at {@code now} (a veiled finger down or still fading): the
+     *         screen then draws the frame into the veils' scene buffer, where the mark reads it
+     */
+    boolean anyGlitch(float now) {
+        for (int p = 0; p < GameEngine.MAX_POINTERS; p++) {
+            if (!veiled[p]) continue;
+            if (down[p]) return true;
+            float t = now - upAt[p];
+            if (t >= 0f && t < FADE_SEC) return true;
+        }
+        return false;
+    }
+
+    /**
      * Draws the glitch mark of every veiled finger and, when {@code rings} (SHOW TOUCHES), a ring under every other
      * finger that is down, with the fading marks of the ones just lifted (normal blend).
      *

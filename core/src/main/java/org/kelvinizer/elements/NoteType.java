@@ -3,7 +3,8 @@ package org.kelvinizer.elements;
 /**
  * v2 谱面的五种音符类型及其中英文名称；带时长的形式（水流、轨道水雷、潮汐、潮汐水雷）也在这里命名。
  *
- * <p>The note types of chart format v2 (ARCHITECTURE §13.2), plus the TIDE MINE (2026-10-31).
+ * <p>The note types of chart format v2 (ARCHITECTURE §13.2), plus the TIDE MINE (2026-10-31) and the DRAG
+ * (2026-11-27 on the 2D route).
  *
  * <p>The JSON names ({@link #json}) are fixed and read case-insensitively. The display names
  * live only here (the Charter shows them as well), so renaming a note type is a single edit.
@@ -28,7 +29,13 @@ public enum NoteType {
      * zone. With a {@code duration} it is a TIDE STREAM MINE / 潮汐水雷 that blocks that whole zone until it
      * ends, as a LANE MINE blocks its lane.
      */
-    TIDE_MINE("tideMine", "TIDE MINE", "浪花水雷", "TIDE STREAM MINE", "潮汐水雷");
+    TIDE_MINE("tideMine", "TIDE MINE", "浪花水雷", "TIDE STREAM MINE", "潮汐水雷"),
+    /**
+     * DRAG (Kelvin 2026-11-05: 「加 Drag，手指在对应判定线就判」; on the 2D route 2026-11-27: 「加上浅紫色的drag，
+     * drag允许写分数轨道」): never tapped; a finger on its column when it is due is a RESONANCE, none a LOST. Its lane
+     * may be a decimal between two lanes ({@link Note#lanePos()}).
+     */
+    DRAG("drag", "DRAG", "Drag", null, null);
 
     private static final NoteType[] VALUES = values();
 
@@ -76,13 +83,16 @@ public enum NoteType {
 
     /**
      * @return true for notes that are judged and counted in {@code totalNotes} (tap, hold,
-     *         universal); false for mines (MINE, TIDE MINE)
+     *         universal, drag); false for mines (MINE, TIDE MINE)
      */
     public boolean judged() {
         return this != MINE && this != TIDE_MINE;
     }
 
-    /** @return true for notes that belong to a lane (tap, hold, mine); false for universal notes and TIDE MINEs. */
+    /**
+     * @return true for notes that belong to a lane (tap, hold, mine, drag); false for universal notes and TIDE
+     *         MINEs
+     */
     public boolean inLane() {
         return this != UNIVERSAL && this != TIDE_MINE;
     }

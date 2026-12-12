@@ -185,3 +185,7 @@ Thumbs.db
 /assets/background.mp3
 /assets/background.ogg
 /assets/background.wav
+
+/.docx_edit/
+/.docx_media/
+/backups/

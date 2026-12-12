@@ -24,24 +24,27 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 谱面的读取和写出：读 v5 和旧格式（v1–v4，见 {@link LegacyChartFormat}），写出一律是 v5（{@link ChartFormatV5}）；
+ * 谱面的读取和写出：读 v5 和旧格式（v1–v4，见 {@link LegacyChartFormat}），写出一律是 v6（{@link ChartFormatV5}，轨道从中线编号）；
  * 歌曲信息从同一文件夹的 {@code song.json} 读（{@link SongInfo}），修正或丢弃的内容记入加载报告。
  *
- * <p>Loads and writes charts (docs/CHART_FORMAT.md). A file with {@code "format": 5} is read by {@link ChartFormatV5},
- * with the song-wide values (title, artist, illustrator, BPM and tempo changes, offset) from the folder's
- * {@code song.json}; any other file is an old chart (v1–v4) read by {@link LegacyChartFormat}, which moves it into the
- * current frame and lines. Both fill the same raw model, which {@link #build} turns into a {@link Chart}: lanes
- * (default, declared, inserted, deleted, filled for unlimited lanes), notes (sanitised; notes sharing a line, lane and
- * beat all stay since Kelvin 2026-11-02), the judgement lines and veils. The writer always writes v5. Thread-safe;
- * {@code Main} calls it on the chart loader thread.
+ * <p>Loads and writes charts (docs/CHART_FORMAT.md). A file with {@code "format"} 5 or 6 is read by
+ * {@link ChartFormatV5}, with the song-wide values (title, artist, illustrator, BPM and tempo changes, offset) from the
+ * folder's {@code song.json}; any other file is an old chart (v1–v4) read by {@link LegacyChartFormat}, which moves it
+ * into the current frame and lines. Both fill the same raw model, which {@link #build} turns into a {@link Chart}:
+ * lanes (default, declared, inserted, deleted, filled for unlimited lanes), notes (sanitised; notes sharing a line,
+ * lane and beat all stay since Kelvin 2026-11-02), the judgement lines and veils. The writer always writes v6.
+ * Thread-safe; {@code Main} calls it on the chart loader thread.
  *
  * <p>Parsing uses the Jackson streaming API (no reflection, so it is ProGuard-safe and fast). Unknown keys are skipped.
  */
 public final class ChartMapper {
     /** Raw lane count of format v1 (0..9 lower line, 10..19 upper line); used by the converter only. */
     public static final int LANES = 20;
-    /** Chart format this loader writes and reads natively: v4, the 1920 × 1200 frame with the lines at 1080 / 120. */
-    public static final int FORMAT_VERSION = 5;
+    /**
+     * Chart format this loader writes and reads natively: v6, v5 with the lanes numbered from the centre line
+     * (Kelvin 2026-12-11, {@link #laneFromFile}).
+     */
+    public static final int FORMAT_VERSION = 6;
     /** Format v4's stretch of the line heights about y 600: the gap between the lines, 960 / 933.33. */
     private static final double V4_STRETCH = 36.0 / 35.0;
     /** Default v2 lane ids when a chart declares no {@code lanes}. */
@@ -146,6 +149,7 @@ public final class ChartMapper {
      */
     private static Chart parse(InputStream in, String source, SongInfo song, String level) throws IOException {
         byte[] bytes = readAll(in);
+        if (ChartFormat3D.is3D(FACTORY, bytes)) bytes = ChartFormat3D.toV5(FACTORY, bytes); // 3D chart version 2.x
         RawChart raw;
         if (ChartFormatV5.isV5(FACTORY, bytes)) {
             try (JsonParser p = FACTORY.createParser(bytes)) {
@@ -216,18 +220,26 @@ public final class ChartMapper {
                     continue;
                 }
                 lanes.put(r.id, r.hasInsert ? null
-                    : deletedLane(r, new Lane(r.id, r.width, r.opacity, r.widthEvents, r.opacityEvents)));
+                    : lifted(r, deletedLane(r, new Lane(r.id, r.width, r.opacity, r.widthEvents, r.opacityEvents))));
             }
             // Inserted lanes (Kelvin 2026-10-15) last: the final width defaults to their neighbours'.
             for (RawLane r : raw.lanes) {
                 if (r != null && r.hasInsert && lanes.containsKey(r.id) && lanes.get(r.id) == null) {
-                    lanes.put(r.id, deletedLane(r, insertedLane(r, lanes)));
+                    lanes.put(r.id, lifted(r, deletedLane(r, insertedLane(r, lanes))));
                 }
             }
         }
 
         // Notes.
         List<Note> notes = new ArrayList<>(raw.notes.size());
+        // the TIDEs that carry bound keys, by their binding id (Kelvin 2026-11-28)
+        java.util.Set<Integer> binds = new java.util.HashSet<>();
+        if (!v1) {
+            for (RawNote r : raw.notes) {
+                NoteType carrier = r.bind > 0 ? NoteType.fromJson(r.type) : null;
+                if (carrier == NoteType.UNIVERSAL || carrier == NoteType.TIDE_MINE) binds.add(r.bind);
+            }
+        }
         for (RawNote r : raw.notes) {
             NoteType type = NoteType.fromJson(r.type);
             if (type == null) {
@@ -240,6 +252,8 @@ public final class ChartMapper {
             }
             Line line;
             int laneId = 0;
+            boolean between = false;
+            boolean free = false;
             if (v1 && type.inLane()) {
                 if (r.laneInvalid) {
                     report.invalidLanes++;
@@ -255,7 +269,22 @@ public final class ChartMapper {
                     report.unknownLines++;
                     line = Line.LOWER;
                 }
-                if (type.inLane()) {
+                // a key's lane may lie between two lanes (a DRAG's since 2026-11-27, a tap's or hold's since
+                // 2026-12-03, a MINE's and LANE MINE's since 2026-12-04): a decimal, or lane 0 when there is none
+                // (the centre line)
+                between = (type == NoteType.TAP || type == NoteType.HOLD || type == NoteType.DRAG
+                    || type == NoteType.MINE) && r.hasLane && !r.laneInvalid && !Float.isNaN(r.lanePos)
+                    && !Float.isInfinite(r.lanePos) && !lanes.isEmpty()
+                    && (r.lanePos != r.lane || (r.lane == 0 && !lanes.containsKey(0)));
+                // a tap, hold or DRAG bound to a TIDE (no lane, an x and the tide's binding id) is in no lane
+                free = !r.hasLane && r.on > 0 && binds.contains(r.on) && !lanes.isEmpty()
+                    && !Float.isNaN(r.x) && !Float.isInfinite(r.x)
+                    && (type == NoteType.TAP || type == NoteType.HOLD || type == NoteType.DRAG);
+                if (free) {
+                    laneId = 0;
+                } else if (between) {
+                    laneId = laneAtOrBelow(lanes, r.lanePos);
+                } else if (type.inLane()) {
                     if (!r.hasLane || r.laneInvalid || (r.lane == 0 && !lanes.containsKey(0))) {
                         report.invalidLanes++;
                         continue;
@@ -308,9 +337,21 @@ public final class ChartMapper {
             NoteOrbit orbit = r.hasOrbit ? new NoteOrbit(r.orbitX, r.orbitY, r.orbitXEvents, r.orbitYEvents,
                 r.orbitRadius, r.orbitRadiusEvents, r.orbitAngle, r.orbitAngleEvents, r.orbitConflict, r.orbitRigid)
                 : null;
-            notes.add(new Note(type, line, laneId, r.appearance, r.judgement, r.duration, r.height,
+            boolean tide = type == NoteType.UNIVERSAL || type == NoteType.TIDE_MINE;
+            // a TIDE as a bar of its own length (2026-12-02): "width", its middle "x" (0 when not written); only such
+            // a TIDE slides sideways (offsetX, offsetXEvents)
+            boolean span = tide && r.width > 0f && !Float.isInfinite(r.width);
+            boolean slides = type.inLane() || span;
+            Note note = new Note(type, line, laneId, r.appearance, r.judgement, r.duration, r.height,
                 movement, r.rotation, r.disappear, heights, trails, glitches, r.pivotX, r.pivotY, distortions,
-                r.waveSpeed, r.offsetX, r.offsetXEvents, orbit, r.fake));
+                r.waveSpeed, slides ? r.offsetX : 0f, slides ? r.offsetXEvents : null, orbit, r.fake);
+            if (tide && binds.contains(r.bind)) note.bind(r.bind);
+            if (Note.tetherable(type) && r.tether > 0) note.tether(r.tether); // a tether chain (2026-12-10)
+            if ((type == NoteType.TAP || type == NoteType.HOLD) && r.link > 0) note.link(r.link); // a link group (2026-12-10)
+            if (span) {
+                note.span(Float.isNaN(r.x) || Float.isInfinite(r.x) ? 0f : r.x, r.width);
+            }
+            notes.add(free ? note.onSea(r.on, r.x) : between ? note.between(r.lanePos) : note);
         }
         // Taps / holds sharing (line, lane id, beat) all stay since Kelvin 2026-11-02 (「现在我们要放开这个限制」): each
         // takes its own finger. Mines and TIDEs were never removed.
@@ -340,6 +381,7 @@ public final class ChartMapper {
         chart.sourceFormat = report.sourceFormat;
         if (raw.veils != null) chart.setVeils(veils(raw.veils, v1, false, report));
         if (raw.curtains != null) chart.setCurtains(veils(raw.curtains, v1, true, report));
+        if (raw.vjudge != null && !v1) chart.setVJudge(raw.vjudge);
         report.laneMineConflicts = chart.laneMineConflicts(Params.LANE_MINE_LEAD_MS);
         chart.report = report;
         if (!report.clean() && Gdx.app != null) {
@@ -437,7 +479,8 @@ public final class ChartMapper {
         }
         return new JudgementLine(orDefault(rl.upper, JudgementLine.DEFAULT_UPPER),
             orDefault(rl.lower, JudgementLine.DEFAULT_LOWER), rl.upperEvents, rl.lowerEvents, laneScale,
-            rl.laneScaleEvents, camera, rl.cameraEvents);
+            rl.laneScaleEvents, camera, rl.cameraEvents, rl.opacityEvents, rl.upperAngle, rl.upperAngleEvents,
+            rl.lowerAngle, rl.lowerAngleEvents, rl.upperNodes, rl.lowerNodes);
     }
 
     /** @return the v1 line geometry: its window as the lane scale and camera frame ({@link #windowLine}, 2400 wide). */
@@ -531,6 +574,11 @@ public final class ChartMapper {
      * after. Non-finite or negative values: start 0, initial the default, final 0, exponent 1; an end
      * before the start is the start.
      */
+    private static Lane lifted(RawLane r, Lane lane) {
+        if (r.upper == 0f && r.lower == 0f && r.upperEvents == null && r.lowerEvents == null) return lane;
+        return lane.withLift(r.upper, r.upperEvents, r.lower, r.lowerEvents);
+    }
+
     private static Lane deletedLane(RawLane r, Lane lane) {
         if (!r.hasDelete) return lane;
         float start = r.delStart > Float.NEGATIVE_INFINITY && r.delStart < Float.POSITIVE_INFINITY ? r.delStart : 0f;
@@ -540,6 +588,26 @@ public final class ChartMapper {
         float exponent = r.delExponent > 0f && r.delExponent < Float.POSITIVE_INFINITY ? r.delExponent : 1f;
         return new Lane(lane.id(), lane.baseWidth(), lane.baseOpacity(), lane.widthEvents(), lane.opacityEvents(),
             lane.insert(), new Events(Events.TYPE.Width, start, end, initial, finiteWidth(r.delFinal), exponent));
+    }
+
+    /**
+     * @return the id of the lane at or below {@code pos}, the lowest lane's when there is none ({@code lanes} is
+     *         not empty)
+     */
+    private static int laneAtOrBelow(Map<Integer, Lane> lanes, float pos) {
+        int below = 0;
+        int lowest = 0;
+        boolean anyBelow = false;
+        boolean any = false;
+        for (int id : lanes.keySet()) {
+            if (!any || id < lowest) lowest = id;
+            any = true;
+            if (id <= pos && (!anyBelow || id > below)) {
+                below = id;
+                anyBelow = true;
+            }
+        }
+        return anyBelow ? below : lowest;
     }
 
     private static Lane laneOrImplicit(Map<Integer, Lane> lanes, int id) {
@@ -621,6 +689,8 @@ public final class ChartMapper {
         RawLine line;
         List<RawVeil> veils;
         List<RawVeil> curtains;
+        /** {@code vjudge} switches as read: {beat, 1 (垂判) or 0 (无垂判)} in file order (null = absent). */
+        List<float[]> vjudge;
     }
 
     static final class RawVeil {
@@ -648,11 +718,18 @@ public final class ChartMapper {
     static final class RawLane {
         boolean hasId;
         int id;
+        /** The id as written (NaN when it is no number): a v6 file numbers lanes in halves. */
+        float idPos = Float.NaN;
         boolean hasWidth;
         float width = Lane.DEFAULT_WIDTH;
         float opacity = Lane.DEFAULT_OPACITY;
         List<Events> widthEvents;
         List<Events> opacityEvents;
+        // this lane's line lifts (Kelvin 2026-12-11)
+        float upper;
+        float lower;
+        List<Events> upperEvents;
+        List<Events> lowerEvents;
         // insert (Kelvin 2026-10-15)
         boolean hasInsert;
         float insStart;
@@ -675,6 +752,8 @@ public final class ChartMapper {
         boolean hasLane;
         boolean laneInvalid;
         int lane;
+        /** The lane as written (NaN when it is no number): a tap's, hold's or DRAG's may be a decimal. */
+        float lanePos = Float.NaN;
         float appearance = Float.NaN;
         float judgement = Float.NaN;
         float duration;
@@ -696,6 +775,17 @@ public final class ChartMapper {
         float pivotY;
         float waveSpeed;
         float offsetX;
+        /** A key bound to a TIDE: its x (NaN when not written) and the tide's binding id (0 when not written). */
+        float x = Float.NaN;
+        int on;
+        /** A TIDE's binding id (0 when not written). */
+        int bind;
+        /** The note's tether chain id (0 when not written). */
+        int tether;
+        /** A DROP's or STREAM's link group id (0 when not written). */
+        int link;
+        /** A TIDE drawn as a bar of its own length: the length (NaN when not written); its middle is {@link #x}. */
+        float width = Float.NaN;
         List<Events> offsetXEvents;
         boolean pivotFixed;
         boolean hasOrbit;
@@ -728,6 +818,13 @@ public final class ChartMapper {
         boolean hasCamera;
         float camera = Float.NaN;
         List<Events> cameraEvents;
+        List<Events> opacityEvents;
+        float upperAngle;
+        float lowerAngle;
+        List<Events> upperAngleEvents;
+        List<Events> lowerAngleEvents;
+        List<JudgementLine.Node> upperNodes;
+        List<JudgementLine.Node> lowerNodes;
     }
 
     /** @return true for NaN or ±∞. */
@@ -1221,6 +1318,20 @@ public final class ChartMapper {
 
     /** Marks "not an int" for {@link #intValue}. */
     static final long NO_INT = Long.MIN_VALUE;
+
+    /**
+     * @return the lane id the game uses for a lane number of a v6 file (Kelvin 2026-12-11 「轨道编排改为 -3.5 … 3.5，
+     *         整数是对应的线上」「整个底层都改吧」): the eight lanes are −3.5 … −0.5, 0.5 … 3.5 (ids −4 … −1, 1 … 4) and a
+     *         whole number is the line between two lanes (0 the centre line); between, the two scales are linear
+     */
+    public static float laneFromFile(float v) {
+        return v >= 0.5f ? v + 0.5f : v <= -0.5f ? v - 0.5f : 2f * v;
+    }
+
+    /** @return the v6 lane number of a lane id (or a position between ids), the inverse of {@link #laneFromFile}. */
+    public static float laneToFile(float id) {
+        return id >= 1f ? id - 0.5f : id <= -1f ? id + 0.5f : 0.5f * id;
+    }
 
     /**
      * @return an int value (a fractional number is truncated, as Jackson data binding does for

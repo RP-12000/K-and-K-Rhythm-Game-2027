@@ -25,10 +25,13 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * {@code {"beats": [start, end], "values": [initial, final], "ease": exponent}}; trails, glitches and distortions are
  * arrays. The song-wide values are not in the file but in {@code song.json} ({@link SongInfo}). Reading fills
  * {@link ChartMapper}'s raw model, so values are sanitised by the same rules as the old formats; the meaning of every
- * value is that of format v4.
+ * value is that of format v4. Format 6 (Kelvin 2026-12-11) is v5 with the lanes numbered from the centre line, −3.5 …
+ * 3.5 for the eight lanes ({@link ChartMapper#laneFromFile}); it is what is written, and v5 is still read.
  */
 public final class ChartFormatV5 {
     static final int FORMAT = 5;
+    /** The format written: 6 = 5 with the lanes numbered from the centre line ({@link ChartMapper#laneFromFile}). */
+    static final int WRITTEN = 6;
 
     private ChartFormatV5() {
     }
@@ -77,6 +80,7 @@ public final class ChartFormatV5 {
                 case "veils": c.veils = parseVeils(p, v); break;
                 case "curtains": c.curtains = parseVeils(p, v); break;
                 case "notes": parseNotes(p, v, c.notes); break;
+                case "vjudge": c.vjudge = parseVJudge(p, v); break;
                 case "song": {
                     // the song values of a chart away from its folder (backups, tests); song.json wins
                     SongInfo own = v == JsonToken.START_OBJECT ? SongInfo.read(p) : null;
@@ -88,7 +92,36 @@ public final class ChartFormatV5 {
             }
         }
         if (t != JsonToken.END_OBJECT) throw new IOException("truncated chart JSON");
+        if (c.formatVersion >= WRITTEN) fromLaneNumbers(c);
         return c;
+    }
+
+    /**
+     * @return the v6 lane number of a lane position: rounded to 1/10000 (or 1/100000) of a lane when that reads
+     * back to the same position (no float noise such as −1.9000001), else exact (−1.2833 → −0.7833 can read back
+     * one ulp off)
+     */
+    private static float laneNumber(float id) {
+        float f = laneToFile(id);
+        for (double k : new double[]{1e4, 1e5}) {
+            float r = (float) (Math.round(f * k) / k);
+            if (laneFromFile(r) == id) return r;
+        }
+        return f;
+    }
+
+    /** Turns the lane numbers of a v6 file (note lanes, lane ids) into the game's lane ids. */
+    private static void fromLaneNumbers(RawChart c) {
+        for (RawNote n : c.notes) {
+            if (!n.hasLane || n.laneInvalid || Float.isNaN(n.lanePos) || Float.isInfinite(n.lanePos)) continue;
+            float id = laneFromFile(n.lanePos);
+            n.lanePos = id;
+            n.lane = (int) id; // truncated, as a decimal is read
+        }
+        if (c.lanes == null) return;
+        for (RawLane l : c.lanes) {
+            if (l != null && l.hasId && !Float.isNaN(l.idPos)) l.id = Math.round(laneFromFile(l.idPos));
+        }
     }
 
     private static void applySong(RawChart c, SongInfo song) {
@@ -120,6 +153,7 @@ public final class ChartFormatV5 {
                 JsonToken fv = p.nextToken();
                 switch (name) {
                     case "id": {
+                        l.idPos = fv.isNumeric() ? p.getFloatValue() : Float.NaN; // a v6 id may be a half
                         long id = intValue(p, fv);
                         l.hasId = id != NO_INT;
                         l.id = l.hasId ? (int) id : 0;
@@ -129,6 +163,10 @@ public final class ChartFormatV5 {
                     case "opacity": l.opacity = floatValue(p, fv, Lane.DEFAULT_OPACITY); break;
                     case "widthEvents": l.widthEvents = parseEvents(p, fv, Events.TYPE.Width); break;
                     case "opacityEvents": l.opacityEvents = parseEvents(p, fv, Events.TYPE.Opacity); break;
+                    case "upper": l.upper = floatValue(p, fv, 0f); break;
+                    case "lower": l.lower = floatValue(p, fv, 0f); break;
+                    case "upperEvents": l.upperEvents = parseEvents(p, fv, Events.TYPE.JudgementUp); break;
+                    case "lowerEvents": l.lowerEvents = parseEvents(p, fv, Events.TYPE.JudgementDown); break;
                     case "insert": {
                         if (fv != JsonToken.START_OBJECT) {
                             p.skipChildren();
@@ -184,10 +222,94 @@ public final class ChartFormatV5 {
                 case "scaleEvents": l.laneScaleEvents = parseEvents(p, fv, Events.TYPE.LaneScale); break;
                 case "camera": l.hasCamera = true; l.camera = floatValue(p, fv, Float.NaN); break;
                 case "cameraEvents": l.cameraEvents = parseEvents(p, fv, Events.TYPE.CameraFrame); break;
+                case "opacityEvents": l.opacityEvents = parseEvents(p, fv, Events.TYPE.Opacity); break;
+                // the lines' tilt (2026-12-10), degrees as a TIDE's rotation
+                case "upperRotation": l.upperAngle = floatValue(p, fv, 0f); break;
+                case "lowerRotation": l.lowerAngle = floatValue(p, fv, 0f); break;
+                case "upperRotationEvents": l.upperAngleEvents = parseEvents(p, fv, Events.TYPE.Rotation); break;
+                case "lowerRotationEvents": l.lowerAngleEvents = parseEvents(p, fv, Events.TYPE.Rotation); break;
+                // the lines' nodes (2026-12-11)
+                case "upperNodes": l.upperNodes = parseNodes(p, fv); break;
+                case "lowerNodes": l.lowerNodes = parseNodes(p, fv); break;
                 default: p.skipChildren(); break;
             }
         }
         return l;
+    }
+
+    /**
+     * Reads {@code upperNodes} / {@code lowerNodes} (2026-12-11): an array of {@code {"i" or "x", "y", "yEvents", "y2",
+     * "y2Events"}}. {@code i} is a v6 lane number of the line between lanes (0 = the centre line, ±4 = the screen's
+     * edges, ±12 = the ends of the body), {@code x} a reference x (960 = the centre line); with both, {@code x} wins.
+     * A node with neither is skipped; {@code y2} (or {@code y2Events}) breaks the line there.
+     */
+    static List<JudgementLine.Node> parseNodes(JsonParser p, JsonToken v) throws IOException {
+        if (v != JsonToken.START_ARRAY) {
+            p.skipChildren();
+            return null;
+        }
+        List<JudgementLine.Node> out = new ArrayList<>();
+        JsonToken t;
+        while ((t = p.nextToken()) != JsonToken.END_ARRAY && t != null) {
+            if (t != JsonToken.START_OBJECT) {
+                p.skipChildren();
+                continue;
+            }
+            float i = Float.NaN, x = Float.NaN, y = 0f, y2 = Float.NaN;
+            List<Events> ye = null, y2e = null;
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
+                String name = p.currentName();
+                JsonToken fv = p.nextToken();
+                switch (name) {
+                    case "i": i = floatValue(p, fv, Float.NaN); break;
+                    case "x": x = floatValue(p, fv, Float.NaN); break;
+                    case "y": y = floatValue(p, fv, 0f); break;
+                    case "yEvents": ye = parseEvents(p, fv, Events.TYPE.JudgementUp); break;
+                    case "y2": y2 = floatValue(p, fv, Float.NaN); break;
+                    case "y2Events": y2e = parseEvents(p, fv, Events.TYPE.JudgementUp); break;
+                    default: p.skipChildren(); break;
+                }
+            }
+            if (bad(x)) x = bad(i) ? Float.NaN : LaneLayout.TILE_CENTRE + i * JudgementLine.NODE_STEP;
+            if (bad(x)) continue;
+            if (Float.isNaN(y2) && y2e != null && !y2e.isEmpty()) y2 = y;
+            out.add(new JudgementLine.Node(x, y, ye, y2, y2e));
+        }
+        return out;
+    }
+
+    /**
+     * Reads {@code vjudge} (垂判 / 无垂判 switches, 2026-12-10): an array of {@code {"beat": b, "on": true|false}};
+     * an entry without a finite beat is skipped, a missing {@code on} is false.
+     *
+     * @return {beat, 1 or 0} pairs in file order (null when the value is not an array)
+     */
+    static List<float[]> parseVJudge(JsonParser p, JsonToken v) throws IOException {
+        if (v != JsonToken.START_ARRAY) {
+            p.skipChildren();
+            return null;
+        }
+        List<float[]> out = new ArrayList<>();
+        JsonToken t;
+        while ((t = p.nextToken()) != JsonToken.END_ARRAY && t != null) {
+            if (t != JsonToken.START_OBJECT) {
+                p.skipChildren();
+                continue;
+            }
+            float beat = Float.NaN;
+            boolean on = false;
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
+                String name = p.currentName();
+                JsonToken fv = p.nextToken();
+                switch (name) {
+                    case "beat": beat = floatValue(p, fv, Float.NaN); break;
+                    case "on": on = flag(p, fv); break;
+                    default: p.skipChildren(); break;
+                }
+            }
+            if (!Float.isNaN(beat) && !Float.isInfinite(beat)) out.add(new float[] {beat, on ? 1f : 0f});
+        }
+        return out;
     }
 
     private static void parseNotes(JsonParser p, JsonToken v, List<RawNote> out) throws IOException {
@@ -210,6 +332,8 @@ public final class ChartFormatV5 {
                     case "type": n.type = text(p, fv); break;
                     case "line": n.line = text(p, fv); break;
                     case "lane": {
+                        // kept as written too: a DRAG's lane may be a decimal between two lanes
+                        n.lanePos = fv.isScalarValue() ? floatValue(p, fv, Float.NaN) : Float.NaN;
                         long lane = intValue(p, fv);
                         n.hasLane = fv != JsonToken.VALUE_NULL;
                         n.laneInvalid = n.hasLane && lane == NO_INT;
@@ -222,6 +346,28 @@ public final class ChartFormatV5 {
                     case "height": n.height = floatValue(p, fv, 0f); break;
                     case "waveSpeed": n.waveSpeed = floatValue(p, fv, 0f); break;
                     case "offsetX": n.offsetX = floatValue(p, fv, 0f); break;
+                    case "x": n.x = floatValue(p, fv, Float.NaN); break;
+                    case "width": n.width = floatValue(p, fv, Float.NaN); break;
+                    case "on": {
+                        long on = intValue(p, fv);
+                        n.on = on == NO_INT || on < 1 ? 0 : (int) on;
+                        break;
+                    }
+                    case "bind": {
+                        long bind = intValue(p, fv);
+                        n.bind = bind == NO_INT || bind < 1 ? 0 : (int) bind;
+                        break;
+                    }
+                    case "link": { // a link group of DROPs / STREAMs (2026-12-10)
+                        long link = intValue(p, fv);
+                        n.link = link == NO_INT || link < 1 || link > Integer.MAX_VALUE ? 0 : (int) link;
+                        break;
+                    }
+                    case "tether": {
+                        long tether = intValue(p, fv);
+                        n.tether = tether == NO_INT || tether < 1 || tether > Integer.MAX_VALUE ? 0 : (int) tether;
+                        break;
+                    }
                     case "offsetXEvents": n.offsetXEvents = parseEvents(p, fv, null); break;
                     case "positionEvents": n.movement = parseEvents(p, fv, Events.TYPE.Movement); break;
                     case "rotationEvents": n.rotation = parseEvents(p, fv, Events.TYPE.Rotation); break;
@@ -430,7 +576,7 @@ public final class ChartFormatV5 {
     static void write(Chart chart, JsonGenerator g, EditorData extra, boolean withSong) throws IOException {
         g.setPrettyPrinter(new Layout());
         g.writeStartObject();
-        g.writeNumberField("format", FORMAT);
+        g.writeNumberField("format", WRITTEN);
         if (chart.charter() != null && !chart.charter().isEmpty()) g.writeStringField("charter", chart.charter());
         String constant = chart.chartConstant();
         if (constant != null) {
@@ -459,6 +605,18 @@ public final class ChartFormatV5 {
             for (Veil v : chart.curtains()) writeVeil(g, v, true, extra);
             g.writeEndArray();
         }
+        float[] vjBeats = chart.vJudgeBeats();
+        if (vjBeats.length > 0) {
+            boolean[] vjOn = chart.vJudgeOn();
+            g.writeArrayFieldStart("vjudge");
+            for (int k = 0; k < vjBeats.length; k++) {
+                g.writeStartObject();
+                numField(g, "beat", vjBeats[k]);
+                g.writeBooleanField("on", vjOn[k]);
+                g.writeEndObject();
+            }
+            g.writeEndArray();
+        }
         g.writeArrayFieldStart("notes");
         for (Note n : chart.notes()) writeNote(g, n, extra);
         g.writeEndArray();
@@ -482,7 +640,7 @@ public final class ChartFormatV5 {
             Lane l = lanes.get(i);
             if (l.id() != DEFAULT_LANE_IDS[i] || l.baseWidth() != Lane.DEFAULT_WIDTH
                 || l.baseOpacity() != Lane.DEFAULT_OPACITY || !l.widthEvents().isEmpty()
-                || !l.opacityEvents().isEmpty() || l.insert() != null || l.deletion() != null) {
+                || !l.opacityEvents().isEmpty() || l.insert() != null || l.deletion() != null || l.hasLift()) {
                 return false;
             }
         }
@@ -491,11 +649,15 @@ public final class ChartFormatV5 {
 
     private static void writeLane(JsonGenerator g, Lane lane, EditorData extra) throws IOException {
         g.writeStartObject();
-        g.writeNumberField("id", lane.id());
+        numField(g, "id", laneNumber(lane.id()));
         if (lane.baseWidth() != Lane.DEFAULT_WIDTH) numField(g, "width", lane.baseWidth());
         if (lane.baseOpacity() != Lane.DEFAULT_OPACITY) numField(g, "opacity", lane.baseOpacity());
         writeEvents(g, "widthEvents", lane.widthEvents(), extra);
         writeEvents(g, "opacityEvents", lane.opacityEvents(), extra);
+        if (lane.baseLift(Line.UPPER) != 0f) numField(g, "upper", lane.baseLift(Line.UPPER));
+        writeEvents(g, "upperEvents", lane.liftEvents(Line.UPPER), extra);
+        if (lane.baseLift(Line.LOWER) != 0f) numField(g, "lower", lane.baseLift(Line.LOWER));
+        writeEvents(g, "lowerEvents", lane.liftEvents(Line.LOWER), extra);
         if (lane.insert() != null) {
             g.writeFieldName("insert");
             writeEvent(g, lane.insert(), extra);
@@ -511,7 +673,8 @@ public final class ChartFormatV5 {
     private static void writeLines(JsonGenerator g, JudgementLine l, EditorData extra) throws IOException {
         if (l.upperBase() == JudgementLine.DEFAULT_UPPER && l.lowerBase() == JudgementLine.DEFAULT_LOWER
             && l.upperEvents().isEmpty() && l.lowerEvents().isEmpty() && l.laneScaleBase() == 1f
-            && l.laneScaleEvents().isEmpty() && l.cameraFrameBase() == 0f && l.cameraFrameEvents().isEmpty()) {
+            && l.laneScaleEvents().isEmpty() && l.cameraFrameBase() == 0f && l.cameraFrameEvents().isEmpty()
+            && l.opacityEvents().isEmpty() && l.flat() && !l.hasNodes()) {
             return;
         }
         g.writeObjectFieldStart("lines");
@@ -523,15 +686,55 @@ public final class ChartFormatV5 {
         writeEvents(g, "scaleEvents", l.laneScaleEvents(), extra);
         if (l.cameraFrameBase() != 0f) numField(g, "camera", l.cameraFrameBase());
         writeEvents(g, "cameraEvents", l.cameraFrameEvents(), extra);
+        writeEvents(g, "opacityEvents", l.opacityEvents(), extra);
+        if (l.upperAngleBase() != 0f) numField(g, "upperRotation", l.upperAngleBase());
+        writeEvents(g, "upperRotationEvents", l.upperAngleEvents(), extra);
+        if (l.lowerAngleBase() != 0f) numField(g, "lowerRotation", l.lowerAngleBase());
+        writeEvents(g, "lowerRotationEvents", l.lowerAngleEvents(), extra);
+        writeNodes(g, "upperNodes", l.nodes(Line.UPPER), extra);
+        writeNodes(g, "lowerNodes", l.nodes(Line.LOWER), extra);
         g.writeEndObject();
+    }
+
+    /** Writes a line's nodes (2026-12-11), {@code i} for a node on a line between lanes, else {@code x}; none = nothing. */
+    private static void writeNodes(JsonGenerator g, String field, List<JudgementLine.Node> nodes, EditorData extra)
+        throws IOException {
+        if (nodes.isEmpty()) return;
+        g.writeArrayFieldStart(field);
+        for (JudgementLine.Node k : nodes) {
+            g.writeStartObject();
+            float i = (k.x - LaneLayout.TILE_CENTRE) / JudgementLine.NODE_STEP;
+            if (i == Math.rint(i)) numField(g, "i", i);
+            else numField(g, "x", k.x);
+            numField(g, "y", k.y());
+            writeEvents(g, "yEvents", k.yEvents(), extra);
+            if (k.cut()) {
+                numField(g, "y2", k.y2());
+                writeEvents(g, "y2Events", k.y2Events(), extra);
+            }
+            g.writeEndObject();
+        }
+        g.writeEndArray();
     }
 
     private static void writeNote(JsonGenerator g, Note n, EditorData extra) throws IOException {
         g.writeStartObject();
         g.writeStringField("type", n.type().json);
-        if (n.fake()) g.writeBooleanField("fake", true);
+        if (n.markedFake()) g.writeBooleanField("fake", true); // a bound red TIDE is drawn only, marked or not
         if (n.line() != Line.LOWER) g.writeStringField("line", n.line().json);
-        if (n.type().inLane()) g.writeNumberField("lane", n.laneId());
+        if (n.free()) {
+            numField(g, "x", n.x());
+            g.writeNumberField("on", n.boundTo());
+        } else if (n.between() || n.type().inLane()) {
+            numField(g, "lane", laneNumber(n.lanePos())); // v6 numbering (2026-12-11)
+        }
+        if (n.spanned()) {
+            numField(g, "x", n.spanX());
+            numField(g, "width", n.spanWidth());
+        }
+        if (n.bindId() > 0) g.writeNumberField("bind", n.bindId());
+        if (n.tether() > 0) g.writeNumberField("tether", n.tether());
+        if (n.link() > 0) g.writeNumberField("link", n.link());
         numField(g, "beat", n.judgement());
         if (n.duration() != 0f) numField(g, "duration", n.duration());
         if (n.height() != 0f) numField(g, "height", n.height());

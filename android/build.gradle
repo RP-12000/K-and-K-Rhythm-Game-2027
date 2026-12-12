@@ -40,8 +40,8 @@ android {
     applicationId 'org.kelvinizer'
     minSdkVersion 21
     targetSdkVersion 36
-    versionCode 1
-    versionName "0.1.0-beta.6"
+    versionCode 2
+    versionName "0.2.1"
   }
   compileOptions {
     sourceCompatibility "11"
@@ -52,6 +52,14 @@ android {
     release {
       minifyEnabled true
       proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), 'proguard-rules.pro'
+    }
+    // 测帧率用的包（Kelvin 2026-11-21）：和 debug 包同一个签名，直接覆盖安装、成绩不丢，但不带调试开销。
+    // 调试包（debuggable）里的 Java 比正式包慢得多，量帧率要用这个包：android:installPerf，或在 Build Variants 里选 perf。
+    // For frame-rate tests: signed like debug (installs over it, nothing is lost) but not debuggable. A debuggable
+    // app's Java runs much slower than a release build's, so frame rates are measured with this one.
+    perf {
+      initWith debug
+      debuggable false
     }
   }
 }

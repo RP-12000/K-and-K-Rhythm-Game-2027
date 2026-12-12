@@ -225,8 +225,9 @@ public final class ResultLayout {
         scoreBase = jy(892f);
         scoreCap = 60f * s;
         bestX = scoreX;
-        bestTop = jy(789f);
-        bestH = 27f * s;
+        // the best line 1.6 × round 8's, its foot kept (Kelvin 2026-12-06: 「new best 太小了」)
+        bestTop = jy(772f);
+        bestH = 44f * s;
         autoX = scoreX;
         autoW = 168f * s;
         autoH = 40f * s;
@@ -259,15 +260,16 @@ public final class ResultLayout {
 
     /** Three columns past 16:8.5 (round 8; the notes' 2400 × 1080 frame, y measured down). */
     private void columns() {
-        // left: the whole jacket (no shade), NEW BEST 30 under it, the score, the stamp at their right
+        // left: the whole jacket (no shade), NEW BEST 12 under it (1.5 × round 8's, its foot kept: Kelvin 2026-12-06
+        // 「new best 太小了」), the score, the stamp at their right
         jacketX = px(88f);
         jacketW = 930f * k;
         jacketH = 522f * k;
         jacketY = py(826f);
         shade = false;
         bestX = px(88f);
-        bestTop = py(856f);
-        bestH = 36f * k;
+        bestTop = py(838f);
+        bestH = 54f * k;
         autoX = bestX;
         autoW = 168f * k;
         autoH = 40f * k;

@@ -75,6 +75,7 @@ public final class TrailGeometry {
     private boolean staticLayout = true;
     private float pastBeat = Float.NaN;
     private float shift;
+    private float tideShift;
 
     /** Prepares a chart (load time). */
     public void begin(Chart chart) {
@@ -97,9 +98,13 @@ public final class TrailGeometry {
         this.entry = entry;
     }
 
-    /** Moves every copy {@code worldUnits} along its path toward its line, as {@link NoteRenderer#hitShift()} does. */
-    public void setShift(float worldUnits) {
-        shift = worldUnits;
+    /**
+     * Moves every copy along its path toward its line, as {@link NoteRenderer#hitShift()} ({@code key}) and
+     * {@link NoteRenderer#tideShift()} ({@code tide}, for a TIDE or TIDE MINE) do (world units).
+     */
+    public void setShift(float key, float tide) {
+        shift = key;
+        tideShift = tide;
     }
 
     /** @return true when no lane or window ever moves (the frame layout serves every moment). */
@@ -160,20 +165,21 @@ public final class TrailGeometry {
         } else {
             int lane = n.laneIndex();
             if (lane < 0 || lane >= lay.count()) return false;
-            laneWidth = lay.width(lane);
+            laneWidth = lay.keyWidth(n);
             if (laneWidth < LaneLayout.MIN_ACTIVE_WIDTH) return false;
-            x = lay.centre(lane);
+            x = lay.keyCentre(n);
         }
         boolean hold = n.isSustained();
         if (level) {
             float now = distance(n, beat);
             if (hidden(now)) return false;
-            pos = Field.dist(now) - shift;
+            pos = Field.dist(now) - (n.type().inLane() ? shift : tideShift);
             lineY = liveLineY;
             tail = hold ? Field.dist(n.tailHeightAt(look(n, beat))) : 0f;
         } else {
-            pos = Field.dist(posS) - shift;
-            lineY = Field.y(lines.yAt(n.line(), s));
+            pos = Field.dist(posS) - (n.type().inLane() ? shift : tideShift);
+            // where it landed then: its sea's height for a key on one, else its line's
+            lineY = Field.y(n.sea() != null ? n.sea().yAt(s) : lines.yAt(n.line(), s));
             tail = hold ? Field.dist(n.tailHeightAt(look(n, s))) : 0f;
         }
         y = up ? lineY - pos : lineY + pos;

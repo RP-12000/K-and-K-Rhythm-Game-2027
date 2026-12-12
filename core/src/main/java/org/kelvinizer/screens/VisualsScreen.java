@@ -23,7 +23,7 @@ import org.kelvinizer.ui.Ui;
 /**
  * 「游戏界面」画面（19:52 前叫「游玩界面视觉参数」）：像谱面延时校准一样的独立画面，从设置 → 视觉里点「调整…」打开，
  * 返回键回到设置。中间是大的实时预览（和这块屏幕一样的比例，用真正的游戏画面自动演示，不能点），下面一条「判定字样」
- * 按当前的故障强度示范回响、共鸣、迷失三个字；左列「画面」放背景亮度、故障效果强度、减少闪烁和粒子质量，
+ * 按当前的故障强度示范回响、共鸣、迷失三个字；左列「画面」放背景亮度、曲绘背景、故障效果强度、减少闪烁和粒子质量，
  * 右列「音符与判定」放按键缩放、多押辅助、判定位置、FC/AR 指示和判定区提示，两列都排到底，最下面一行小字说改动马上生效。
  * 每项改动立即生效，离开时保存。
  *
@@ -39,7 +39,8 @@ import org.kelvinizer.ui.Ui;
  *       RESONANCE in the middle) burst every 1.5 s in turn at the glitch intensity being set. A line under
  *       everything says changes apply at once; the preview takes no taps since 19:52.</li>
  *   <li><b>Columns</b>: two spread {@link SettingsPage}s of {@link org.kelvinizer.screens.shell.SettingRow#setStacked
- *       stacked} rows. SCREEN: BACKGROUND BRIGHTNESS (the game's, shown as {@code 1 − backgroundDim}), GLITCH
+ *       stacked} rows. SCREEN: BACKGROUND BRIGHTNESS (the game's, shown as {@code 1 − backgroundDim}), JACKET
+ *       BACKGROUND (the blurred jacket's opacity, 0–100 %, 80 % by default; Kelvin 2026-12-03), GLITCH
  *       INTENSITY (detents 0 / 35 / 60 / 100 %), REDUCE FLASHING and the device's PARTICLE QUALITY. NOTES &amp;
  *       JUDGEMENTS: NOTE SCALE, MULTI-PRESS ASSIST, JUDGEMENT POSITION, FC / AR INDICATOR (the game's score colour)
  *       and ZONE HINT (a 0–100 % slider since 2026-10-22, 50 % the old switch's ON); APPROACH GLOW has no row since
@@ -64,10 +65,10 @@ public class VisualsScreen extends ShellScreen {
         AUTO_LOWERED = Lang.of("LOWERED AUTOMATICALLY FOR SPEED", "为了流畅已自动调低"),
         PARTICLE_DESC = Lang.of("HIT EFFECTS DURING A GAME", "下潜时的打击特效");
     /**
-     * {@link Settings#syncHint} of each MULTI-PRESS ASSIST option in display order: OFF, ON, ENHANCED (Kelvin 04:34).
+     * {@link Settings#syncHint} of each MULTI-PRESS ASSIST option in display order: OFF, ON (ENHANCED, the pearls,
+     * was dropped, Kelvin 2026-11-27).
      */
-    private static final int[] SYNC_ORDER = {
-        Settings.SYNC_HINT_OFF, Settings.SYNC_HINT_HIGHLIGHT, Settings.SYNC_HINT_PEARLS};
+    private static final int[] SYNC_ORDER = {Settings.SYNC_HINT_OFF, Settings.SYNC_HINT_HIGHLIGHT};
     /** The strip's words, RESONANCE in the middle (Kelvin 2026-10-18 16:17). */
     private static final Judgement[] SAMPLES = {Judgement.ECHO, Judgement.RESONANCE, Judgement.LOST};
     /** Seconds between two bursts of one sample word. */
@@ -148,6 +149,22 @@ public class VisualsScreen extends ShellScreen {
                     if (finished) diverChanged();
                 }
             }));
+        // the song's blurred jacket behind a game (Kelvin 2026-12-03 16:21: 「默认中，能够调0%~100%」); 0 % is the
+        // plain play field
+        p.add(new SliderRow(game, Lang.of("JACKET BACKGROUND", "曲绘背景"),
+            Lang.of("THE SONG'S BLURRED JACKET DURING A GAME", "下潜时背景里虚化曲绘的浓度"), false, 0f, 1f, 0.01f, 100f,
+            true, false, null, new SliderRow.Value() {
+                @Override
+                public float get() {
+                    return s().jacketOpacity;
+                }
+
+                @Override
+                public void set(float v, boolean finished) {
+                    s().jacketOpacity = Math.max(0f, Math.min(1f, v));
+                    if (finished) diverChanged();
+                }
+            }));
         // the line under it since Kelvin 2026-10-18 16:17
         p.add(new SliderRow(game, Lang.of("GLITCH INTENSITY", "故障效果强度"),
             Lang.of("GLITCH ON JUDGEMENT WORDS AND TITLES", "判定字和标题的故障特效"), false, 0f, 1f, 0.01f, 100f, true,
@@ -198,7 +215,7 @@ public class VisualsScreen extends ShellScreen {
     /** The NOTES & JUDGEMENTS column. */
     private void buildNotes(SettingsPage p) {
         p.add(new SliderRow(game, Lang.of("NOTE SCALE", "按键缩放"), Lang.of("NOTE SIZE DURING A GAME", "下潜时音符的大小"),
-            false, 0.8f, 1.3f, 0.05f, 100f, true, false, null, new SliderRow.Value() {
+            false, 0.75f, 1.25f, 0.05f, 100f, true, false, null, new SliderRow.Value() {
                 @Override
                 public float get() {
                     return s().noteSizeScale;
@@ -210,10 +227,10 @@ public class VisualsScreen extends ShellScreen {
                     if (finished) diverChanged();
                 }
             }));
-        // from GAMEPLAY (Kelvin 2026-10-18 19:52), so the preview's doubles show it; OFF / ON (the glow) / ENHANCED
-        // (glow and pearls) since 04:34, mapped onto Settings.syncHint so saved values keep their meaning
+        // from GAMEPLAY (Kelvin 2026-10-18 19:52), so the preview's doubles show it; OFF / ON (the frame and the
+        // link), mapped onto Settings.syncHint so saved values keep their meaning
         p.add(new ChoiceRow(game, Lang.of("MULTI-PRESS ASSIST", "多押辅助"), Lang.of("NOTES THAT SHARE A BEAT", "同一拍上的音符"),
-            false, Lang.list("OFF", "关", "ON", "开", "ENHANCED", "增强"), new ChoiceRow.Value() {
+            false, Lang.list("OFF", "关", "ON", "开"), new ChoiceRow.Value() {
                 @Override
                 public int get() {
                     for (int i = 0; i < SYNC_ORDER.length; i++) {
@@ -302,6 +319,7 @@ public class VisualsScreen extends ShellScreen {
     @Override
     protected void disposeScreen() {
         for (GlitchState g : states) game.glitch().freeState(g);
+        preview.release();
     }
 
     @Override

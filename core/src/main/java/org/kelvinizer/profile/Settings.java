@@ -57,7 +57,10 @@ public class Settings {
     /** English UI. */
     /** {@link #syncHint}: a halo round each note that shares its beat (default, Kelvin 2026-10-13). */
     public static final int SYNC_HINT_HIGHLIGHT = 0;
-    /** {@link #syncHint}: the halo and the gold (red on mines) sync pearls. */
+    /**
+     * {@link #syncHint}: the halo and the gold (red on mines) sync pearls. No longer offered (Kelvin 2026-11-27);
+     * a saved value loads as {@link #SYNC_HINT_HIGHLIGHT}.
+     */
     public static final int SYNC_HINT_PEARLS = 1;
     /** {@link #syncHint}: no sync hint. */
     public static final int SYNC_HINT_OFF = 2;
@@ -98,7 +101,12 @@ public class Settings {
     public float artOpacity = 1.0f;
     /** Gameplay background dim 0..0.9 (shown as BACKGROUND BRIGHTNESS = 1 − dim since 2026-10-18 14:29). */
     public float backgroundDim = 0.35f;
-    /** Note size scale 0.8..1.3. */
+    /**
+     * Opacity 0..1 of the song's blurred jacket behind a game (JACKET BACKGROUND on GAMEPLAY VISUALS, Kelvin
+     * 2026-12-03 16:21: 「默认中，能够调0%~100%」); 0 is the plain play field.
+     */
+    public float jacketOpacity = 0.8f;
+    /** Note size scale 0.75..1.25; at 1.0 lane-note heads match the lane width. */
     public float noteSizeScale = 1.0f;
     /** {@link #hitPointPx}: range and default (the line through the key's middle at the judgement time). */
     public static final float HIT_POINT_MIN = -100f, HIT_POINT_MAX = 100f, HIT_POINT_DEFAULT = 0f;
@@ -200,7 +208,8 @@ public class Settings {
         glitchIntensity = clamp(glitchIntensity, 0f, 1f);
         artOpacity = clamp(artOpacity, 0f, 1f);
         backgroundDim = clamp(backgroundDim, 0f, 0.9f);
-        noteSizeScale = clamp(noteSizeScale, 0.8f, 1.3f);
+        jacketOpacity = clamp(jacketOpacity, 0f, 1f);
+        noteSizeScale = clamp(noteSizeScale, 0.75f, 1.25f);
         hitPointPx = Float.isNaN(hitPointPx) ? HIT_POINT_DEFAULT : Math.round(clamp(hitPointPx, HIT_POINT_MIN,
             HIT_POINT_MAX));
         // ZONE HINT was a switch until Kelvin 2026-10-22 17:17: a save with it off loads at 0 %, ON at the default
@@ -209,6 +218,8 @@ public class Settings {
         zoneHintOpacity = Float.isNaN(zoneHintOpacity) ? ZONE_HINT_DEFAULT : clamp(zoneHintOpacity, 0f, 1f);
         strayTouches = clamp(strayTouches, 0, 2);
         syncHint = clamp(syncHint, 0, 2);
+        // the pearls are gone (Kelvin 2026-11-27 「原来的珍珠增强不要了」): a save that had them keeps the highlight
+        if (syncHint == SYNC_HINT_PEARLS) syncHint = SYNC_HINT_HIGHLIGHT;
         pauseMode = clamp(pauseMode, 0, 2);
         judgementDisplay = clamp(judgementDisplay, 0, 2);
         haptics = clamp(haptics, 0, 2);
@@ -230,6 +241,7 @@ public class Settings {
         s.backgroundArt = backgroundArt;
         s.artOpacity = artOpacity;
         s.backgroundDim = backgroundDim;
+        s.jacketOpacity = jacketOpacity;
         s.noteSizeScale = noteSizeScale;
         s.hitPointPx = hitPointPx;
         s.zoneHintOpacity = zoneHintOpacity;

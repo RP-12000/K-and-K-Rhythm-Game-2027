@@ -2,7 +2,7 @@
 
 一款以“下潜”为主题的双判定线节奏游戏，用 [libGDX](https://libgdx.com/) 写成，支持桌面（Windows / macOS / Linux）和 Android。
 
-当前版本 **0.1.0-beta.1**（内测版，2026-10-21）。每一次改了什么见 `docs/CHANGES.md`（开发日志）。
+当前版本 **0.2.1**（2026-12-09）。每一次改了什么见 `docs/CHANGES.md`（开发日志）。
 
 > 这是一个男孩和一个女孩的故事，他们被困在一个黑暗的世界里。
 > 唯一的出路，是向未知的更深处下潜。
@@ -68,7 +68,7 @@
 
 窗口默认 1280 × 720，可以拉伸（最小 960 × 540）。
 
-**打包成 jar**：`./gradlew lwjgl3:jar`，生成 `lwjgl3/build/libs/KandK-0.1.0-beta.1.jar`，资源都打在 jar 里，用 `java -jar` 运行。另外还有 `lwjgl3:jarMac`、`lwjgl3:jarLinux`、`lwjgl3:jarWin`，只包含对应系统的本地库。打包前先把音乐文件放好，否则 jar 里没有音乐。
+**打包成 jar**：`./gradlew lwjgl3:jar`，生成 `lwjgl3/build/libs/KandK-0.2.1.jar`，资源都打在 jar 里，用 `java -jar` 运行。另外还有 `lwjgl3:jarMac`、`lwjgl3:jarLinux`、`lwjgl3:jarWin`，只包含对应系统的本地库。打包前先把音乐文件放好，否则 jar 里没有音乐。
 
 **版本号**：三处保持一致，改版本时一起改：`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 每次发布加 1）、`core/.../Params.java` 的 `VERSION`（游戏里 设置 → 其他 最下面和开始画面显示的就是它）。
 
@@ -100,9 +100,9 @@
 
 ## 5. 歌曲和音乐文件放在哪里
 
-* 曲库在 `assets/Charts/`：每首歌一个文件夹，**文件夹名就是歌曲 id**（也是存档里的键，不要改名）。里面是谱面（`Surface.json`、`Shallow.json`、`Deep.json`、`Abyss.json`，有几个放几个）、曲绘图片和音乐。
+* 曲库在 `assets/Charts/`：每首歌一个文件夹，**文件夹名就是歌曲 id**（也是存档里的键，不要改名）。里面是谱面（`Shallow.json`、`Medium.json`、`Deep.json`、`Abyss.json`，有几个放几个；旧命名 `Surface.json` 等也认）、曲绘图片和音乐。
 * 章节、歌曲顺序和教程文件夹写在 `assets/Charts/index.json`；每张地图上哪首歌在哪里写在 `assets/maps/*.json`（见 `docs/MAP_FORMAT.md`）。没放进任何地图的歌会自动排进单曲层的空位。
-* 教程在 `assets/Introduction/`（谱面 `Surface.json` 和音乐 `Introduction.wav`）。
+* 教程在 `assets/Introduction/`（谱面 `Shallow.json`，旧命名 `Surface.json`；音乐 `Introduction.wav`）。
 * **音乐文件不在 git 仓库里**（`.gitignore` 排除了下面这些位置的 `.mp3`、`.ogg`、`.wav`），拿到后按下面的路径放好：
 
 | 音乐 | 放在 |
@@ -203,7 +203,7 @@
 - [ ] 视觉：目押校准（默认 0 px：判定线横穿按键中间）、游戏界面（调整…）、减少动态、背景细节、背景亮度、界面缩放、额外边距、显示帧率。
 - [ ] 游戏界面（单独一个画面，左上角返回）：中间是实时预览，一局 12 组（单、单、双），分数开局淡蓝、第 5 组变紫、第 9 组变白；下面是判定字样；左列 背景亮度、故障效果强度、减少闪烁、粒子质量，右列 按键缩放、多押辅助、判定位置、FC/AR 指示、判定区提示（拖动条，0 不显示、默认 50% 和以前「开」一样、100% 更明显）。改了马上在预览里看到。
 - [ ] 游玩：过早 / 过晚提示（共鸣、回响两个按钮可以多选）、显示毫秒、偏差条、暂停方式、显示触控、震动。
-- [ ] 其他：语言、备份存档、重置记录、新手教程、开源许可证；最下面一行左边大字 K & K，右边 `版本 0.1.0-beta.1` / `VERSION 0.1.0-beta.1`。
+- [ ] 其他：语言、备份存档、重置记录、新手教程、开源许可证；最下面一行左边大字 K & K，右边 `版本 0.2.1` / `VERSION 0.2.1`。
 - [ ] 重置记录：按住 2 秒 → 确认框 → 一字不差地输入玩家名，才能点「重置」；点框外、返回或取消什么都不改。**建议先新建一个测试玩家来试**，或者先用备份存档导出。
 - [ ] 开源许可证：K & K 自己的 MIT 许可证、每首歌的曲师 / 谱师 / 曲绘、字体和开源软件；点 查看 看全文，全文左对齐。
 - [ ] 延迟校准（音频 → 校准…）和目押校准（视觉 → 校准…）和首次设置里的一样，结果按钮写「应用」；延迟校准测完点「验证」，判定字是 RESONANCE / ECHO / LOST。

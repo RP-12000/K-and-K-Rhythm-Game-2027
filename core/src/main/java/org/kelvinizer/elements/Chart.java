@@ -26,7 +26,8 @@ import java.util.List;
  *       ascending.</li>
  *   <li>{@link #universals(Line)}: universal notes of one line, ascending, with their
  *       same-time groups ({@link Note#groupStart()} / {@link Note#groupSize()}).</li>
- *   <li>Counts: {@link #totalNotes()} (tap + hold + universal, the score denominator; a TIDE
+ *   <li>{@link #drags(Line)}: the DRAGs of one line, ascending (2026-11-27).</li>
+ *   <li>Counts: {@link #totalNotes()} (tap + hold + universal + drag, the score denominator; a TIDE
  *       STREAM is one note like a hold), {@link #totalMines()} (a LANE MINE is one mine),
  *       {@link #count(NoteType)}, {@link #tideStreamCount()}, {@link #laneMineCount()}.</li>
  *   <li>Timing: beat 0 is song time {@link #offsetMs()} ms (format v2 {@code offsetMs}, default 0).
@@ -66,6 +67,15 @@ public final class Chart {
     private final Note[][] laneNotes;
     private final Note[][] laneMines;
     private final Note[][] universals;
+    /** Per line: its DRAGs (not decorations), ascending in time. */
+    private final Note[][] drags;
+    /**
+     * Per line: its taps and holds placed by their own x, on a sea or between two lanes ({@link Note#byX()}; not
+     * decorations), ascending in time.
+     */
+    private final Note[][] freeNotes = new Note[Line.COUNT][];
+    private static final Sea[] NO_SEAS = new Sea[0];
+    private Sea[] seas = NO_SEAS;
     private final Note[] mines;
     private final int[] typeCounts = new int[NoteType.count()];
     private int tideStreams;
@@ -200,7 +210,14 @@ public final class Chart {
         this.notes = notes != null ? notes.toArray(new Note[0]) : NO_NOTES;
         for (Note n : this.notes) {
             if (n.index != -1) throw new IllegalArgumentException("note already belongs to a chart: " + n);
-            if (n.type().inLane()) {
+            if (n.between()) {
+                placeBetween(n);
+            } else if (n.free()) {
+                if (laneIds.length == 0) throw new IllegalArgumentException("note on undeclared lane: " + n);
+                // in no lane: this index only files it (events, guards), the lane its x is over by default
+                int home = (int) Math.floor((n.x() + 960f) / 1920f * laneIds.length);
+                n.laneIndex = Math.max(0, Math.min(laneIds.length - 1, home));
+            } else if (n.type().inLane()) {
                 n.laneIndex = laneIndexOf(n.laneId());
                 if (n.laneIndex < 0) throw new IllegalArgumentException("note on undeclared lane: " + n);
             } else {
@@ -230,9 +247,32 @@ public final class Chart {
         laneNotes = new Note[Line.COUNT * laneCount][];
         laneMines = new Note[Line.COUNT * laneCount][];
         universals = new Note[Line.COUNT][];
+        drags = new Note[Line.COUNT][];
         mines = buildStreams(laneCount);
         buildUniversalGroups();
         buildSyncGroups();
+        linkSeas();
+    }
+
+    /**
+     * Resolves a key written between two lanes ({@link Note#between()}): its lane index is the lane at or below its
+     * decimal, {@link Note#laneFrac} how far it is toward the next one. Outside the lanes it sits in the outer lane.
+     */
+    private void placeBetween(Note n) {
+        if (laneIds.length == 0) throw new IllegalArgumentException("note on undeclared lane: " + n);
+        float v = n.lanePos();
+        int l = -1;
+        while (l + 1 < laneIds.length && laneIds[l + 1] <= v) l++;
+        if (l < 0) {
+            n.laneIndex = 0;
+            n.laneFrac = 0f;
+        } else if (l == laneIds.length - 1) {
+            n.laneIndex = l;
+            n.laneFrac = 0f;
+        } else {
+            n.laneIndex = l;
+            n.laneFrac = (v - laneIds[l]) / (laneIds[l + 1] - laneIds[l]);
+        }
     }
 
     /** Global note order (on one beat decorations after the rest); ties keep the input order (stable sort). */
@@ -258,6 +298,8 @@ public final class Chart {
         int[] laneCounts = new int[Line.COUNT * laneCount];
         int[] mineCounts = new int[Line.COUNT * laneCount];
         int[] universalCounts = new int[Line.COUNT];
+        int[] dragCounts = new int[Line.COUNT];
+        int[] freeCounts = new int[Line.COUNT];
         for (Note n : notes) {
             if (n.fake()) continue; // in no stream: nothing judges a decoration
             int line = n.line().ordinal();
@@ -268,10 +310,14 @@ public final class Chart {
                 case UNIVERSAL:
                     universalCounts[line]++;
                     break;
+                case DRAG:
+                    dragCounts[line]++;
+                    break;
                 case TIDE_MINE:
                     break;
                 default:
-                    laneCounts[line * laneCount + n.laneIndex]++;
+                    if (n.byX()) freeCounts[line]++;
+                    else laneCounts[line * laneCount + n.laneIndex]++;
                     break;
             }
         }
@@ -281,11 +327,15 @@ public final class Chart {
         }
         for (int l = 0; l < Line.COUNT; l++) {
             universals[l] = universalCounts[l] == 0 ? NO_NOTES : new Note[universalCounts[l]];
+            drags[l] = dragCounts[l] == 0 ? NO_NOTES : new Note[dragCounts[l]];
+            freeNotes[l] = freeCounts[l] == 0 ? NO_NOTES : new Note[freeCounts[l]];
         }
         Note[] allMines = totalMines() == 0 ? NO_NOTES : new Note[totalMines()];
         Arrays.fill(laneCounts, 0);
         Arrays.fill(mineCounts, 0);
         Arrays.fill(universalCounts, 0);
+        Arrays.fill(dragCounts, 0);
+        Arrays.fill(freeCounts, 0);
         int m = 0;
         for (Note n : notes) {
             if (n.fake()) continue;
@@ -302,10 +352,19 @@ public final class Chart {
                     n.slot = universalCounts[line]++;
                     universals[line][n.slot] = n;
                     break;
+                case DRAG:
+                    n.slot = dragCounts[line]++;
+                    drags[line][n.slot] = n;
+                    break;
                 case TIDE_MINE:
                     allMines[m++] = n;
                     break;
                 default: {
+                    if (n.byX()) {
+                        n.slot = freeCounts[line]++;
+                        freeNotes[line][n.slot] = n;
+                        break;
+                    }
                     int k = line * laneCount + n.laneIndex;
                     n.slot = laneCounts[k]++;
                     laneNotes[k][n.slot] = n;
@@ -518,6 +577,40 @@ public final class Chart {
         return laneMines[line.ordinal() * lanes.length + laneIndex];
     }
 
+    /**
+     * @return the taps and holds of {@code line} placed by their own x, on a sea or between two lanes
+     *         ({@link Note#byX()}; decorations excluded), ascending in time; they are in no lane's {@link #laneNotes}
+     */
+    public Note[] freeNotes(Line line) {
+        return freeNotes[line.ordinal()];
+    }
+
+    /** @return the seas (海面, CHART_FORMAT §5.3) in file order; the chart's own array, do not modify it. */
+    public Sea[] seas() { return seas; }
+
+    /**
+     * Builds the seas: one for each TIDE that carries a binding id ({@link Note#bindId()}; the first of an id), in
+     * chart order, and gives every key bound to that id ({@link Note#onSea}) its sea. A key whose id no TIDE carries
+     * lands on its judgement line, still at its own x.
+     */
+    private void linkSeas() {
+        ArrayList<Sea> list = new ArrayList<>();
+        java.util.HashMap<Integer, Sea> byId = new java.util.HashMap<>();
+        for (Note n : notes) {
+            if (n.bindId() < 1 || byId.containsKey(n.bindId())) continue;
+            Sea sea = new Sea(n, lineEvents);
+            byId.put(n.bindId(), sea);
+            list.add(sea);
+        }
+        seas = list.isEmpty() ? NO_SEAS : list.toArray(new Sea[0]);
+        for (Note n : notes) n.sea = n.free() ? byId.get(n.boundTo()) : null;
+    }
+
+    /** @return the DRAGs of {@code line} (decorations excluded), ascending in time; one beat's in chart order. */
+    public Note[] drags(Line line) {
+        return drags[line.ordinal()];
+    }
+
     /** @return universal notes of {@code line}, ascending, groups contiguous (shared). */
     public Note[] universals(Line line) {
         return universals[line.ordinal()];
@@ -526,10 +619,10 @@ public final class Chart {
     /** @return every mine (LANE MINEs included) in chart order (shared). */
     public Note[] mines() { return mines; }
 
-    /** @return notes counted for score and combo: tap + hold + universal. */
+    /** @return notes counted for score and combo: tap + hold + universal + drag. */
     public int totalNotes() {
         return typeCounts[NoteType.TAP.ordinal()] + typeCounts[NoteType.HOLD.ordinal()]
-            + typeCounts[NoteType.UNIVERSAL.ordinal()];
+            + typeCounts[NoteType.UNIVERSAL.ordinal()] + typeCounts[NoteType.DRAG.ordinal()];
     }
 
     /** @return number of mines, TIDE MINEs included, each LANE MINE / TIDE STREAM MINE counted once (MINES row). */
@@ -594,6 +687,61 @@ public final class Chart {
 
     /** @return the curtains (水帘, CHART_FORMAT §6.1) in file order; the chart's own array, do not modify it. */
     public Veil[] curtains() { return curtains; }
+
+    // ------------------------------------------------------------------ 垂判 / 无垂判
+
+    private static final float[] NO_BEATS = new float[0];
+    private static final boolean[] NO_FLAGS = new boolean[0];
+    private float[] vjBeats = NO_BEATS;
+    private boolean[] vjOn = NO_FLAGS;
+
+    /**
+     * Sets the 垂判 / 无垂判 switches (chart key {@code vjudge}, 2026-12-10): {beat, 1 = 垂判 (whole columns) or 0 = 无垂判
+     * (a touch counts for a line only within the judge zone around it)}. Sorted by beat (file order on a tie, the last
+     * one wins there); null or empty = 无垂判 for the whole chart. The loader calls it, and so may an editor.
+     */
+    public void setVJudge(List<float[]> list) {
+        if (list == null || list.isEmpty()) {
+            vjBeats = NO_BEATS;
+            vjOn = NO_FLAGS;
+            return;
+        }
+        ArrayList<float[]> keep = new ArrayList<>(list.size());
+        for (float[] e : list) {
+            if (e != null && e.length >= 2 && !Float.isNaN(e[0]) && !Float.isInfinite(e[0])) keep.add(e);
+        }
+        keep.sort((a, b) -> Float.compare(a[0], b[0])); // stable: file order on a tie
+        vjBeats = new float[keep.size()];
+        vjOn = new boolean[keep.size()];
+        for (int k = 0; k < keep.size(); k++) {
+            vjBeats[k] = keep.get(k)[0];
+            vjOn[k] = keep.get(k)[1] != 0f;
+        }
+    }
+
+    /**
+     * @return true when 垂判 is on at {@code beat}: the last switch at or before it says so; 无垂判 (false) before the
+     *         first switch and when the chart has none
+     */
+    public boolean vJudgeAt(float beat) {
+        int lo = 0, hi = vjBeats.length - 1, at = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (vjBeats[mid] <= beat) {
+                at = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return at >= 0 && vjOn[at];
+    }
+
+    /** @return the beats of the 垂判 / 无垂判 switches, sorted; the chart's own array, do not modify it. */
+    public float[] vJudgeBeats() { return vjBeats; }
+
+    /** @return for each of {@link #vJudgeBeats()}, true for 垂判; the chart's own array, do not modify it. */
+    public boolean[] vJudgeOn() { return vjOn; }
 
     /** Sets the curtains, as {@link #setVeils} sets the veils; curtains only blur and never block a touch. */
     public void setCurtains(List<Veil> list) {

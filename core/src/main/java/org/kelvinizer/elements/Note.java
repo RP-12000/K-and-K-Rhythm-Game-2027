@@ -124,9 +124,28 @@ public final class Note {
     private final NoteOrbit orbit;
     private final boolean fake;
 
+    /** The lane as written when it is a decimal between two lanes ({@link #between(float)}), else NaN. */
+    private float lanePos = Float.NaN;
+
     // Derived, set once by Chart.
     int index = -1;
     int laneIndex = -1;
+    /** How far a key between two lanes is from lane {@link #laneIndex} toward the next one, 0 (in it) to 1. */
+    float laneFrac;
+    /** The binding id of the TIDE a key is bound to ({@link #onSea}); 0 for a key in a lane. */
+    private int boundTo;
+    /** A TIDE's binding id ({@link #bind(int)}); 0 for a note that carries no bound keys. */
+    private int bindId;
+    /** The tether chain id ({@link #tether(int)}): a DRAG, or the DROP / STREAM / TIDE that starts a chain; 0 when on none. */
+    private int tetherId;
+    /** A DROP's or STREAM's link group id ({@link #link(int)}), 0 for none. */
+    private int linkId;
+    /** A TIDE drawn as a bar of its own length ({@link #span}): its middle and length; width 0 = across the window. */
+    private float spanX, spanWidth;
+    /** A key on a sea: its x, reference units right of the screen's centre line. */
+    private float freeX;
+    /** The sea of the TIDE a key is bound to ({@link #boundTo}), set by the chart. */
+    Sea sea;
     int slot = -1;
     int groupStart = -1;
     int groupSize = 1;
@@ -253,7 +272,8 @@ public final class Note {
      * 2026-10-28 01:47 「能否修改一下游戏的底层架构来让这种旋转得以实现」: with it and a pivot, any shape of notes turns
      * about one point).
      *
-     * @param offsetX reference units to the right on screen ({@link #offsetX()}; lane notes only, NaN or infinite → 0)
+     * @param offsetX reference units to the right on screen ({@link #offsetX()}; lane notes and TIDEs only, NaN or
+     *                infinite → 0)
      */
     public Note(NoteType type, Line line, int laneId, float appearance, float judgement, float duration,
                 float height, List<Events> movementEvents, List<Events> rotationEvents,
@@ -268,7 +288,7 @@ public final class Note {
      * Same as the constructor with a sideways shift, plus events that move the shift over time (Kelvin 2026-10-28
      * 02:19: the snowflake slides right and left while it turns).
      *
-     * @param offsetXEvents sideways shift by beat ({@link #offsetXAt}; lane notes only, null for none)
+     * @param offsetXEvents sideways shift by beat ({@link #offsetXAt}; lane notes and TIDEs only, null for none)
      */
     public Note(NoteType type, Line line, int laneId, float appearance, float judgement, float duration,
                 float height, List<Events> movementEvents, List<Events> rotationEvents,
@@ -300,7 +320,8 @@ public final class Note {
     /**
      * Same as the constructor with an orbit centre, plus the decoration flag (Kelvin 2026-11-02).
      *
-     * @param fake a decoration that is only drawn ({@link #fake()}; tap, hold, mine and TIDE only, else ignored)
+     * @param fake a decoration that is only drawn ({@link #fake()}; tap, hold, mine, TIDE and red TIDE only, else
+     *             ignored)
      */
     public Note(NoteType type, Line line, int laneId, float appearance, float judgement, float duration,
                 float height, List<Events> movementEvents, List<Events> rotationEvents,
@@ -344,10 +365,12 @@ public final class Note {
         this.glitches = sortedGlitches(glitches);
         this.distortions = sortedDistortions(distortions);
         this.waveSpeed = type.inLane() ? 0f : finiteOrZero(waveSpeed);
-        this.offsetX = type.inLane() ? finiteOrZero(offsetX) : 0f;
-        this.offsetXEvents = type.inLane() ? Events.sortedCopy(offsetXEvents) : Collections.<Events>emptyList();
+        // a TIDE slides too (2026-12-02), drawn only when it has a length (span; ChartMapper drops it otherwise)
+        boolean slides = type.inLane() || type == NoteType.UNIVERSAL || type == NoteType.TIDE_MINE;
+        this.offsetX = slides ? finiteOrZero(offsetX) : 0f;
+        this.offsetXEvents = slides ? Events.sortedCopy(offsetXEvents) : Collections.<Events>emptyList();
         this.orbit = type.inLane() ? orbit : null;
-        this.fake = fake && (type.inLane() || type == NoteType.UNIVERSAL);
+        this.fake = fake && (type.inLane() || type == NoteType.UNIVERSAL || type == NoteType.TIDE_MINE);
         // a radius orbit is in effect from its first event (centre, radius or angle) to its last, or always without one
         float of = Float.POSITIVE_INFINITY;
         float ot = Float.NEGATIVE_INFINITY;
@@ -454,8 +477,182 @@ public final class Note {
     public Line line() { return line; }
     /** @return true for a sky-line note. */
     public boolean isUpper() { return line == Line.UPPER; }
-    /** @return lane id (0 for universal notes). */
+    /** @return lane id (0 for universal notes; for a key {@link #between()} lanes the lane at or below it). */
     public int laneId() { return laneId; }
+
+    /**
+     * Puts a tap, hold, DRAG or MINE (a LANE MINE too) between two lanes (Kelvin 2026-11-27: 「drag允许写分数轨道」;
+     * every key since 2026-12-03: 「直接把下面的这个判定线也允许放置无轨按键吧，drag和drop分开处理太麻烦了」; mines since
+     * 2026-12-04: 「水雷和轨道水雷现在也改为无轨，允许放置在分数轨道上」): {@code pos} is a decimal
+     * between two lane ids, 0 at the lower lane's centre, halfway on the border and 1 at the upper lane's centre (2.5
+     * is the border of lanes 2 and 3; with lanes −1 and 1 and no lane 0, 0 is the centre line). Such a tap or hold
+     * is judged by its own x, as a key on a sea ({@link #byX()}); such a mine is touched within its box about that x
+     * ({@code LaneLayout.keyCentre}, {@code keyWidth}). Only before the note joins a chart.
+     *
+     * @return this note
+     */
+    public Note between(float pos) {
+        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
+        if (type != NoteType.TAP && type != NoteType.HOLD && type != NoteType.DRAG && type != NoteType.MINE) {
+            throw new IllegalArgumentException("only a tap, hold, DRAG or MINE lies between lanes: " + this);
+        }
+        if (Float.isNaN(pos) || Float.isInfinite(pos)) throw new IllegalArgumentException("lane " + pos);
+        lanePos = pos;
+        return this;
+    }
+
+    /**
+     * Binds a tap, hold or DRAG to a TIDE (Kelvin 2026-11-27: 「可以在浪花上写按键，按键落在浪花上是垂直判定」;
+     * 2026-11-28: 「落在浪花上的键就可以无轨排版了」): it belongs to no lane, lands at its own x on the height that
+     * tide is at then and is judged by its column, {@link #FREE_WIDTH} wide, at any height. Only before the note
+     * joins a chart.
+     *
+     * @param tide the binding id of the TIDE ({@link #bind(int)}), 1 or more
+     * @param x    reference units right of the screen's centre line
+     * @return this note
+     */
+    public Note onSea(int tide, float x) {
+        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
+        if (type != NoteType.TAP && type != NoteType.HOLD && type != NoteType.DRAG) {
+            throw new IllegalArgumentException("only a tap, hold or DRAG lands on a sea: " + this);
+        }
+        if (tide < 1 || Float.isNaN(x) || Float.isInfinite(x)) throw new IllegalArgumentException("sea " + tide);
+        boundTo = tide;
+        freeX = x;
+        return this;
+    }
+
+    /**
+     * Gives a TIDE or TIDE STREAM its binding id (Kelvin 2026-11-28: 「所有的浪花都带一个“绑定按键”的参数」): keys
+     * written with that id ({@link #onSea}) land on it. Only before the note joins a chart.
+     *
+     * @param id 1 or more, its own among the chart's tides
+     * @return this note
+     */
+    public Note bind(int id) {
+        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
+        if (type != NoteType.UNIVERSAL && type != NoteType.TIDE_MINE) {
+            throw new IllegalArgumentException("only a TIDE or a red TIDE carries bound keys: " + this);
+        }
+        if (id < 1) throw new IllegalArgumentException("binding id " + id);
+        bindId = id;
+        return this;
+    }
+
+    /**
+     * Draws a TIDE as a bar {@code width} long whose middle is {@code x} right of the lanes' axis, instead of across
+     * the window (Kelvin 2026-12-02: 「4个轨道长的红色浪花判定线」). Only the drawing: it still turns about its own
+     * middle, its keys still land on it, and a real one is still judged on its whole line. Only before the note joins
+     * a chart, and only for a TIDE or a red TIDE.
+     *
+     * @param x     reference units right of the lanes' axis
+     * @param width reference units, more than 0
+     * @return this note
+     */
+    public Note span(float x, float width) {
+        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
+        if (type != NoteType.UNIVERSAL && type != NoteType.TIDE_MINE) {
+            throw new IllegalArgumentException("only a TIDE or a red TIDE has a length: " + this);
+        }
+        if (!(width > 0f) || Float.isInfinite(width) || Float.isNaN(x) || Float.isInfinite(x)) {
+            throw new IllegalArgumentException("span " + x + " " + width);
+        }
+        spanX = x;
+        spanWidth = width;
+        return this;
+    }
+
+    /** @return true for a TIDE drawn as a bar of its own length ({@link #span}), false for one across the window. */
+    public boolean spanned() { return spanWidth > 0f; }
+
+    /** @return a {@link #spanned()} TIDE's middle, reference units right of the lanes' axis (0 for other notes). */
+    public float spanX() { return spanX; }
+
+    /** @return a {@link #spanned()} TIDE's length in reference units (0 for other notes). */
+    public float spanWidth() { return spanWidth; }
+
+    /** @return a TIDE's binding id ({@link #bind(int)}), 0 for a note that carries no bound keys. */
+    public int bindId() { return bindId; }
+
+    /**
+     * Puts a DRAG on a tether (2026-12-10: 「加一种“tether”，这个是连接drag使用的，被连上的drag不能够换手」): every DRAG
+     * with the same id is one chain, in time order, drawn joined by a pale yellow line, and the whole chain must be
+     * taken by one finger. A chain has no lane limit: it may go from one line to the other and onto any sea. Since the
+     * same day 「tether的起点可以是蓝键，长条或者浪花，drag」: the first note of a chain may also be a DROP, a STREAM or a
+     * TIDE; the engine keeps only DRAGs after it. Only before the note joins a chart, and only for those four types.
+     *
+     * @param id 1 or more
+     * @return this note
+     */
+    public Note tether(int id) {
+        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
+        if (!tetherable(type)) throw new IllegalArgumentException("not a tether type: " + this);
+        if (id < 1) throw new IllegalArgumentException("tether id " + id);
+        tetherId = id;
+        return this;
+    }
+
+    /** @return true for the types a tether may hold: a DRAG anywhere, a DROP, STREAM or TIDE as a chain's start. */
+    public static boolean tetherable(NoteType t) {
+        return t == NoteType.DRAG || t == NoteType.TAP || t == NoteType.HOLD || t == NoteType.UNIVERSAL;
+    }
+
+    /** @return the note's tether chain id ({@link #tether(int)}), 0 for a note on no tether. */
+    public int tether() { return tetherId; }
+
+    /**
+     * Puts a DROP or STREAM in a link group (2026-12-10: 「多押蓝键/长条之间的link，绑定判定，按照最差的那个判定来」): the
+     * notes with the same id at the same beat are judged together, every one with the worst head judgement among them,
+     * and a STREAM of the group let go early takes the members still running with it. Only before the note joins a
+     * chart, and only for a DROP or STREAM.
+     *
+     * @param id 1 or more
+     * @return this note
+     */
+    public Note link(int id) {
+        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
+        if (type != NoteType.TAP && type != NoteType.HOLD) throw new IllegalArgumentException("not a link type: " + this);
+        if (id < 1) throw new IllegalArgumentException("link id " + id);
+        linkId = id;
+        return this;
+    }
+
+    /** @return the note's link group id ({@link #link(int)}), 0 for none. */
+    public int link() { return linkId; }
+
+    /** Width of a key on a sea, reference units: a lane of the default eight. */
+    public static final float FREE_WIDTH = 240f;
+
+    /** @return true for a key bound to a TIDE ({@link #onSea}): placed and judged by its own x, in no lane. */
+    public boolean free() { return boundTo > 0; }
+
+    /** @return a key on a sea: its x, reference units right of the screen's centre line; 0 for other notes. */
+    public float x() { return freeX; }
+
+    /** @return the binding id of the TIDE the key is bound to ({@link #bindId()}), 0 for a key in a lane. */
+    public int boundTo() { return boundTo; }
+
+    /** @return the sea the key lands on (set by the chart), null for a key in a lane. */
+    public Sea sea() { return sea; }
+
+    /** @return true for a key or mine written with a decimal lane ({@link #between(float)}). */
+    public boolean between() { return !Float.isNaN(lanePos); }
+
+    /**
+     * @return true for a key placed by its own x, in no lane's stream: one on a sea ({@link #free()}) or between two
+     *         lanes ({@link #between()}); its tap or hold head is a candidate of a touch near that x. A mine between
+     *         two lanes is not a key: false
+     */
+    public boolean byX() { return free() || between() && type != NoteType.MINE; }
+
+    /** @return the lane as written: the lane id, or the decimal of a key {@link #between()} lanes. */
+    public float lanePos() { return Float.isNaN(lanePos) ? laneId : lanePos; }
+
+    /**
+     * @return how far the key is from lane {@link #laneIndex()} toward the next lane, 0 to 1 (0 for a key in its
+     *         lane; set by the chart)
+     */
+    public float laneFrac() { return laneFrac; }
     /** @return authored appearance beat (informational; drawing uses {@link #visibleFrom()}). */
     public float appearance() { return appearance; }
     /** @return judgement beat. */
@@ -569,10 +766,23 @@ public final class Note {
     /**
      * @return the sideways shift at {@code beat}. A note without {@code offsetXEvents} keeps {@link #offsetX} all the
      * time; with events it takes the value of the event it is in, and 0 (its lane's centre) outside them, so a key
-     * that slides as part of a show falls in its own lane afterwards (Kelvin 2026-10-29 19:04)
+     * that slides as part of a show falls in its own lane afterwards (Kelvin 2026-10-29 19:04). A TIDE with a length
+     * ({@link #spanned()}) slides its bar by it (Kelvin 2026-12-02: 「两根红色浪花侧减速飞进屏幕中间」). A key on a
+     * sea slides with its TIDE as well ({@link #seaSlideAt}).
      */
     public float offsetXAt(float beat) {
-        return offsetXEvents.isEmpty() ? offsetX : Events.calculateValue(offsetXEvents, beat, 0f);
+        float own = offsetXEvents.isEmpty() ? offsetX : Events.calculateValue(offsetXEvents, beat, 0f);
+        return own + seaSlideAt(beat);
+    }
+
+    /**
+     * @return how far this key's sea slides it sideways at {@code beat}: its TIDE's {@link #offsetXAt} (a TIDE with a
+     * length slides its bar, and the keys on it ride along, Kelvin 2026-12-04: 「手机上72拍的长条回有y轴位移」: made
+     * up in the TIDE's height, the slide only matched a 16:10 screen); 0 for a key in a lane or a TIDE. The key is
+     * judged where it is slid to.
+     */
+    public float seaSlideAt(float beat) {
+        return sea != null ? sea.tide().offsetXAt(beat) : 0f;
     }
 
     /**
@@ -587,7 +797,23 @@ public final class Note {
      *         hit or heard, with no sync hint and no lane glow; real notes on its beat do not count it as sharing their
      *         beat, and a decorative TIDE joins no TIDE group (each is drawn on its own)
      */
-    public boolean fake() { return fake; }
+    public boolean fake() { return fake || strictLine(); }
+
+    /**
+     * @return true when the chart marked the note {@code "fake"} itself; unlike {@link #fake()} not true for a bound red
+     *         TIDE that is only not marked (2026-12-02: a marked red TIDE stays fake once its keys are unbound)
+     */
+    public boolean markedFake() { return fake; }
+
+    /**
+     * @return true for a red TIDE (TIDE MINE / TIDE STREAM MINE) that carries a binding id (Kelvin 2026-11-28:
+     *         「红色浪花是强制严判判定线」): it is no mine but a line that is only drawn, and the keys bound to it are
+     *         judged strictly ({@link #strict()})
+     */
+    public boolean strictLine() { return type == NoteType.TIDE_MINE && bindId > 0; }
+
+    /** @return true for a key bound to a red TIDE: RESONANCE inside its window or LOST, never ECHO. */
+    public boolean strict() { return sea != null && sea.tide().strictLine(); }
 
     /**
      * @return true when an orbit with a radius and angle places the note at {@code beat} (Kelvin 2026-10-29 20:55):

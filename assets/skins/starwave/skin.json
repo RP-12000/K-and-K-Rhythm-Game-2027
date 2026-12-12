@@ -1,0 +1,108 @@
+{
+  "name": "starwave",
+  "about": "2026-12-10: note detail is two white sine curves across the key; the sync frame sits on the key’s edge and reaches 3 px beyond it; no sync links",
+  "colors": {
+    "sky": "91F4FF",
+    "skyDeep": "4BDCF4",
+    "ground": "5AA8FF",
+    "groundDeep": "3A86EE",
+    "drag": "FFF0B0",
+    "dragRim": "E0A020",
+    "dragDiamond": "FFFFFF",
+    "dragGlow": "FFE08A",
+    "mine": "FF3344",
+    "mineCore": "2A0610"
+  },
+  "key": {
+    "caps": [
+      32,
+      32
+    ],
+    "layers": [
+      {
+        "image": "key_body.png",
+        "tint": "note"
+      },
+      {
+        "image": "key_detail.png",
+        "tint": "image",
+        "lost": 0.4
+      }
+    ],
+    "sky": [
+      {
+        "image": "key_body.png",
+        "tint": "note"
+      },
+      {
+        "image": "key_detail_sky.png",
+        "tint": "image",
+        "lost": 0.4
+      }
+    ],
+    "sync": [
+      {
+        "image": "key_body.png",
+        "tint": "note"
+      },
+      {
+        "image": "key_detail.png",
+        "tint": "image",
+        "lost": 0.4
+      }
+    ],
+    "syncSky": [
+      {
+        "image": "key_body.png",
+        "tint": "note"
+      },
+      {
+        "image": "key_detail_sky.png",
+        "tint": "image",
+        "lost": 0.4
+      }
+    ],
+    "syncFrame": {
+      "image": "key_sync_frame.png",
+      "pad": 12
+    },
+    "syncHalo": {
+      "image": "key_sync_halo.png",
+      "pad": 20
+    },
+    "syncGlow": 1.35,
+    "syncColor": "FFFFFF",
+    "syncColorSky": "FFD900",
+    "glow": 0.65,
+    "halo": {
+      "image": "key_halo.png",
+      "pad": 40
+    }
+  },
+  "mine": {
+    "caps": [
+      32,
+      32
+    ],
+    "layers": [
+      {
+        "image": "mine_body.png",
+        "tint": "mine"
+      },
+      {
+        "image": "mine_core.png",
+        "tint": "mineCore",
+        "alpha": 0.92
+      },
+      {
+        "image": "mine_detail.png",
+        "tint": "image"
+      }
+    ],
+    "glow": 1.6,
+    "halo": {
+      "image": "mine_halo.png",
+      "pad": 32
+    }
+  }
+}

@@ -342,6 +342,8 @@ public final class NoteShapes {
     public static final float WAVE_LINE_MULTI = 9f;
     /** Ground: vertical strips per lane width (DESIGN brief: 8–12). */
     public static final int WAVE_STRIPS_PER_LANE = 8;
+    /** Ground: most strips one wave line is cut into, however long the TIDE ({@link #waveStrips(int, float, float)}). */
+    public static final int WAVE_STRIPS_MAX = 2048;
     /** Ground: reach of the soft glow on each side of the wave line, in line widths (a gaussian fall-off). */
     public static final float WAVE_GLOW = 2.7f;
     /** Ground: glow opacity at the wave line's edges. */
@@ -660,6 +662,24 @@ public final class NoteShapes {
     /** @return number of vertical strips of a ground T4 TIDE over {@code lanes} lanes. */
     public static int waveStrips(int lanes) {
         return Math.max(1, lanes) * WAVE_STRIPS_PER_LANE;
+    }
+
+    /**
+     * Strips of a ground T4 TIDE's wave line whose waves run {@code length} long (Kelvin 2026-12-03 「波浪咋现在都是直角的？」):
+     * {@link #waveStrips(int)} across the window, and on a longer TIDE (its own length, {@link Note#spanned}, e.g. two
+     * screens) enough that every wave still gets {@link #WAVE_STRIPS_PER_LANE} strips, at most {@link #WAVE_STRIPS_MAX}.
+     * Before, a TIDE two screens long had the window's strip count, 4 to a wave, and its wave turned into a zigzag.
+     *
+     * @param lanes         {@link org.kelvinizer.elements.LaneLayout#patternLanes}
+     * @param length        how long the line is in wave units (window x; a stretched, turned TIDE counts its window span)
+     * @param meanLaneWidth {@link org.kelvinizer.elements.LaneLayout#patternWidth}: one wave
+     * @return {@link #waveStrips(int)}, or more for a line longer than {@code lanes} waves
+     */
+    public static int waveStrips(int lanes, float length, float meanLaneWidth) {
+        int s = waveStrips(lanes);
+        if (!(length > 0f) || !(meanLaneWidth > 0f)) return s;
+        double k = Math.ceil(length / meanLaneWidth * WAVE_STRIPS_PER_LANE);
+        return k > s ? (int) Math.min(WAVE_STRIPS_MAX, k) : s;
     }
 
     /** @return quads of one T4 TIDE (normal pass): sky = thread + pearls; ground = a line quad per strip */

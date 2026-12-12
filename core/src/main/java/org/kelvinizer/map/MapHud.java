@@ -150,6 +150,8 @@ final class MapHud {
      * The capsules' insides (× k; the shell capsule's of 2026-10-20 at its 0.75 of 17:34, the pearl capsule of
      * picture topleft8 alike): padding, icon, gap, count cap, padding. {@link MapStyle#CAPSULE_H} high.
      */
+    /** Settings and the player button, a little larger than a plain icon button (Kelvin 2026-12-11). */
+    private static final float TOP_ICON = Button.ICON_DIAMETER * 1.12f;
     private static final float CAP_PAD_L = 10.5f, CAP_ICON = 19.5f, CAP_GAP = 5.25f, COUNT_CAP = 16.5f,
         CAP_PAD_R = 12f;
     /** The pearl capsule (picture topleft8): fill, count, and the pearl's rim, body and light. */
@@ -366,7 +368,7 @@ final class MapHud {
         sortAlpha = grid ? cardK * hudAlpha : 0f;
         float P = Ui.touchTarget();
         float sl = Ui.safeLeft(), st = Ui.safeTop(), sb = Ui.safeBottom();
-        float icon = Button.ICON_DIAMETER * k, slot = Math.max(P, icon), gap = 16f * k;
+        float icon = TOP_ICON * k, slot = Math.max(P, icon), gap = 16f * k;
         float cy = st - slot * 0.5f + off;
         float x = right - 24f * k - slot * 0.5f;
         settings.setBounds(x - icon * 0.5f, cy - icon * 0.5f, icon, icon);
@@ -474,7 +476,7 @@ final class MapHud {
 
     /** Top of Settings at rest, where the crest starts. */
     private static float rowTop(float k) {
-        float icon = Button.ICON_DIAMETER * k;
+        float icon = TOP_ICON * k;
         return Ui.safeTop() - Math.max(Ui.touchTarget(), icon) * 0.5f + icon * 0.5f;
     }
 

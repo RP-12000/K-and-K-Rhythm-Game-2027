@@ -1016,7 +1016,7 @@ public final class ProfileStore {
             Profile.RecentPlay log = new Profile.RecentPlay();
             log.songId = r.songId();
             log.difficulty = r.difficulty().name();
-            log.score = kept;
+            log.score = r.score(); // as the run showed it, a score below 0 too (Kelvin 2026-12-11: recent 里正数分数显示 0)
             log.grade = grade;
             log.accuracy = r.accuracy();
             log.fullCombo = r.fullCombo();

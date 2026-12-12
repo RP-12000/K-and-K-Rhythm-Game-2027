@@ -33,6 +33,11 @@ import java.util.List;
  * down to 0) while it runs and has width 0 after it. With unlimited lanes {@link LaneLayout} widens
  * the other lanes to take back its room. A lane may be both inserted and deleted; once the deletion
  * starts it wins.
+ *
+ * <p>每条轨道自己的判定线高度（2026-12-11，§8.48）：{@code upper} / {@code lower} 是这条轨道的天空线、地面线相对母线的偏移
+ * （参考单位，往上为正），可以有事件；不写就是 0，和母线一样高。
+ * <br>Per-lane line heights (Kelvin 2026-12-11): {@code upper} / {@code lower} lift this lane's stretch of the sky
+ * and ground line above the shared line (reference units, up = +), each with its own events; 0 by default.
  */
 public final class Lane {
     /** Default width weight (8 lanes × 240 fill the 1920-wide screen). */
@@ -50,6 +55,10 @@ public final class Lane {
     private final Events deletion;
     /** Width the lane would have at the start of its deletion without it (what the deletion gives back). */
     private final float deletedFrom;
+    /** This lane's sky / ground line lift over the shared line (2026-12-11), indexed by {@link Line#ordinal()}. */
+    private final float[] lift = new float[Line.COUNT];
+    @SuppressWarnings("unchecked")
+    private final List<Events>[] liftEvents = new List[] { Events.sortedCopy(null), Events.sortedCopy(null) };
 
     /** Creates a lane with default width, opacity and no events. */
     public Lane(int id) {
@@ -190,6 +199,38 @@ public final class Lane {
         float o = opacityEvents.isEmpty() ? opacity : Events.calculateValue(opacityEvents, beat, opacity);
         if (!(o > 0f)) return 0f;
         return o < 1f ? o : 1f;
+    }
+
+    /** @return this lane's base lift of {@code line} over the shared line (2026-12-11) */
+    public float baseLift(Line line) { return lift[line.ordinal()]; }
+
+    /** @return the events of this lane's lift of {@code line} (sorted, unmodifiable) */
+    public List<Events> liftEvents(Line line) { return liftEvents[line.ordinal()]; }
+
+    /** @return this lane's lift of {@code line} over the shared line at {@code beat}, reference units (up = +) */
+    public float liftAt(Line line, float beat) {
+        int i = line.ordinal();
+        float v = liftEvents[i].isEmpty() ? lift[i] : Events.calculateValue(liftEvents[i], beat, lift[i]);
+        return v > -1e6f && v < 1e6f ? v : 0f;
+    }
+
+    /** @return true when either line is lifted in this lane at some beat */
+    public boolean hasLift() {
+        return lift[0] != 0f || lift[1] != 0f || !liftEvents[0].isEmpty() || !liftEvents[1].isEmpty();
+    }
+
+    /**
+     * @return a copy of this lane whose sky and ground line stretches are lifted by {@code upper} / {@code lower}
+     *         (events copied and sorted; null = none)
+     */
+    public Lane withLift(float upper, List<Events> upperEvents, float lower, List<Events> lowerEvents) {
+        Lane l = new Lane(id, width, opacity, widthEvents, opacityEvents, insert, deletion);
+        int u = Line.UPPER.ordinal(), d = Line.LOWER.ordinal();
+        l.lift[u] = upper;
+        l.lift[d] = lower;
+        l.liftEvents[u] = Events.sortedCopy(upperEvents);
+        l.liftEvents[d] = Events.sortedCopy(lowerEvents);
+        return l;
     }
 
     @Override

@@ -8,6 +8,7 @@ import org.kelvinizer.elements.LaneLayout;
 import org.kelvinizer.elements.Line;
 import org.kelvinizer.elements.Note;
 import org.kelvinizer.elements.NoteType;
+import org.kelvinizer.elements.Sea;
 import org.kelvinizer.elements.Veil;
 import org.kelvinizer.play.Judgement;
 import org.kelvinizer.play.PlayResult;
@@ -35,14 +36,40 @@ import java.util.Arrays;
  *       the screen by {@link Field} (line y with {@code ky}, window bounds with {@code kx}).</li>
  * </ul>
  *
- * <h2>Judging (one tap judges one target, a TIDE group counts as one; plus its sync partner where the zones
- * overlap)</h2>
+ * <h2>Judging (one tap judges one target, a TIDE group counts as one)</h2>
  * <ul>
- *   <li>A touch is in a line's zone when {@code |y − lineY| ≤ 480·ky} ({@link Field#zoneHalf}: 0.4 of the screen
- *       height, so roughly half the screen per line). Outside both zones it judges nothing. Where the zones overlap,
- *       a touch that judges a note also judges the other line's pending note in the same lane with exactly the same
- *       judgement beat, and that line's TIDE group at that beat ({@code judgeOtherLine}).</li>
- *   <li>Candidates, per zone the touch is in: the earliest unjudged tap/hold head with
+ *   <li><b>Whole columns</b> (Kelvin 2026-11-07 04:14 「改回垂直判定」, 04:18 「整列」; kept on the 2D route, 2026-11-27
+ *       「保留整条轨道的垂直判定」): a note's column counts at any height and the two lines no longer split the screen
+ *       (was half the screen each, {@code |y − lineY| ≤ 480·ky}), so every touch looks at the notes of both lines,
+ *       wherever it is. Only the mines still touch only inside their own line's zone {@code |y − lineY| ≤ 480·ky}
+ *       ({@link Field#zoneHalf}, 0.4 of the screen height). A touch judges one note and never the other line's: a sky +
+ *       ground pair in one lane at one beat takes two fingers, each taking the line it is closer to (Kelvin 2026-12-04
+ *       「不要那个“重合判定区间点击可同时判定”的规则了，容易误触」; until 8.26 one touch judged both, and the other line's
+ *       TIDE group of that beat).</li>
+ *   <li><b>垂判 / 无垂判</b> (2026-12-10, chart key {@code vjudge}, {@link Chart#vJudgeAt}): the whole columns above
+ *       hold only while 垂判 is on. 无垂判 is the default (no switches, and before the first): a touch then counts for a
+ *       note only within {@link Field#zoneHalf} (480·ky) of the line it is judged on, for every line at once:
+ *       vertically from where the note's lane crosses its (possibly tilted) line, across the TIDE for a key on a sea,
+ *       at the touch's x for a TIDE; the fingers that cover a TIDE STREAM count the same way. Keys and mines are as
+ *       before.</li>
+ *   <li><b>Line nodes</b> (2026-12-11, {@link JudgementLine#nodes}): a line bent by nodes lifts a key's landing point and
+ *       its judge zone by the polyline's height at the key's lane centre ({@link NodeLine}); the key turns with that
+ *       stretch of the line. Added on top of the tilt below.</li>
+ *   <li><b>Tilted lines</b> (2026-12-10, {@link JudgementLine#angleAt}): a key in a lane lands where its lane's centre
+ *       crosses its turned line ({@link #landY}); it is still judged by its lane.</li>
+ *   <li><b>Tethers</b> (2026-12-10, {@link Note#tether()}): the DRAGs of a chain belong to one hand. Whoever takes a
+ *       DRAG of the chain owns it (the keyboard is one hand); a DRAG that another pointer reaches while the owner does
+ *       not is LOST at once, and so is the next DRAG not yet caught when the owner lifts. After such a break the chain
+ *       has no owner and whoever takes its next DRAG owns it again. A chain may start with a DROP, STREAM or TIDE
+ *       instead of a DRAG: whoever hits it owns the chain (a STREAM: the one holding it).</li>
+ *   <li><b>Links</b> (2026-12-10, {@link Note#link()}): the DROPs and STREAMs with the same link id at the same beat
+ *       are scored together: once every head of the group is judged or LOST, each member is scored with the worst head
+ *       grade (one ECHO makes all ECHO, one LOST all LOST: a STREAM still running is cut off); a DROP hit earlier waits
+ *       for that to be scored. Each note's hit effects play its own grade at once (「打击特效各用各的」), and
+ *       {@link #noteJudgement} stays its own; the judgement text and early / late are shown once for the group
+ *       ({@link GameEvent#JUDGE}). A STREAM of the group let go early (LOST) takes every member still running with it
+ *       (LOST at that moment, one LOST text for all); members already over keep their result.</li>
+ *   <li>Candidates, on each line: the earliest unjudged tap/hold head with
  *       {@code |dt| ≤ TIER2} in the lane under x ({@link LaneLayout#indexAtX}); if that lane has
  *       none and x is within 30 % of the lane width of a boundary, the neighbouring lane; plus the
  *       earliest unjudged TIDE note of that line. The earliest judgement time wins; on a tie the
@@ -66,7 +93,7 @@ import java.util.Arrays;
  *       is judged like a tap; the pointer (or key) that hit it owns the hold for its whole length
  *       and is then tracked. No other pointer or key ever takes it over: a second finger touching
  *       the lane only judges or misses other notes, and when the owner lifts (or its key goes up)
- *       before {@code end − HOLD_RELEASE_GRACE_MS}, or stays off its zone and lane (±1 lane) for
+ *       before {@code end − HOLD_RELEASE_GRACE_MS}, or stays off its lane (±1 lane, at any height) for
  *       more than {@link #HOLD_LEAVE_MS}, the hold breaks (LOST) even if another finger rests on
  *       the lane. Otherwise it is counted with the head grade when it completes. Leaving at or after
  *       {@code end − HOLD_RELEASE_GRACE_MS} is treated like a release there (completes). A finger
@@ -77,10 +104,10 @@ import java.util.Arrays;
  *       or that lane's key down, within 100 ms after the resume re-grabs it (resuming needs a
  *       lifted finger).</li>
  *   <li><b>TIDE STREAMs are held by coverage, one finger each, not by ownership.</b> The head is
- *       judged like a TIDE drop (any tap in the line's zone at any x; keyboard any key of the line's
- *       row, Space for the lower line). A line's fingers are its down pointers inside its zone
- *       ({@code |y − lineY| ≤ 480·ky}, {@link Field#zoneHalf}; any x, pointers holding lane STREAMs
- *       included) plus the keys of its row that are down. Each running TIDE STREAM needs one of
+ *       judged like a TIDE drop (any tap, anywhere; keyboard any key of the line's
+ *       row, Space for the lower line). A line's fingers are the pointers that are down (anywhere: whole
+ *       columns; pointers holding lane STREAMs included) plus the keys of its row that are
+ *       down. Each running TIDE STREAM needs one of
  *       them (Kelvin 2026-10-23: two on one line need two fingers the whole time), and which finger
  *       is which does not matter, so swapping hands is free. When a line has fewer fingers than
  *       running TIDE STREAMs, the ones in their last {@code HOLD_RELEASE_GRACE_MS} go without first
@@ -93,6 +120,29 @@ import java.util.Arrays;
  *       completes it at once; reaching the end completes it with the head grade. A pause never
  *       breaks it; after the resume it has {@link #HOLD_LEAVE_MS} to be covered again. It is one note
  *       for score, combo and totals, like a hold. Autoplay completes it.</li>
+ *   <li><b>DRAGs</b> (Kelvin 2026-11-05 「加 Drag，手指在对应判定线就判」, on the 2D route 2026-11-27) are never
+ *       tapped: a DRAG is caught by any finger that is down within {@link #DRAG_REACH} of its width of its x
+ *       ({@link LaneLayout#keyCentre}, so one written between two lanes is caught there), at any height, or by a
+ *       down key of its line whose lane's centre is that near, at any time within ±TIER2 of T, the ECHO window too
+ *       (Kelvin 2026-11-29 「drag是没有echo判定的，+-66ms内接住直接perfect resonance」, 2026-12-03 「drag不是一直都是
+ *       echo判定区间也作为resonance吗」; ±TIER1 on a red TIDE, which has no ECHO), whatever MINEs are near:
+ *       pressed there, resting there, or sliding in. Caught before its time it is judged at its time, else at once;
+ *       always RESONANCE with Δt 0 ({@link ScoreKeeper#recordDrag}). One nobody caught is LOST with the sweep.
+ *       A press that catches a DRAG still judges the tap notes of its column as usual.</li>
+ *   <li><b>Keys on a sea</b> (Kelvin 2026-11-27 「可以在浪花上写按键，按键落在浪花上是垂直判定」; {@link Sea},
+ *       {@link Note#free()}) are in no lane: a tap or hold head written on a sea is a candidate of a touch within
+ *       {@link #FREE_REACH} of its width of its own x ({@link LaneLayout#keyCentre}), at any height, like a note in
+ *       the touch's own lane; when neither the lane nor a sea has one there, one within {@link #NEIGHBOUR_REACH},
+ *       like a neighbour lane's. Among several the earliest wins, then the nearest. A lane key takes one its
+ *       lane's centre reaches. The column is perpendicular to the key's TIDE (Kelvin 2026-12-03 「然后浪花的垂直判定
+ *       呢？」): on a turned TIDE it turns with it, a band across the screen at the key's height when turned 90°
+ *       ({@link #seaGap}); DRAGs and held holds on seas are measured the same way, a keyboard key by x alone. Its
+ *       hold follows its owner within 1.5 widths of its column. Everything else (windows, grades, joint
+ *       judging with its line's TIDE, DRAGs) is as for lane notes; the sea only sets where the key lands
+ *       ({@link #landY}).</li>
+ *   <li><b>Keys between lanes</b> (a tap or hold with a decimal lane, Kelvin 2026-12-03 「直接把下面的这个判定线也允许
+ *       放置无轨按键吧」; {@link Note#between()}) are judged the same way by their own x on their line, the spot
+ *       between the two lanes ({@link LaneLayout#keyCentre}), a column of the two lanes' widths mixed.</li>
  *   <li>Mines: a MINE is touched only by a press (Kelvin 2026-10-31: 「点击才检查」): a touch-down in the mine
  *       line's zone inside the central 70 % of the mine lane, or a key-down of the lane's key, within
  *       ±{@link #MINE_WINDOW_MS} of the mine (the ECHO window, ±133.33 ms; was ±66.67 ms) and outside the windows
@@ -100,6 +150,10 @@ import java.util.Arrays;
  *       finger resting through a field of mines touches none of them. Each mine triggers at most once
  *       ({@link ScoreKeeper#mineTouched()}: combo 0, 10,000 off the score) and emits one
  *       {@link GameEvent#MINE}. Autoplay never touches mines.</li>
+ *   <li><b>LANE MINEs</b> in a lane (Kelvin 2026-12-11: 「现在我注意到好像依旧是点击到水雷就会lost，改成强制严判那个区间
+ *       的所有按键」) are never touched: every tap, STREAM head and DRAG of their lane and line whose RESONANCE window
+ *       meets {@code [T, end)} is judged strictly (no ECHO), and nothing else happens. What follows (contacts,
+ *       sleeping, guards) is now only for TIDE STREAM MINEs.</li>
  *   <li><b>LANE MINEs</b> (ARCHITECTURE §20) block their lane on their line over
  *       {@code [T − LANE_MINE_LEAD_MS, end)} = {@code [T, end)}: only once they reach the line
  *       (Kelvin 2026-10-13; was {@code [T − 100 ms, end)}). Contact = a down pointer in that line's zone inside
@@ -152,8 +206,20 @@ public final class GameEngine {
     public static final float TIER2_MS = Params.TIER2_MS;
     /** Neighbour-lane tolerance as a fraction of the touched lane's current width. */
     public static final float NEIGHBOUR_TOLERANCE = 0.30f;
+    /**
+     * How far from a key's centre a touch still reaches it as a neighbour's, in widths of its place: half of it, and
+     * as far beyond as a tap reaches into a neighbour lane.
+     */
+    public static final float NEIGHBOUR_REACH = 0.5f + NEIGHBOUR_TOLERANCE;
+    /**
+     * How far from a DRAG's centre a finger still catches it, in widths of its place (Kelvin 2026-12-02:
+     * 「放宽到0.9」; it was {@link #NEIGHBOUR_REACH}, 0.8).
+     */
+    public static final float DRAG_REACH = 0.9f;
+    /** A key on a sea is taken like one in its own lane by a touch within this share of its width of its x. */
+    public static final float FREE_REACH = 0.5f;
     /** Width of a mine's touch box as a fraction of its lane (centred). */
-    public static final float MINE_BOX = 0.70f;
+    public static final float MINE_BOX = 0.90f;
     /**
      * Mine touch window half width (ms; {@link Params#MINE_WINDOW_MS}, ≈ 133.33): a press touches a MINE over
      * {@code [T − MINE_WINDOW_MS, T + MINE_WINDOW_MS]}, less the RESONANCE windows of the notes in its lane.
@@ -225,7 +291,10 @@ public final class GameEngine {
 
     /** Input result: not judged (not running, autoplay, not a gameplay key, bad pointer). */
     public static final int INPUT_IGNORED = 0;
-    /** Input result: touch outside both zones (free for HUD controls). */
+    /**
+     * Input result: a touch on neither line (free for HUD controls). Not returned since whole columns (Kelvin
+     * 2026-11-07): every touch is on both lines.
+     */
     public static final int INPUT_STRAY = 1;
     /** Input result: inside a zone (or a gameplay key) but nothing to judge. */
     public static final int INPUT_EMPTY = 2;
@@ -277,6 +346,45 @@ public final class GameEngine {
     // Geometry at the current input event's visual time.
     private float evLowerY;
     private float evUpperY;
+    /** World slopes of the lower and upper line (tilted lines, 2026-12-10), of the frame and of the input event. */
+    private final float[] frameTan = new float[Line.COUNT];
+    private final float[] evTan = new float[Line.COUNT];
+    /** The lines' nodes in the world (2026-12-11), of the frame and of the input event; empty for straight lines. */
+    private final NodeLine[] frameNodes = {new NodeLine(), new NodeLine()};
+    private final NodeLine[] evNodes = {new NodeLine(), new NodeLine()};
+    /** 垂判 on (whole columns) at the frame / at the input event; false = 无垂判 (2026-12-10). */
+    private boolean frameVj;
+    private boolean evVj;
+
+    // tether chains (2026-12-10): DRAGs with the same tether id, in time order
+    /** Per note: the next / previous DRAG of its chain, −1 for none (and for notes on no tether). */
+    private int[] tetherNext = new int[0];
+    private int[] tetherPrev = new int[0];
+    /** Per note: its chain, −1 for none. */
+    private int[] tetherChain = new int[0];
+    /** Per chain: the pointer that owns it ({@link #PTR_KEY} for the keyboard), or {@link #OWNER_NONE}. */
+    private int[] chainOwner = new int[0];
+    /** Per chain: its first DRAG. */
+    private int[] chainHead = new int[0];
+    private int chainCount;
+
+    // link groups (2026-12-10): DROPs / STREAMs with the same link id at the same beat, judged with the worst grade
+    /** Per note: its link group, −1 for none. */
+    private int[] linkOf = new int[0];
+    /** Group g's members are linkMember[linkFrom[g] .. linkFrom[g + 1]). */
+    private int[] linkFrom = new int[1];
+    private int[] linkMember = new int[0];
+    private int linkCount;
+    /** Per group: settled (every head judged or LOST, the worst grade given to all). */
+    private boolean[] linkDone = new boolean[0];
+    /** Per group: when a STREAM of it broke (judge ms) and the members still running must follow, NaN for none. */
+    private double[] linkBreakAt = new double[0];
+    private boolean linkBreaks;
+    private boolean linkCascading;
+    /** Per note: a judged member whose score waits for its group to settle (its effects have played already). */
+    private boolean[] linkWait = new boolean[0];
+    /** Per group: the worst head grade (Judgement ordinal) once settled, the grade every member is scored with. */
+    private byte[] linkWorst = new byte[0];
 
     // Per-note runtime state (indexed by Note.index()).
     private byte[] state = new byte[0];
@@ -292,6 +400,10 @@ public final class GameEngine {
     private int[] laneCursor = new int[0];
     private final Note[][] uniStream = new Note[Line.COUNT][];
     private final int[] uniCursor = new int[Line.COUNT];
+    private final Note[][] dragStream = new Note[Line.COUNT][];
+    private final int[] dragCursor = new int[Line.COUNT];
+    /** Per note: when a finger or key caught this DRAG before its time (judge ms), NaN while it is not caught. */
+    private float[] caughtMs = new float[0];
     /** Plain mines (no LANE MINEs) in chart order; valid up to {@link #mineCount}. */
     private Note[] mines = new Note[0];
     private int mineCount;
@@ -419,6 +531,7 @@ public final class GameEngine {
             resolvedMs = new float[n];
             holdOwner = new int[n];
             holdOffSince = new float[n];
+            caughtMs = new float[n];
             minePtrMask = new int[n];
             mineKeyMask = new int[n];
             mineContacts = new int[n];
@@ -436,6 +549,7 @@ public final class GameEngine {
         Arrays.fill(resolvedMs, 0, n, Float.NaN);
         Arrays.fill(holdOwner, 0, n, OWNER_NONE);
         Arrays.fill(holdOffSince, 0, n, Float.NaN);
+        Arrays.fill(caughtMs, 0, n, Float.NaN);
         Arrays.fill(minePtrMask, 0, n, 0);
         Arrays.fill(mineKeyMask, 0, n, 0);
         Arrays.fill(mineContacts, 0, n, 0);
@@ -443,9 +557,10 @@ public final class GameEngine {
 
         laneCount = chart.laneCount();
         int streams = Line.COUNT * laneCount;
-        if (laneStream.length < streams) {
-            laneStream = new Note[streams][];
-            laneCursor = new int[streams];
+        if (laneStream.length < streams + Line.COUNT) {
+            // after the lanes' streams, one per line for its keys on seas (in no lane)
+            laneStream = new Note[streams + Line.COUNT][];
+            laneCursor = new int[streams + Line.COUNT];
             guardFrom = new double[streams + Line.COUNT];
             guardTo = new double[streams + Line.COUNT];
         }
@@ -457,8 +572,12 @@ public final class GameEngine {
                 laneStream[l * laneCount + i] = chart.laneNotes(line, i);
                 laneCursor[l * laneCount + i] = 0;
             }
+            laneStream[streams + l] = chart.freeNotes(line);
+            laneCursor[streams + l] = 0;
             uniStream[l] = chart.universals(line);
             uniCursor[l] = 0;
+            dragStream[l] = chart.drags(line);
+            dragCursor[l] = 0;
         }
         Note[] allMines = chart.mines();
         int blockTotal = 0;
@@ -473,6 +592,8 @@ public final class GameEngine {
         }
         mineLo = 0;
         laneMineLo = 0;
+        linkTethers(n);
+        buildLinks(n);
         findShadows(n);
         int holds = Math.max(4, chart.count(NoteType.HOLD) + chart.tideStreamCount());
         if (active.length < holds) {
@@ -589,7 +710,7 @@ public final class GameEngine {
         for (int l = 0; l < Line.COUNT; l++) {
             Line line = Line.of(l);
             int m = sortCover(line, t);
-            int free = fingers(line, frameLowerY, frameUpperY);
+            int free = fingers(line, frameLayout, frameLowerY, frameUpperY);
             for (int r = 0; r < m; r++) holdOffSince[coverOrder[r]] = r < free ? Float.NaN : t;
         }
     }
@@ -612,7 +733,9 @@ public final class GameEngine {
         if (autoplay) autoJudge(t);
         resolvePointers();
         updateHolds(t);
+        if (!autoplay) updateDrags(t);
         if (!autoplay) sweep(t - SWEEP_SLACK_MS);
+        if (linkBreaks) cascadeLinks();
         updateMines(t);
         if (t >= finishAtMs()) finish(t);
     }
@@ -631,6 +754,9 @@ public final class GameEngine {
         frameLayout.update(beat, Field.x(LaneLayout.VIEW_LEFT), Field.x(LaneLayout.VIEW_RIGHT), Field.kx());
         frameLowerY = Field.y(je.lowerAt(beat));
         frameUpperY = Field.y(je.upperAt(beat));
+        slopes(je, beat, frameTan);
+        nodes(je, beat, frameLayout, frameNodes);
+        frameVj = chart.vJudgeAt(beat);
     }
 
     /** Line y and lanes at an input event's visual time, in the world (as {@link #frameGeometry}). */
@@ -641,6 +767,366 @@ public final class GameEngine {
         inputLayout.update(beat, Field.x(LaneLayout.VIEW_LEFT), Field.x(LaneLayout.VIEW_RIGHT), Field.kx());
         evLowerY = Field.y(je.lowerAt(beat));
         evUpperY = Field.y(je.upperAt(beat));
+        slopes(je, beat, evTan);
+        nodes(je, beat, inputLayout, evNodes);
+        evVj = chart.vJudgeAt(beat);
+    }
+
+    /**
+     * World slopes of the two lines at {@code beat} into {@code out}: tan of the chart's angle through the field's
+     * stretch (ky / kx), clamped short of vertical (±89°); 0 for a flat line.
+     */
+    private static void slopes(JudgementLine je, float beat, float[] out) {
+        for (int l = 0; l < Line.COUNT; l++) {
+            float deg = je.angleAt(Line.of(l), beat);
+            if (deg == 0f) {
+                out[l] = 0f;
+                continue;
+            }
+            deg = Math.max(-89f, Math.min(89f, deg));
+            out[l] = (float) Math.tan(Math.toRadians(deg)) * Field.ky() / Field.kx();
+        }
+    }
+
+    /** The two lines' nodes at {@code beat} in the world of {@code lay} (they ride its camera frame and lane scale). */
+    private static void nodes(JudgementLine je, float beat, LaneLayout lay, NodeLine[] out) {
+        float sx = je.laneScaleAt(beat) * Field.kx();
+        for (int l = 0; l < Line.COUNT; l++) {
+            out[l].update(je, Line.of(l), beat, lay.axis(), sx, Field.ky());
+            out[l].lanes(lay, Line.of(l), beat, Field.ky());
+        }
+    }
+
+    /**
+     * A line's nodes in the world at one beat (2026-12-11), with the body's two ends when no node is there: x, and the
+     * lift just left ({@code yl}) and just right ({@code yr}) of each, in world units (they differ where the line
+     * breaks). Reused every frame; allocation-free once grown.
+     */
+    static final class NodeLine {
+        /** Points, 0 for a straight line. */
+        int n;
+        float[] x = new float[8];
+        float[] yl = new float[8];
+        float[] yr = new float[8];
+
+        void update(JudgementLine je, Line line, float beat, float axis, float sx, float ky) {
+            java.util.List<JudgementLine.Node> ns = je.nodes(line);
+            int m = ns.size();
+            if (m == 0) {
+                n = 0;
+                return;
+            }
+            if (x.length < m + 2) {
+                x = new float[m + 2];
+                yl = new float[m + 2];
+                yr = new float[m + 2];
+            }
+            int c = 0;
+            if (ns.get(0).x > JudgementLine.BODY_LEFT) c = put(c, axis + (JudgementLine.BODY_LEFT - LaneLayout.TILE_CENTRE) * sx, 0f, 0f);
+            for (int i = 0; i < m; i++) {
+                JudgementLine.Node k = ns.get(i);
+                c = put(c, axis + (k.x - LaneLayout.TILE_CENTRE) * sx, k.yAt(beat) * ky, k.y2At(beat) * ky);
+            }
+            if (ns.get(m - 1).x < JudgementLine.BODY_RIGHT) {
+                c = put(c, axis + (JudgementLine.BODY_RIGHT - LaneLayout.TILE_CENTRE) * sx, 0f, 0f);
+            }
+            n = c;
+        }
+
+        /**
+         * Per-lane line heights (2026-12-11): when any lane lifts {@code line}, replaces the nodes with one flat
+         * stretch per lane at its lift (breaks at the lane edges, level outside the lanes).
+         */
+        void lanes(LaneLayout lay, Line line, float beat, float ky) {
+            int m = lay.count();
+            boolean any = false;
+            for (int i = 0; i < m && !any; i++) any = lay.lane(i).hasLift();
+            if (!any) return;
+            if (x.length < 2 * m) {
+                x = new float[2 * m];
+                yl = new float[2 * m];
+                yr = new float[2 * m];
+            }
+            int c = 0;
+            for (int i = 0; i < m; i++) {
+                if (!(lay.width(i) > 0f)) continue;
+                float d = lay.lane(i).liftAt(line, beat) * ky, l = lay.left(i);
+                if (c > 0 && Math.abs(x[c - 1] - l) < 0.5f) yr[c - 1] = d;
+                else c = put(c, l, 0f, d);
+                c = put(c, lay.right(i), d, 0f);
+            }
+            n = c;
+        }
+
+        private int put(int c, float px, float l, float r) {
+            x[c] = px;
+            yl[c] = l;
+            yr[c] = r;
+            return c + 1;
+        }
+
+        /** @return the lift at world x (the left part's exactly on a break; level past the body's ends). */
+        float offset(float wx) {
+            if (n == 0) return 0f;
+            if (wx <= x[0]) return yl[0];
+            for (int i = 0; i + 1 < n; i++) {
+                if (wx <= x[i + 1]) {
+                    float dx = x[i + 1] - x[i];
+                    return dx <= 0f ? yl[i + 1] : yr[i] + (yl[i + 1] - yr[i]) * (wx - x[i]) / dx;
+                }
+            }
+            return yr[n - 1];
+        }
+
+        /** @return the world slope of the stretch at world x; on a joined node, the mean of the two stretches. */
+        float slope(float wx) {
+            if (n < 2 || wx <= x[0] || wx >= x[n - 1]) return 0f;
+            for (int i = 0; i + 1 < n; i++) {
+                if (wx > x[i + 1]) continue;
+                float s = seg(i);
+                if (x[i + 1] - wx < 0.5f && i + 2 < n && yl[i + 1] == yr[i + 1]) s = 0.5f * (s + seg(i + 1));
+                return s;
+            }
+            return 0f;
+        }
+
+        private float seg(int i) {
+            float dx = x[i + 1] - x[i];
+            return dx <= 0f ? 0f : (yl[i + 1] - yr[i]) / dx;
+        }
+    }
+
+    /**
+     * Builds the tether chains (2026-12-10): the DRAGs of each tether id in time order (file order on a tie), each
+     * linked to the next. Load time; may allocate.
+     */
+    private void linkTethers(int n) {
+        if (tetherNext.length < n) {
+            tetherNext = new int[n];
+            tetherPrev = new int[n];
+            tetherChain = new int[n];
+        }
+        Arrays.fill(tetherNext, 0, n, -1);
+        Arrays.fill(tetherPrev, 0, n, -1);
+        Arrays.fill(tetherChain, 0, n, -1);
+        chainCount = 0;
+        java.util.List<Note> tethered = new java.util.ArrayList<>();
+        for (Note x : notes) if (Note.tetherable(x.type()) && x.tether() > 0) tethered.add(x);
+        if (tethered.isEmpty()) return;
+        tethered.sort((a, b) -> a.judgementMs() != b.judgementMs()
+            ? Double.compare(a.judgementMs(), b.judgementMs()) : Integer.compare(a.index(), b.index()));
+        java.util.Map<Integer, Integer> last = new java.util.HashMap<>();
+        java.util.Map<Integer, Integer> chainOf = new java.util.HashMap<>();
+        for (Note x : tethered) {
+            int i = x.index();
+            // a DROP, STREAM or TIDE only starts a chain; after its first note a chain holds DRAGs only
+            if (x.type() != NoteType.DRAG && (last.containsKey(x.tether()) || x.fake())) continue;
+            Integer prev = last.put(x.tether(), i);
+            Integer c = chainOf.get(x.tether());
+            if (c == null) {
+                c = chainCount++;
+                chainOf.put(x.tether(), c);
+            }
+            tetherChain[i] = c;
+            if (prev != null) {
+                tetherNext[prev] = i;
+                tetherPrev[i] = prev;
+            }
+        }
+        if (chainOwner.length < chainCount) {
+            chainOwner = new int[chainCount];
+            chainHead = new int[chainCount];
+        }
+        Arrays.fill(chainOwner, 0, chainCount, OWNER_NONE);
+        for (Note x : tethered) {
+            int i = x.index();
+            if (tetherChain[i] >= 0 && tetherPrev[i] < 0) chainHead[tetherChain[i]] = i;
+        }
+    }
+
+    /**
+     * The first note of a tether chain was hit (a DROP, STREAM or TIDE start, 2026-12-10): {@code pointer} owns the
+     * chain ({@link #PTR_KEY} for the keyboard). Autoplay and the engine own nothing.
+     */
+    private void tetherStart(int i, int pointer) {
+        if (chainCount == 0 || autoplay || pointer == PTR_ENGINE) return;
+        int c = tetherChain[i];
+        if (c >= 0 && tetherPrev[i] < 0) chainOwner[c] = pointer;
+    }
+
+    /**
+     * Builds the link groups (2026-12-10): the DROPs and STREAMs (not decorations) of each link id at each beat, when
+     * there are two or more. Load time; may allocate.
+     */
+    private void buildLinks(int n) {
+        if (linkOf.length < n) {
+            linkOf = new int[n];
+            linkWait = new boolean[n];
+        }
+        Arrays.fill(linkOf, 0, n, -1);
+        Arrays.fill(linkWait, 0, n, false);
+        linkCount = 0;
+        linkBreaks = false;
+        linkCascading = false;
+        java.util.Map<String, java.util.List<Integer>> groups = new java.util.LinkedHashMap<>();
+        for (Note x : notes) {
+            if (x.link() <= 0 || x.fake() || x.type() != NoteType.TAP && x.type() != NoteType.HOLD) continue;
+            groups.computeIfAbsent(x.link() + "|" + Float.floatToIntBits(x.judgement()),
+                k -> new java.util.ArrayList<>()).add(x.index());
+        }
+        int total = 0;
+        for (java.util.List<Integer> g : groups.values()) {
+            if (g.size() < 2) continue;
+            total += g.size();
+            linkCount++;
+        }
+        if (linkMember.length < total) linkMember = new int[total];
+        if (linkFrom.length < linkCount + 1) linkFrom = new int[linkCount + 1];
+        if (linkDone.length < linkCount) {
+            linkDone = new boolean[linkCount];
+            linkBreakAt = new double[linkCount];
+            linkWorst = new byte[linkCount];
+        }
+        Arrays.fill(linkDone, 0, linkCount, false);
+        Arrays.fill(linkBreakAt, 0, linkCount, Double.NaN);
+        int g = 0;
+        int k = 0;
+        for (java.util.List<Integer> m : groups.values()) {
+            if (m.size() < 2) continue;
+            linkFrom[g] = k;
+            for (int i : m) {
+                linkOf[i] = g;
+                linkMember[k++] = i;
+            }
+            g++;
+        }
+        linkFrom[linkCount] = k;
+    }
+
+    /** @return note i's link group (2026-12-10), −1 for none: notes of one group share the number. */
+    public int linkGroup(int i) {
+        return i >= 0 && i < notes.length ? linkOf[i] : -1;
+    }
+
+    /**
+     * Settles link group g at judge time t once no member is pending any more: the worst head grade of the group
+     * becomes the grade every member is scored with (2026-12-10). It is shown once, as one {@link GameEvent#JUDGE}
+     * with the Δt of the member that gave it (the largest |Δt| on a tie); each member's own effects played at its press
+     * ({@link GameEvent#FLAG_LINK}, 「打击特效各用各的」). A DROP or ended STREAM that waited is scored now; a STREAM
+     * still running is scored with it when it ends, or is cut off now (LOST, no text of its own) when the group is LOST.
+     * Members LOST on their own (missed, or a STREAM let go) were scored LOST already.
+     */
+    private void settleLink(int g, double t) {
+        if (linkDone[g]) return;
+        int worst = 0;
+        int by = -1;
+        for (int k = linkFrom[g]; k < linkFrom[g + 1]; k++) {
+            int m = linkMember[k];
+            if (state[m] == STATE_PENDING) return;
+            if (by < 0 || grade[m] > worst || grade[m] == worst && Math.abs(dt[m]) > Math.abs(dt[by])) {
+                worst = grade[m];
+                by = m;
+            }
+        }
+        linkDone[g] = true;
+        linkWorst[g] = (byte) worst;
+        Judgement w = Judgement.byOrdinal(worst);
+        boolean lost = w == Judgement.LOST;
+        Note bn = notes[by];
+        float bx = frameLayout.keyCentre(bn);
+        emit(GameEvent.JUDGE, w, lost ? 0f : dt[by], bx, noteY(bn, frameBeat, frameLayout, frameLowerY, frameUpperY),
+            bx, Float.NaN, bn.laneIndex(), bn.line(), by, linkFrom[g + 1] - linkFrom[g], PTR_ENGINE, t,
+            autoplay ? GameEvent.FLAG_AUTO : 0);
+        linkCascading = true; // members cut off with a LOST group show no text of their own
+        for (int k = linkFrom[g]; k < linkFrom[g + 1]; k++) {
+            int m = linkMember[k];
+            if (linkWait[m]) {
+                linkWait[m] = false;
+                keeper.record(w, lost ? 0f : dt[m]);
+            } else if (lost && state[m] == STATE_HOLDING) {
+                int s = activeSlot(m);
+                if (s >= 0) breakHold(s, m, Math.max(t, resolvedMs[m]));
+            }
+        }
+        linkCascading = false;
+    }
+
+    /**
+     * A STREAM of a link group was let go (LOST) earlier (2026-12-10: 「如果长条按住期间松手miss了，前面判定过的不受影响，
+     * 后面没结束的受影响」): every member still running breaks, at that moment. Run once per frame, never inside a pass
+     * over the running holds.
+     */
+    private void cascadeLinks() {
+        linkBreaks = false;
+        linkCascading = true;
+        for (int g = 0; g < linkCount; g++) {
+            double at = linkBreakAt[g];
+            if (Double.isNaN(at)) continue;
+            linkBreakAt[g] = Double.NaN;
+            for (int k = linkFrom[g]; k < linkFrom[g + 1]; k++) {
+                int m = linkMember[k];
+                if (state[m] != STATE_HOLDING) continue;
+                int s = activeSlot(m);
+                if (s >= 0) breakHold(s, m, Math.max(at, resolvedMs[m]));
+            }
+        }
+        linkCascading = false;
+    }
+
+    /** @return the next DRAG on note i's tether (2026-12-10), or −1 (the last of its chain, or on no tether). */
+    public int tetherNext(int i) {
+        return i >= 0 && i < notes.length ? tetherNext[i] : -1;
+    }
+
+    /**
+     * Tether rule (2026-12-10, revised the same day): may {@code pointer} ({@link #PTR_KEY} for any key) take tethered
+     * DRAG i now? Anyone may when its chain has no owner; otherwise only the owner. A different pointer reaching it
+     * while the owner does not is a change of hands: the DRAG is LOST at once and the chain loses its owner, so the
+     * next DRAG goes to whoever takes it.
+     *
+     * @return true when the pointer takes it (judge or catch it); false when it may not (and the DRAG may now be LOST)
+     */
+    private boolean tetherTakes(int i, int pointer, LaneLayout lay, float dragX) {
+        int c = tetherChain[i];
+        if (c < 0 || autoplay || pointer == PTR_ENGINE) return true;
+        int owner = chainOwner[c];
+        if (owner == OWNER_NONE || owner == pointer) {
+            chainOwner[c] = pointer;
+            return true;
+        }
+        // the owner is on it too (another finger only passed by): the owner takes it
+        if (ownerReaches(owner, notes[i], dragX, lay)) return true;
+        loseNote(i);
+        chainOwner[c] = OWNER_NONE;
+        return false;
+    }
+
+    /**
+     * The owner of tether chains lifted (2026-12-10): in each chain it owns, the next DRAG not yet caught is LOST at
+     * once (the chain broke there) and the chain loses its owner; the DRAGs after that go to whoever takes them. A lift
+     * during a pause only lets the chain go, as it never breaks a hold.
+     *
+     * @param pointer the pointer, or {@link #PTR_KEY} when the last gameplay key went up
+     */
+    private void tetherLift(int pointer, boolean judging) {
+        for (int c = 0; c < chainCount; c++) {
+            if (chainOwner[c] != pointer) continue;
+            chainOwner[c] = OWNER_NONE;
+            if (judging) breakChain(c);
+        }
+    }
+
+    /** Loses the first pending, uncaught DRAG of chain c (the one the lifted owner should have taken next). */
+    private void breakChain(int c) {
+        for (int i = chainHead[c]; i >= 0; i = tetherNext[i]) {
+            if (state[i] != STATE_PENDING || !Float.isNaN(caughtMs[i])) continue;
+            // a chain not yet started (its first DRAG still ahead) is not broken by a lift
+            if (tetherPrev[i] < 0 || state[tetherPrev[i]] == STATE_PENDING && Float.isNaN(caughtMs[tetherPrev[i]])) {
+                return;
+            }
+            loseNote(i);
+            return;
+        }
     }
 
     private double eventJudgeMs(long nanos) {
@@ -648,7 +1134,7 @@ public final class GameEngine {
     }
 
     private void autoJudge(double t) {
-        for (int k = 0; k < Line.COUNT * laneCount; k++) {
+        for (int k = 0; k < Line.COUNT * laneCount + Line.COUNT; k++) { // the lanes' streams, then the seas'
             Note[] arr = laneStream[k];
             int c = laneCursor[k];
             while (c < arr.length) {
@@ -656,8 +1142,8 @@ public final class GameEngine {
                 int i = n.index();
                 if (state[i] == STATE_PENDING) {
                     if (n.judgementMs() > t) break;
-                    float x = frameLayout.centre(n.laneIndex());
-                    float y = lineY(n.line(), frameLowerY, frameUpperY);
+                    float x = frameLayout.keyCentre(n);
+                    float y = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
                     judgeLaneNote(i, Judgement.RESONANCE, 0f, n.judgementMs(), OWNER_AUTO, PTR_ENGINE, x, y, x, y,
                         GameEvent.FLAG_AUTO);
                 }
@@ -681,6 +1167,22 @@ public final class GameEngine {
             }
             uniCursor[l] = c;
         }
+        for (int l = 0; l < Line.COUNT; l++) {
+            Note[] arr = dragStream[l];
+            int c = dragCursor[l];
+            while (c < arr.length) {
+                Note n = arr[c];
+                int i = n.index();
+                if (state[i] == STATE_PENDING) {
+                    if (n.judgementMs() > t) break;
+                    float x = frameLayout.keyCentre(n);
+                    float y = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+                    judgeDrag(i, n.judgementMs(), PTR_ENGINE, frameLayout, x, y, x, y, GameEvent.FLAG_AUTO);
+                }
+                c++;
+            }
+            dragCursor[l] = c;
+        }
     }
 
     private void resolvePointers() {
@@ -690,9 +1192,8 @@ public final class GameEngine {
                 pLine[p] = -1;
                 continue;
             }
-            int line = zoneLine(pY[p], frameLowerY, frameUpperY);
-            pLine[p] = line;
-            pLane[p] = line >= 0 ? frameLayout.indexAtX(pX[p]) : -1;
+            pLine[p] = nearLine(pY[p], frameLowerY, frameUpperY);
+            pLane[p] = frameLayout.indexAtX(pX[p]);
         }
     }
 
@@ -707,7 +1208,7 @@ public final class GameEngine {
             } else if (o == OWNER_COVER) {
                 continue;
             } else if (o >= 0) {
-                on = pDown[o] && !pVeiled[o] && onHold(n, pX[o], pY[o], frameLayout, frameLowerY, frameUpperY);
+                on = pDown[o] && !pVeiled[o] && onHold(n, pX[o], pY[o], frameLayout);
             } else if (o <= OWNER_KEY_BASE) {
                 on = kDown[OWNER_KEY_BASE - o];
             } else {
@@ -715,7 +1216,7 @@ public final class GameEngine {
             }
             stepHold(k, i, on, t);
         }
-        stepCoverage(t, frameLowerY, frameUpperY);
+        stepCoverage(t, frameLayout, frameLowerY, frameUpperY);
     }
 
     /**
@@ -736,7 +1237,7 @@ public final class GameEngine {
     private boolean regrabByPointers(int i, Note n) {
         for (int p = 0; p < MAX_POINTERS; p++) {
             if (pDown[p] && !pVeiled[p] && pHold[p] < 0
-                && onHold(n, pX[p], pY[p], frameLayout, frameLowerY, frameUpperY)) {
+                && onHold(n, pX[p], pY[p], frameLayout)) {
                 attachHold(i, p, true);
                 return true;
             }
@@ -784,12 +1285,12 @@ public final class GameEngine {
      * fingers go to the streams in {@link #sortCover} order, one each; a stream that finishes in
      * this pass (its end reached, or an earlier lapse ran out) passes its finger on to the next.
      */
-    private void stepCoverage(double t, float lowerY, float upperY) {
+    private void stepCoverage(double t, LaneLayout lay, float lowerY, float upperY) {
         for (int l = 0; l < Line.COUNT; l++) {
             Line line = Line.of(l);
             int m = sortCover(line, t);
             if (m == 0) continue;
-            int free = fingers(line, lowerY, upperY);
+            int free = fingers(line, lay, lowerY, upperY);
             for (int r = 0; r < m; r++) {
                 int i = coverOrder[r];
                 boolean on = free > 0;
@@ -834,15 +1335,14 @@ public final class GameEngine {
     }
 
     /**
-     * @return how many fingers {@code line} has (ARCHITECTURE §19): down pointers inside its zone
-     *         at any x (whatever else they hold, but not one that went down inside a veil) plus keys
+     * @return how many fingers {@code line} has (ARCHITECTURE §19): down pointers anywhere (whole columns;
+     *         whatever else they hold, but not one that went down inside a veil) plus keys
      *         of its row down (Space counts for the lower line)
      */
-    private int fingers(Line line, float lowerY, float upperY) {
-        float ly = lineY(line, lowerY, upperY);
+    private int fingers(Line line, LaneLayout lay, float lowerY, float upperY) {
         int count = 0;
         for (int p = 0; p < MAX_POINTERS; p++) {
-            if (pDown[p] && !pVeiled[p] && Math.abs(pY[p] - ly) <= Field.zoneHalf()) count++;
+            if (pDown[p] && !pVeiled[p] && inLineZone(line, pX[p], pY[p], lay, lowerY, upperY)) count++;
         }
         for (int s = 0; s < GameKeys.SLOTS; s++) {
             if (kDown[s] && GameKeys.line(s) == line) count++;
@@ -851,7 +1351,7 @@ public final class GameEngine {
     }
 
     private void sweep(double sweepT) {
-        for (int k = 0; k < Line.COUNT * laneCount; k++) {
+        for (int k = 0; k < Line.COUNT * laneCount + Line.COUNT; k++) { // the lanes' streams, then the seas'
             Note[] arr = laneStream[k];
             int c = laneCursor[k];
             while (c < arr.length) {
@@ -894,6 +1394,20 @@ public final class GameEngine {
                 break;
             }
             uniCursor[l] = c;
+        }
+        for (int l = 0; l < Line.COUNT; l++) {
+            Note[] arr = dragStream[l];
+            int c = dragCursor[l];
+            while (c < arr.length) {
+                Note n = arr[c];
+                int i = n.index();
+                if (state[i] == STATE_PENDING) {
+                    if (n.judgementMs() + lateWin[i] >= sweepT) break;
+                    loseNote(i);
+                }
+                c++;
+            }
+            dragCursor[l] = c;
         }
     }
 
@@ -969,19 +1483,14 @@ public final class GameEngine {
         }
         double t = eventJudgeMs(nanos);
         eventGeometry(t);
-        if (!autoplay) stepCoverage(t, evLowerY, evUpperY);
+        if (!autoplay) stepCoverage(t, inputLayout, evLowerY, evUpperY);
         pVeiled[pointer] = Veils.containsAny(veils, x, y, evBeat);
         if (pVeiled[pointer]) return INPUT_VEILED;
-        boolean inLower = Math.abs(y - evLowerY) <= Field.zoneHalf();
-        boolean inUpper = Math.abs(y - evUpperY) <= Field.zoneHalf();
+        // whole columns: both lines take the touch at any height; it judges one note (the closer line on a tie)
         int own = inputLayout.indexAtX(x);
-        int zone = zoneLine(y, evLowerY, evUpperY);
+        int zone = nearLine(y, evLowerY, evUpperY);
         lastInputLane = own;
-        lastInputLine = zone >= 0 ? Line.of(zone) : null;
-        if (!inLower && !inUpper) {
-            emitEmpty(x, y, own, -1, pointer, t, 0);
-            return INPUT_STRAY;
-        }
+        lastInputLine = Line.of(zone);
         if (autoplay) {
             emitEmpty(x, zone == Line.UPPER.ordinal() ? evUpperY : evLowerY, own, zone, pointer, t,
                 GameEvent.FLAG_AUTO);
@@ -990,6 +1499,7 @@ public final class GameEngine {
         int minesBefore = mineEvents;
         checkMinesAt(t, x, y, pointer, true);
         lastInputMine = mineEvents != minesBefore;
+        int caught = catchDragsAt(t, pointer, -1, x, y);
         if (regrabAt(pointer, x, y, t)) return INPUT_REGRAB;
 
         int nb = neighbourLane(own, x);
@@ -997,46 +1507,32 @@ public final class GameEngine {
         for (int l = 0; l < Line.COUNT; l++) {
             float ly = l == 0 ? evLowerY : evUpperY;
             float dist = Math.abs(y - ly);
-            if (dist > Field.zoneHalf()) continue;
-            int c = own >= 0 ? laneCandidate(l, own, t) : -1;
-            if (c >= 0) {
+            int c = own >= 0 ? zoned(laneCandidate(l, own, t), x, y) : -1;
+            int f = freeCandidate(l, x, y, t, FREE_REACH); // a key on a sea whose column holds the touch
+            if (c >= 0 || f >= 0) {
                 consider(c, KIND_OWN, own, dist, t);
-            } else if (nb >= 0) {
-                c = laneCandidate(l, nb, t);
-                consider(c, KIND_NEIGHBOUR, nb, dist, t);
+                consider(f, KIND_OWN, own, dist, t);
+            } else {
+                if (nb >= 0) {
+                    c = zoned(laneCandidate(l, nb, t), x, y);
+                    consider(c, KIND_NEIGHBOUR, nb, dist, t);
+                }
+                f = freeCandidate(l, x, y, t, NEIGHBOUR_REACH); // as far as a tap reaches into a neighbour lane
+                consider(f, KIND_NEIGHBOUR, own, dist, t);
             }
-            consider(universalCandidate(l, t, c >= 0), KIND_UNIVERSAL, -1, dist, t);
+            // a TIDE takes the touch only inside its line's zone under 无垂判 (2026-12-10)
+            if (inLineZone(Line.of(l), x, y, inputLayout, evLowerY, evUpperY)) {
+                consider(universalCandidate(l, t, c >= 0 || f >= 0), KIND_UNIVERSAL, -1, dist, t);
+            }
         }
         if (bestNote < 0) {
+            // a press that only judged a DRAG has its HIT already; one that caught a DRAG early is still a bare touch
+            if (caught == CATCH_JUDGED) return INPUT_JUDGED;
             emitEmpty(x, zone == Line.UPPER.ordinal() ? evUpperY : evLowerY, own, zone, pointer, t, 0);
             return INPUT_EMPTY;
         }
         judgeBest(pointer, pointer, x, y, t, bestKind == KIND_NEIGHBOUR ? GameEvent.FLAG_NEIGHBOUR : 0);
-        if (inLower && inUpper) judgeOtherLine(pointer, x, y, t, own);
         return INPUT_JUDGED;
-    }
-
-    /**
-     * Overlapping zones (Kelvin 10-12): a touch inside both zones also judges the other line's note in
-     * the same lane, and that line's TIDE group, when they share the judged note's beat exactly, with
-     * the same grade and Δt. A sky + ground sync pair then takes one tap. A second hold follows the
-     * same pointer through its owner; the pointer keeps the first one.
-     */
-    private void judgeOtherLine(int pointer, float x, float y, double t, int own) {
-        Note n = notes[bestNote];
-        int other = 1 - n.line().ordinal();
-        float d = (float) (t - n.judgementMs());
-        Judgement j = lastJudgement;
-        float ly = other == Line.UPPER.ordinal() ? evUpperY : evLowerY;
-        int lane = n.type() == NoteType.UNIVERSAL ? own : bestLane;
-        int c = pendingLaneAt(other, lane, n.judgement());
-        if (c >= 0) {
-            int keep = pHold[pointer];
-            judgeLaneNote(c, j, d, t, pointer, pointer, inputLayout.centre(lane), ly, x, y, GameEvent.FLAG_JOINT);
-            if (keep >= 0) pHold[pointer] = keep;
-        }
-        int g = pendingTideAt(other, n.judgement());
-        if (g >= 0) judgeGroup(notes[g], j, d, t, pointer, x, ly, x, y, GameEvent.FLAG_JOINT);
     }
 
     /** @return true when some lane of {@code line} has a pending tap / hold at exactly {@code beat} */
@@ -1074,14 +1570,15 @@ public final class GameEngine {
         double t = eventJudgeMs(nanos);
         eventGeometry(t);
         checkMinesAt(t, x, y, pointer, false);
+        catchDragsAt(t, pointer, -1, x, y);
         int h = pHold[pointer];
         if (h >= 0) {
             int k = activeSlot(h);
-            if (k >= 0) stepHold(k, h, onHold(notes[h], x, y, inputLayout, evLowerY, evUpperY), t);
+            if (k >= 0) stepHold(k, h, onHold(notes[h], x, y, inputLayout), t);
         } else {
             regrabAt(pointer, x, y, t);
         }
-        stepCoverage(t, evLowerY, evUpperY);
+        stepCoverage(t, inputLayout, evLowerY, evUpperY);
     }
 
     /**
@@ -1115,9 +1612,8 @@ public final class GameEngine {
             if (checkMines) checkMinesAt(t, pX[pointer], pY[pointer], pointer, false);
             if (h >= 0) {
                 int k = activeSlot(h);
-                if (k >= 0 && !stepHold(k, h, onHold(notes[h], pX[pointer], pY[pointer], inputLayout,
-                    evLowerY, evUpperY), t)) {
-                    // A finger that already left the zone or lane and lifts without coming back let
+                if (k >= 0 && !stepHold(k, h, onHold(notes[h], pX[pointer], pY[pointer], inputLayout), t)) {
+                    // A finger that already left the lane and lifts without coming back let
                     // go when it left, so lifting is judged exactly like keeping it down (ARCH §10).
                     float off = holdOffSince[h];
                     releaseHold(k, h, Float.isNaN(off) ? t : Math.min(t, off));
@@ -1130,7 +1626,8 @@ public final class GameEngine {
         pVeiled[pointer] = false;
         pHold[pointer] = -1;
         forgetLaneMinePointer(pointer);
-        if (judging) stepCoverage(t, evLowerY, evUpperY);
+        if (chainCount > 0) tetherLift(pointer, judging);
+        if (judging) stepCoverage(t, inputLayout, evLowerY, evUpperY);
     }
 
     /**
@@ -1160,8 +1657,9 @@ public final class GameEngine {
             emitEmpty(x, ly, lane, line.ordinal(), PTR_KEY, t, GameEvent.FLAG_KEYBOARD | GameEvent.FLAG_AUTO);
             return INPUT_EMPTY;
         }
-        stepCoverage(t, evLowerY, evUpperY);
+        stepCoverage(t, inputLayout, evLowerY, evUpperY);
         checkKeyMines(s, t, true);
+        int caught = catchDragsAt(t, PTR_KEY, s, x, Float.NaN);
         // Re-grab a hold of this key's lane detached by a pause.
         if (lane >= 0) {
             for (int k = 0; k < activeCount; k++) {
@@ -1179,8 +1677,13 @@ public final class GameEngine {
         int l = line.ordinal();
         int c = lane >= 0 && s != GameKeys.SPACE ? laneCandidate(l, lane, t) : -1;
         consider(c, KIND_OWN, lane, 0f, t);
-        consider(universalCandidate(l, t, c >= 0), KIND_UNIVERSAL, -1, 0f, t);
+        // a lane key also takes a key on a sea of its line that a finger on its lane's centre would
+        boolean laneKey = lane >= 0 && s != GameKeys.SPACE && inputLayout.active(lane);
+        int f = laneKey ? freeCandidate(l, x, Float.NaN, t, NEIGHBOUR_REACH) : -1;
+        consider(f, KIND_OWN, lane, 0f, t);
+        consider(universalCandidate(l, t, c >= 0 || f >= 0), KIND_UNIVERSAL, -1, 0f, t);
         if (bestNote < 0) {
+            if (caught == CATCH_JUDGED) return INPUT_JUDGED;
             emitEmpty(x, ly, lane, l, PTR_KEY, t, GameEvent.FLAG_KEYBOARD);
             return INPUT_EMPTY;
         }
@@ -1209,7 +1712,12 @@ public final class GameEngine {
         kDown[s] = false;
         kHold[s] = -1;
         forgetLaneMineKey(s);
-        if (judging) stepCoverage(t, evLowerY, evUpperY);
+        if (chainCount > 0) { // the keyboard is one hand: its tether goes when its last key is up
+            boolean any = false;
+            for (int k = 0; k < GameKeys.SLOTS && !any; k++) any = kDown[k];
+            if (!any) tetherLift(PTR_KEY, judging);
+        }
+        if (judging) stepCoverage(t, inputLayout, evLowerY, evUpperY);
     }
 
     // ------------------------------------------------------------------ candidates
@@ -1233,6 +1741,35 @@ public final class GameEngine {
     }
 
     /**
+     * Earliest pending tap / hold head of {@code line} placed by its own x, on a sea or between two lanes
+     * ({@link Note#byX()}), whose judge window
+     * holds t and whose column across its TIDE a touch at (x, y) (input geometry; y NaN: a key, x alone) reaches
+     * within {@code reach} of its width ({@link #seaGap}); on a tie the nearest. −1 for none.
+     */
+    private int freeCandidate(int line, float x, float y, double t, float reach) {
+        int k = Line.COUNT * laneCount + line;
+        Note[] arr = laneStream[k];
+        int best = -1;
+        double bestTime = 0.0;
+        float bestGap = 0f;
+        for (int c = laneCursor[k]; c < arr.length; c++) {
+            Note n = arr[c];
+            double T = n.judgementMs();
+            if (T - TIER2_MS > t || best >= 0 && T > bestTime) break;
+            int i = n.index();
+            float gap = seaGap(n, x, y, inputLayout);
+            if (state[i] != STATE_PENDING || !inWindow(i, t) || gap > reach) continue;
+            if (!inZone(n, x, y, inputLayout)) continue; // 无垂判: only near its line or its TIDE
+            if (best < 0 || gap < bestGap) {
+                best = i;
+                bestTime = T;
+                bestGap = gap;
+            }
+        }
+        return best;
+    }
+
+    /**
      * Earliest pending TIDE note of {@code line} with |dt| ≤ TIER2, or −1. With {@code laneNote} (the input also
      * has a tap / STREAM head of this line to judge), a TIDE whose exact beat still has a pending tap / STREAM head
      * on this line is skipped: it waits to be judged together with that note (ARCHITECTURE §20), so it never takes
@@ -1249,6 +1786,11 @@ public final class GameEngine {
             return n.index();
         }
         return -1;
+    }
+
+    /** @return lane candidate i when a touch at (x, y) counts for it ({@link #inZone}, 无垂判), else −1 */
+    private int zoned(int i, float x, float y) {
+        return i >= 0 && inZone(notes[i], x, y, inputLayout) ? i : -1;
     }
 
     private void clearBest() {
@@ -1292,7 +1834,7 @@ public final class GameEngine {
         Judgement j = Judgement.ofDelta(Math.abs(d));
         if (j == null) j = Judgement.ECHO; // |dt| ≤ TIER2 by construction; float rounding guard
         lastJudgement = j;
-        float ly = n.isUpper() ? evUpperY : evLowerY;
+        float ly = noteY(n, evBeat, inputLayout, evLowerY, evUpperY);
         if (n.type() == NoteType.UNIVERSAL) {
             lastInputLane = -1;
             lastInputLine = n.line();
@@ -1300,7 +1842,7 @@ public final class GameEngine {
         } else {
             lastInputLane = bestLane;
             lastInputLine = n.line();
-            float cx = inputLayout.centre(n.laneIndex());
+            float cx = inputLayout.keyCentre(n);
             judgeLaneNote(n.index(), j, d, t, owner, pointer, cx, ly, x, y, flags);
             // Joint judging (ARCHITECTURE §20): the TIDE group of this line at exactly this beat
             // is judged by the same tap or key, with the same grade and Δt.
@@ -1342,13 +1884,20 @@ public final class GameEngine {
                 if (owner <= OWNER_KEY_BASE) kHold[OWNER_KEY_BASE - owner] = i;
             }
             holdOffSince[i] = Float.NaN;
-            emit(GameEvent.HOLD_START, j, d, x, y, touchX, touchY, n.laneIndex(), n.line(), i, 1, pointer, t, flags);
+            emit(GameEvent.HOLD_START, j, d, x, y, touchX, touchY, n.laneIndex(), n.line(), i, 1, pointer, t,
+                flags | (linkOf[i] >= 0 ? GameEvent.FLAG_LINK : 0));
             if (t >= n.endMs()) completeHold(activeCount - 1, i, t);
         } else {
             state[i] = STATE_HIT;
-            keeper.record(j, d);
-            emit(GameEvent.HIT, j, d, x, y, touchX, touchY, n.laneIndex(), n.line(), i, 1, pointer, t, flags);
+            int g = linkOf[i];
+            // a DROP of a link group plays its own effects now; it is scored with its group's worst grade once settled
+            if (g >= 0) linkWait[i] = true;
+            else keeper.record(j, d);
+            emit(GameEvent.HIT, j, d, x, y, touchX, touchY, n.laneIndex(), n.line(), i, 1, pointer, t,
+                flags | (g >= 0 ? GameEvent.FLAG_LINK : 0));
         }
+        tetherStart(i, pointer);
+        if (linkOf[i] >= 0) settleLink(linkOf[i], t);
     }
 
     /**
@@ -1382,6 +1931,7 @@ public final class GameEngine {
                 state[i] = STATE_HIT;
                 keeper.record(j, d);
             }
+            tetherStart(i, pointer);
             count++;
         }
         emit(GameEvent.HIT, j, d, x, y, touchX, touchY, -1, n.line(), arr[from].index(), count, pointer, t,
@@ -1447,7 +1997,7 @@ public final class GameEngine {
         if (regrab) {
             Note n = notes[i];
             float x = frameLayout.centre(n.laneIndex());
-            float y = lineY(n.line(), frameLowerY, frameUpperY);
+            float y = lineYAt(n.line(), x, frameLayout, frameLowerY, frameUpperY);
             emitHold(GameEvent.HOLD_START, i, x, y, ownerPointer(owner), frameJudgeMs,
                 GameEvent.FLAG_REGRAB | ownerFlags(owner));
         }
@@ -1458,11 +2008,11 @@ public final class GameEngine {
             int i = active[k];
             if (holdOwner[i] != OWNER_DETACHED) continue;
             Note n = notes[i];
-            if (!onHold(n, x, y, inputLayout, evLowerY, evUpperY)) continue;
+            if (!onHold(n, x, y, inputLayout)) continue;
             holdOwner[i] = pointer;
             pHold[pointer] = i;
             holdOffSince[i] = Float.NaN;
-            emitHold(GameEvent.HOLD_START, i, inputLayout.centre(n.laneIndex()), lineY(n.line(), evLowerY, evUpperY),
+            emitHold(GameEvent.HOLD_START, i, inputLayout.keyCentre(n), noteY(n, evBeat, inputLayout, evLowerY, evUpperY),
                 pointer, t, GameEvent.FLAG_REGRAB);
             return true;
         }
@@ -1500,8 +2050,16 @@ public final class GameEngine {
         int o = holdOwner[i];
         releaseOwner(i);
         removeActive(k);
-        keeper.record(j, dt[i]);
-        emit(GameEvent.HOLD_END, j, dt[i], holdX(n), lineY(n.line(), frameLowerY, frameUpperY),
+        int g = linkOf[i];
+        if (g < 0) {
+            keeper.record(j, dt[i]);
+        } else if (!linkDone[g]) {
+            linkWait[i] = true; // scored when its link group settles
+        } else { // scored with its group's worst head grade; its effects keep its own
+            Judgement w = Judgement.byOrdinal(linkWorst[g]);
+            keeper.record(w, w == Judgement.LOST ? 0f : dt[i]);
+        }
+        emit(GameEvent.HOLD_END, j, dt[i], holdX(n), noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY),
             ownerX(o), ownerY(o), n.laneIndex(), n.line(), i, 1, ownerPointer(o), at,
             GameEvent.FLAG_COMPLETED | ownerFlags(o) | holdFlags(n));
     }
@@ -1515,14 +2073,19 @@ public final class GameEngine {
         removeActive(k);
         keeper.record(Judgement.LOST, 0f);
         emit(GameEvent.HOLD_END, Judgement.LOST, dt[i], holdX(n),
-            lineY(n.line(), frameLowerY, frameUpperY), ownerX(o), ownerY(o), n.laneIndex(), n.line(), i, 1,
-            ownerPointer(o), at, ownerFlags(o) | holdFlags(n));
+            noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY), ownerX(o), ownerY(o), n.laneIndex(), n.line(), i, 1,
+            ownerPointer(o), at, ownerFlags(o) | holdFlags(n) | (linkCascading ? GameEvent.FLAG_LINK : 0));
+        int g = linkOf[i];
+        if (g >= 0 && !linkCascading) { // the members of its link group still running follow (cascadeLinks)
+            if (Double.isNaN(linkBreakAt[g]) || at < linkBreakAt[g]) linkBreakAt[g] = at;
+            linkBreaks = true;
+        }
     }
 
     /** Feedback x of a hold's events: its lane centre, or the window centre for a TIDE STREAM. */
     private float holdX(Note n) {
         int lane = n.laneIndex();
-        return lane >= 0 ? frameLayout.centre(lane) : (frameLayout.windowLeft() + frameLayout.windowRight()) * 0.5f;
+        return lane >= 0 ? frameLayout.keyCentre(n) : (frameLayout.windowLeft() + frameLayout.windowRight()) * 0.5f;
     }
 
     /** Event flags that mark a TIDE STREAM's events. */
@@ -1557,9 +2120,11 @@ public final class GameEngine {
         return o <= OWNER_KEY_BASE ? GameEvent.FLAG_KEYBOARD : 0;
     }
 
-    /** True when (x, y) keeps hold n: inside its line's zone and within ±1 (active) lane of it. */
-    private static boolean onHold(Note n, float x, float y, LaneLayout lay, float lowerY, float upperY) {
-        if (Math.abs(y - lineY(n.line(), lowerY, upperY)) > Field.zoneHalf()) return false;
+    /** True when a finger at (x, y) keeps hold n (at any height, whole columns): within ±1 (active) lane of it. */
+    private boolean onHold(Note n, float x, float y, LaneLayout lay) {
+        // a hold on a sea or between two lanes: as far to each side of its column (across its TIDE) as a lane hold's
+        // neighbour lanes reach
+        if (n.byX()) return seaGap(n, x, y, lay) <= 1.5f;
         int lane = n.laneIndex();
         float w = lay.width(lane);
         int a = prevActive(lay, lane);
@@ -1596,8 +2161,10 @@ public final class GameEngine {
                 int mi = m.index();
                 shadowFrom[mi] = at;
                 int l = m.line().ordinal();
-                // a TIDE MINE covers its whole line: the taps / STREAM heads of every lane, then its TIDEs
-                for (int r = tide ? 0 : lane, last = tide ? laneCount : lane; r <= last; r++) {
+                // a TIDE MINE covers its whole line: the taps / STREAM heads of every lane, then its TIDEs; a mine
+                // between two lanes, both of them
+                int to = m.laneFrac() > 0f && lane + 1 < laneCount ? lane + 1 : lane;
+                for (int r = tide ? 0 : lane, last = tide ? laneCount : to; r <= last; r++) {
                     Note[] arr = r < laneCount ? laneStream[l * laneCount + r] : uniStream[l];
                     for (Note u : arr) {
                         double T = u.judgementMs();
@@ -1627,12 +2194,34 @@ public final class GameEngine {
                 }
             }
         }
+        // a key bound to a red TIDE is judged strictly: no ECHO (Kelvin 2026-11-28)
+        for (int i = 0; i < n; i++) if (notes[i].strict()) noEcho[i] = true;
+        // a LANE MINE judges its lane's DRAGs strictly over its span too, as its taps and STREAM heads above
+        // (Kelvin 2026-12-11: 「改成强制严判那个区间的所有按键」)
+        for (int k = 0; k < laneMineCount; k++) {
+            Note m = laneMineArr[k];
+            int lane = m.laneIndex();
+            if (m.isTideMine() || lane < 0 || lane >= laneCount) continue;
+            int to = m.laneFrac() > 0f && lane + 1 < laneCount ? lane + 1 : lane;
+            double lo = m.judgementMs() - LANE_MINE_LEAD_MS;
+            double hi = m.endMs();
+            for (Note d : dragStream[m.line().ordinal()]) {
+                double T = d.judgementMs();
+                if (T + TIER1_MS < lo) continue;
+                if (T - TIER1_MS >= hi) break;
+                if (!d.free() && d.laneIndex() >= lane && d.laneIndex() <= to) noEcho[d.index()] = true;
+            }
+        }
         for (int i = 0; i < n; i++) lateWin[i] = windowEnd(i);
     }
 
-    /** How long after its time note i can still be judged: TIER2, less where MINE windows cover its late ECHO. */
+    /**
+     * How long after its time note i can still be judged: TIER2, less where MINE windows cover its late ECHO; TIER1 for
+     * a note without ECHO. A DRAG: TIER2 (its ECHO window is RESONANCE too, Kelvin 2026-12-03), TIER1 without ECHO.
+     */
     private float windowEnd(int i) {
         if (noEcho[i]) return TIER1_MS;
+        if (notes[i].type() == NoteType.DRAG) return TIER2_MS;
         double T = notes[i].judgementMs();
         double e = T + TIER2_MS;
         for (boolean moved = true; moved && e > T + TIER1_MS; ) {
@@ -1678,6 +2267,8 @@ public final class GameEngine {
             int lane = m.laneIndex();
             if (lane < 0 || lane >= laneCount) return false;
             s = m.line().ordinal() * laneCount + lane;
+            // between two lanes: the next lane's guard too
+            if (m.laneFrac() > 0f && lane + 1 < laneCount && t >= guardFrom[s + 1] && t <= guardTo[s + 1]) return true;
         }
         return t >= guardFrom[s] && t <= guardTo[s];
     }
@@ -1687,6 +2278,7 @@ public final class GameEngine {
      * LANE MINEs asleep until t + RESONANCE_GUARD_MS; a guard still running is extended.
      */
     private void guardLane(Note n, double t) {
+        if (n.free()) return; // strict because of its red TIDE, not because a LANE MINE gives way to it
         int lane = n.laneIndex();
         if (lane >= 0 && lane < laneCount) guard(n.line().ordinal() * laneCount + lane, t);
         guard(Line.COUNT * laneCount + n.line().ordinal(), t); // and its line's TIDE STREAM MINEs
@@ -1708,11 +2300,11 @@ public final class GameEngine {
 
     // ------------------------------------------------------------------ mines
 
-    private static boolean onMine(Note m, float x, float y, LaneLayout lay, float lowerY, float upperY) {
-        if (Math.abs(y - lineY(m.line(), lowerY, upperY)) > Field.zoneHalf()) return false;
+    private boolean onMine(Note m, float x, float y, LaneLayout lay, float lowerY, float upperY) {
+        if (Math.abs(y - lineYAt(m.line(), m.isTideMine() ? x : lay.keyCentre(m), lay, lowerY, upperY)) > Field.zoneHalf()) return false;
         if (m.isTideMine()) return true; // anywhere in its line's zone, as a TIDE
-        int lane = m.laneIndex();
-        return Math.abs(x - lay.centre(lane)) <= MINE_BOX * 0.5f * lay.width(lane);
+        // its own spot: its lane's centre, or between two lanes (Kelvin 2026-12-04), as a key there
+        return Math.abs(x - lay.keyCentre(m)) <= MINE_BOX * 0.5f * lay.keyWidth(m);
     }
 
     /** Mines under a pointer event at t: MINEs only on a press (touch-down), LANE MINEs on every event. */
@@ -1746,7 +2338,7 @@ public final class GameEngine {
             if (T - MINE_WINDOW_MS > t) break;
             int i = m.index();
             if (state[i] != STATE_PENDING || t > T + MINE_WINDOW_MS) continue;
-            if ((m.isTideMine() || m.laneIndex() == lane) && m.line() == line && !asleep(i, t)) {
+            if ((m.isTideMine() || keyLane(m) == lane) && m.line() == line && !asleep(i, t)) {
                 touchMine(i, keyX(s, inputLayout), lineY(line, evLowerY, evUpperY), PTR_KEY, t, inputLayout,
                     evLowerY, evUpperY, GameEvent.FLAG_KEYBOARD);
             }
@@ -1754,9 +2346,17 @@ public final class GameEngine {
         for (int k = laneMineLo; k < laneMineCount; k++) {
             Note m = laneMineArr[k];
             if (m.judgementMs() - LANE_MINE_LEAD_MS > t) break;
-            if (t >= m.endMs() || !m.isTideMine() && m.laneIndex() != lane || m.line() != line) continue;
+            if (t >= m.endMs() || !m.isTideMine() && keyLane(m) != lane || m.line() != line) continue;
             observeKey(m.index(), s, t, inputLayout, evLowerY, evUpperY);
         }
+    }
+
+    /**
+     * @return the lane whose key plays mine m: its lane, or for one between two lanes the nearer of them (the next
+     *         one from halfway)
+     */
+    private int keyLane(Note m) {
+        return m.laneIndex() + (m.laneFrac() >= 0.5f && m.laneIndex() + 1 < laneCount ? 1 : 0);
     }
 
     /** Where key slot s plays: its lane's centre, or the window's middle for Space and unmapped keys. */
@@ -1769,13 +2369,13 @@ public final class GameEngine {
 
     /**
      * True when (x, y) is in a LANE MINE's contact box: inside its line's zone and inside the
-     * central {@link #LANE_MINE_BOX} of its lane's current span (edges included).
+     * central {@link #LANE_MINE_BOX} of its lane's current span, or of its spot between two lanes
+     * ({@link LaneLayout#keyCentre}, {@link LaneLayout#keyWidth}) (edges included).
      */
-    private static boolean onLaneMine(Note m, float x, float y, LaneLayout lay, float lowerY, float upperY) {
-        if (Math.abs(y - lineY(m.line(), lowerY, upperY)) > Field.zoneHalf()) return false;
+    private boolean onLaneMine(Note m, float x, float y, LaneLayout lay, float lowerY, float upperY) {
+        if (Math.abs(y - lineYAt(m.line(), m.isTideMine() ? x : lay.keyCentre(m), lay, lowerY, upperY)) > Field.zoneHalf()) return false;
         if (m.isTideMine()) return true; // a TIDE STREAM MINE: its line's whole zone
-        int lane = m.laneIndex();
-        return Math.abs(x - lay.centre(lane)) <= LANE_MINE_BOX * 0.5f * lay.width(lane);
+        return Math.abs(x - lay.keyCentre(m)) <= LANE_MINE_BOX * 0.5f * lay.keyWidth(m);
     }
 
     /**
@@ -1806,7 +2406,7 @@ public final class GameEngine {
             boolean tide = m.isTideMine(); // a TIDE STREAM MINE takes every key of its line
             for (int s = 0; s < GameKeys.SLOTS; s++) {
                 if (kDown[s] && GameKeys.line(s) == m.line()
-                    && (tide || s < GameKeys.SPACE && kLane[s] == m.laneIndex())) {
+                    && (tide || s < GameKeys.SPACE && kLane[s] == keyLane(m))) {
                     observeKey(i, s, t, frameLayout, frameLowerY, frameUpperY);
                 }
             }
@@ -1816,6 +2416,7 @@ public final class GameEngine {
     /** One observation of pointer p for LANE MINE i at time t: entering its box is a contact. */
     private void observePointer(int i, int p, boolean inside, float x, float y, double t, LaneLayout lay,
                                 float lowerY, float upperY) {
+        if (!notes[i].isTideMine()) return; // a LANE MINE in a lane is never touched (Kelvin 2026-12-11)
         int bit = 1 << p;
         if (!inside) {
             minePtrMask[i] &= ~bit;
@@ -1829,12 +2430,13 @@ public final class GameEngine {
 
     /** One observation of key slot s (down, on LANE MINE i's lane and line) at time t. */
     private void observeKey(int i, int s, double t, LaneLayout lay, float lowerY, float upperY) {
+        if (!notes[i].isTideMine()) return; // a LANE MINE in a lane is never touched (Kelvin 2026-12-11)
         int bit = 1 << s;
         if ((mineKeyMask[i] & bit) != 0) return;
         if (asleep(i, t)) return;
         mineKeyMask[i] |= bit;
         Note m = notes[i];
-        float x = m.isTideMine() ? keyX(s, lay) : lay.centre(m.laneIndex());
+        float x = m.isTideMine() ? keyX(s, lay) : lay.keyCentre(m);
         laneMineContact(i, x, lineY(m.line(), lowerY, upperY), PTR_KEY, t, lay, lowerY, upperY,
             GameEvent.FLAG_KEYBOARD);
     }
@@ -1857,7 +2459,7 @@ public final class GameEngine {
         } else {
             keeper.laneMineContact();
         }
-        emit(GameEvent.MINE, null, (float) (t - m.judgementMs()), x, lineY(m.line(), lowerY, upperY), x, y,
+        emit(GameEvent.MINE, null, (float) (t - m.judgementMs()), x, lineYAt(m.line(), x, lay, lowerY, upperY), x, y,
             m.laneIndex(), m.line(), i, c, pointer, t, flags | GameEvent.FLAG_LANE_MINE);
     }
 
@@ -1890,7 +2492,7 @@ public final class GameEngine {
         resolvedMs[i] = (float) t;
         mineEvents++;
         keeper.mineTouched();
-        emit(GameEvent.MINE, null, (float) (t - m.judgementMs()), x, lineY(m.line(), lowerY, upperY), x, y,
+        emit(GameEvent.MINE, null, (float) (t - m.judgementMs()), x, lineYAt(m.line(), x, lay, lowerY, upperY), x, y,
             m.laneIndex(), m.line(), i, 1, pointer, t, flags);
     }
 
@@ -1903,9 +2505,187 @@ public final class GameEngine {
         double at = n.judgementMs() + lateWin[i];
         resolvedMs[i] = (float) at;
         keeper.record(Judgement.LOST, 0f);
-        float x = frameLayout.centre(n.laneIndex());
-        float y = lineY(n.line(), frameLowerY, frameUpperY);
-        emit(GameEvent.LOST, Judgement.LOST, 0f, x, y, x, y, n.laneIndex(), n.line(), i, 1, PTR_ENGINE, at, 0);
+        float x = frameLayout.keyCentre(n);
+        float y = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+        emit(GameEvent.LOST, Judgement.LOST, 0f, x, y, x, y, n.laneIndex(), n.line(), i, 1, PTR_ENGINE, at,
+            (n.type() == NoteType.DRAG ? GameEvent.FLAG_DRAG : 0) | (linkOf[i] >= 0 ? GameEvent.FLAG_LINK : 0));
+        if (linkOf[i] >= 0) settleLink(linkOf[i], at);
+    }
+
+    // ------------------------------------------------------------------ DRAGs
+
+    /** {@link #catchDragsAt} result: no DRAG caught. */
+    private static final int CATCH_NONE = 0;
+    /** {@link #catchDragsAt} result: a DRAG caught before its time (judged when its time comes). */
+    private static final int CATCH_EARLY = 1;
+    /** {@link #catchDragsAt} result: a DRAG judged at once (caught at or after its time). */
+    private static final int CATCH_JUDGED = 2;
+
+    /**
+     * One input event at judge time t (the event's geometry), of a valid pointer at x or, with {@code slot} ≥ 0, of
+     * that key going down: catches every pending DRAG there whose window holds t, and judges the caught ones whose
+     * time has come.
+     *
+     * @return {@link #CATCH_JUDGED} when it judged one, else {@link #CATCH_EARLY} when it caught one, else
+     *         {@link #CATCH_NONE}
+     */
+    private int catchDragsAt(double t, int pointer, int slot, float x, float y) {
+        int result = CATCH_NONE;
+        for (int l = 0; l < Line.COUNT; l++) {
+            Note[] arr = dragStream[l];
+            for (int c = dragCursor[l]; c < arr.length; c++) {
+                Note n = arr[c];
+                double T = n.judgementMs();
+                if (T - TIER2_MS > t) break; // a DRAG's window is ±TIER2 (±TIER1 without ECHO)
+                int i = n.index();
+                if (state[i] != STATE_PENDING || T - lateWin[i] > t) continue;
+                float nx = inputLayout.keyCentre(n);
+                float ny = noteY(n, evBeat, inputLayout, evLowerY, evUpperY);
+                if (!Float.isNaN(caughtMs[i])) { // caught already: judged at its time
+                    if (t >= T) {
+                        judgeDrag(i, T, pointer, inputLayout, nx, ny, x, ny, 0);
+                        result = CATCH_JUDGED;
+                    }
+                    continue;
+                }
+                float cx = keyX(n, inputLayout); // its column (on a turned TIDE: where it is turned to)
+                boolean on = slot >= 0 ? keyOnDrag(slot, n, cx, inputLayout) : reachesDrag(inputLayout, n, cx, x, y);
+                if (t > T + lateWin[i] || !on) continue;
+                if (!tetherTakes(i, pointer, inputLayout, cx)) continue; // another hand: LOST (tether)
+                if (t < T) {
+                    catchEarly(i, t, pointer, inputLayout, nx, ny, x, ny);
+                    if (result == CATCH_NONE) result = CATCH_EARLY;
+                } else {
+                    judgeDrag(i, t, pointer, inputLayout, nx, ny, x, ny, 0);
+                    result = CATCH_JUDGED;
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Frame pass over the DRAGs (frame time t, the frame's geometry): judges the caught ones whose time has come at
+     * their time, and lets every valid resting pointer or held key catch the others, so a finger already in place
+     * (or a DRAG moving under a resting finger) catches it.
+     */
+    private void updateDrags(double t) {
+        for (int l = 0; l < Line.COUNT; l++) {
+            Note[] arr = dragStream[l];
+            for (int c = dragCursor[l]; c < arr.length; c++) {
+                Note n = arr[c];
+                double T = n.judgementMs();
+                if (T - TIER2_MS > t) break; // a DRAG's window is ±TIER2 (±TIER1 without ECHO)
+                int i = n.index();
+                if (state[i] != STATE_PENDING || T - lateWin[i] > t) continue;
+                float nx = frameLayout.keyCentre(n);
+                float ny = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+                if (!Float.isNaN(caughtMs[i])) {
+                    if (t >= T) judgeDrag(i, T, PTR_ENGINE, frameLayout, nx, ny, nx, ny, 0);
+                    continue;
+                }
+                if (t > T + lateWin[i]) continue; // the sweep loses it
+                float cx = keyX(n, frameLayout); // its column (on a turned TIDE: where it is turned to)
+                int owner = tetherChain[i] >= 0 ? chainOwner[tetherChain[i]] : OWNER_NONE;
+                int p;
+                if (owner == PTR_KEY && dragKey(n, cx) >= 0) {
+                    p = -1; // the keyboard owns the tether and is on it
+                } else {
+                    p = owner >= 0 && ownerReaches(owner, n, cx, frameLayout) ? owner : dragFinger(n, cx);
+                    if (p < 0 && dragKey(n, cx) < 0) continue;
+                }
+                int ptr = p >= 0 ? p : PTR_KEY;
+                if (!tetherTakes(i, ptr, frameLayout, cx)) continue; // another hand: LOST (tether)
+                float tx = p >= 0 ? pX[p] : nx;
+                float ty = p >= 0 ? pY[p] : ny;
+                if (t < T) catchEarly(i, t, ptr, frameLayout, nx, ny, tx, ty);
+                else judgeDrag(i, t, ptr, frameLayout, nx, ny, tx, ty, 0);
+            }
+        }
+    }
+
+    /** @return true when a tether's owner (a pointer, or {@link #PTR_KEY}: any key) is on DRAG n at {@code dragX} */
+    private boolean ownerReaches(int owner, Note n, float dragX, LaneLayout lay) {
+        if (owner == PTR_KEY) {
+            for (int s = 0; s < GameKeys.SLOTS; s++) if (kDown[s] && keyOnDrag(s, n, dragX, lay)) return true;
+            return false;
+        }
+        return owner >= 0 && owner < MAX_POINTERS && pDown[owner] && !pVeiled[owner]
+            && reachesDrag(lay, n, dragX, pX[owner], pY[owner]);
+    }
+
+    /** @return a valid down pointer on DRAG n (at {@code dragX}) with the frame's geometry, or −1 */
+    private int dragFinger(Note n, float dragX) {
+        for (int p = 0; p < MAX_POINTERS; p++) {
+            if (pDown[p] && !pVeiled[p] && reachesDrag(frameLayout, n, dragX, pX[p], pY[p])) return p;
+        }
+        return -1;
+    }
+
+    /** @return a down key slot on DRAG n (at {@code dragX}) with the frame's geometry, or −1 */
+    private int dragKey(Note n, float dragX) {
+        for (int s = 0; s < GameKeys.SLOTS; s++) if (kDown[s] && keyOnDrag(s, n, dragX, frameLayout)) return s;
+        return -1;
+    }
+
+    /**
+     * @return true when key slot s catches DRAG n at {@code dragX}: a key of its line whose lane's centre is as near
+     *         as a finger catching it would be ({@link #reachesDrag}); Space and unmapped keys catch none
+     */
+    private boolean keyOnDrag(int s, Note n, float dragX, LaneLayout lay) {
+        int lane = kLane[s];
+        return lane >= 0 && lane < lay.count() && GameKeys.line(s) == n.line() && lay.active(lane)
+            && reachesDrag(lay, n, dragX, lay.centre(lane), Float.NaN);
+    }
+
+    /**
+     * True when x, at any height (whole columns), is within {@link #DRAG_REACH} of DRAG n's width
+     * ({@link LaneLayout#keyWidth}) of its x; one narrower than {@link LaneLayout#MIN_ACTIVE_WIDTH} cannot be caught.
+     * A DRAG on a sea is measured across its TIDE from (x, y) ({@link #seaGap}; y NaN: a key, x alone).
+     */
+    private boolean reachesDrag(LaneLayout lay, Note n, float dragX, float x, float y) {
+        float w = lay.keyWidth(n);
+        if (w < LaneLayout.MIN_ACTIVE_WIDTH) return false;
+        if (!inZone(n, x, y, lay)) return false; // 无垂判: only near its line
+        return n.free() ? seaGap(n, x, y, lay) <= DRAG_REACH : Math.abs(x - dragX) <= DRAG_REACH * w;
+    }
+
+    /**
+     * DRAG i caught at t before its time: judged when its time comes; emits {@link GameEvent#CATCH} (time = T), with
+     * the lane of {@code lay} under its x.
+     */
+    private void catchEarly(int i, double t, int pointer, LaneLayout lay, float x, float y, float touchX,
+                            float touchY) {
+        Note n = notes[i];
+        caughtMs[i] = (float) t;
+        emit(GameEvent.CATCH, Judgement.RESONANCE, 0f, x, y, touchX, touchY, lay.indexAtX(x), n.line(), i, 1,
+            pointer, n.judgementMs(), dragFlags(pointer));
+    }
+
+    /**
+     * Judges DRAG i RESONANCE at {@code at}: Δt 0, PERFECT, no timing statistics; one {@link GameEvent#HIT}, with
+     * the lane of {@code lay} under its x.
+     */
+    private void judgeDrag(int i, double at, int pointer, LaneLayout lay, float x, float y, float touchX,
+                           float touchY, int flags) {
+        Note n = notes[i];
+        state[i] = STATE_HIT;
+        grade[i] = (byte) Judgement.RESONANCE.ordinal();
+        dt[i] = 0f;
+        resolvedMs[i] = (float) at;
+        if (noEcho[i]) guardLane(n, at);
+        keeper.recordDrag();
+        emit(GameEvent.HIT, Judgement.RESONANCE, 0f, x, y, touchX, touchY, lay.indexAtX(x), n.line(), i, 1, pointer,
+            at, flags | dragFlags(pointer));
+    }
+
+    private static int dragFlags(int pointer) {
+        return GameEvent.FLAG_DRAG | (pointer == PTR_KEY ? GameEvent.FLAG_KEYBOARD : 0);
+    }
+
+    /** @return when DRAG i was caught before its time (judge ms), or NaN (not caught, judged, or not a DRAG) */
+    public float dragCaughtMs(int i) {
+        return state[i] == STATE_PENDING ? caughtMs[i] : Float.NaN;
     }
 
     private void loseGroup(Note n) {
@@ -2020,16 +2800,9 @@ public final class GameEngine {
         return line == Line.UPPER ? upperY : lowerY;
     }
 
-    /** @return the ordinal of the line whose zone contains y (the closer one if both), or −1. */
-    private static int zoneLine(float y, float lowerY, float upperY) {
-        float dl = Math.abs(y - lowerY);
-        float du = Math.abs(y - upperY);
-        boolean l = dl <= Field.zoneHalf();
-        boolean u = du <= Field.zoneHalf();
-        if (l && u) return du < dl ? Line.UPPER.ordinal() : Line.LOWER.ordinal();
-        if (l) return Line.LOWER.ordinal();
-        if (u) return Line.UPPER.ordinal();
-        return -1;
+    /** @return the ordinal of the line closer to y, the lower one on a tie (whole columns: a touch is on both). */
+    private static int nearLine(float y, float lowerY, float upperY) {
+        return Math.abs(y - upperY) < Math.abs(y - lowerY) ? Line.UPPER.ordinal() : Line.LOWER.ordinal();
     }
 
     // ================================================================== accessors
@@ -2140,9 +2913,209 @@ public final class GameEngine {
         return frameLayout;
     }
 
-    /** @return y of {@code line} at the last frame's visual time. */
+    /** @return y of {@code line} at the last frame's visual time, at the middle of the screen (x {@link Field#CX}). */
     public float lineY(Line line) {
         return line == Line.UPPER ? frameUpperY : frameLowerY;
+    }
+
+    /**
+     * @return y of {@code line} at world x at the last frame's visual time: on a tilted line (2026-12-10) the line turns
+     *         about the middle of the screen, so this is {@link #lineY(Line)} plus the slope times the distance from it
+     */
+    public float lineYAt(Line line, float x) {
+        int l = line.ordinal();
+        return lineY(line) + (x - Field.CX) * frameTan[l] + frameNodes[l].offset(x);
+    }
+
+    /**
+     * @return the angle {@code line} is drawn at at the last frame, world degrees counter-clockwise (the chart's angle
+     *         through the field's stretch; 0 for a flat line)
+     */
+    public float lineAngle(Line line) {
+        float t = frameTan[line.ordinal()];
+        return t == 0f ? 0f : (float) Math.toDegrees(Math.atan(t));
+    }
+
+    /** @return the frame's nodes of {@code line} in the world (2026-12-11; {@code n} 0 = straight): read, do not change. */
+    NodeLine lineNodes(Line line) {
+        return frameNodes[line.ordinal()];
+    }
+
+    /**
+     * @return the extra turn a key is drawn with on its tilted line (2026-12-10 「母线上的键跟母线一起倾斜」): the line's
+     *         {@link #lineAngle} for a tap, DRAG or MINE in a lane or between lanes; 0 for a key on a sea (it turns with
+     *         its TIDE), a STREAM (its body runs along its lane) and a LANE MINE
+     */
+    public float tiltDeg(Note n) {
+        if (n.sea() != null || !n.type().inLane() || n.type() == NoteType.HOLD || n.isLaneMine()) return 0f;
+        int l = n.line().ordinal();
+        float t = frameTan[l] + frameNodes[l].slope(frameLayout.keyCentre(n));
+        return t == 0f ? 0f : (float) Math.toDegrees(Math.atan(t));
+    }
+
+    /** @return true when 垂判 (whole columns) is on at the last frame; false for 无垂判 (2026-12-10). */
+    public boolean vJudgeOn() {
+        return frameVj;
+    }
+
+    /**
+     * @return y note n lands at, at the last frame's visual time: its sea's for a key written on one
+     *         ({@link Note#sea()}), else where its lane's centre crosses its judgement line (tilted or not)
+     */
+    public float landY(Note n) {
+        return noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+    }
+
+    /**
+     * y a note lands at: its sea's at {@code beat} for a key on one, else its line's of the two given at the key's x of
+     * {@code lay} (the frame's or the input's layout, whose line tilt goes with it).
+     */
+    private float noteY(Note n, float beat, LaneLayout lay, float lowerY, float upperY) {
+        Sea sea = n.sea();
+        if (sea != null) return Field.y(sea.yAt(beat));
+        float y = lineY(n.line(), lowerY, upperY);
+        if (!n.type().inLane()) return y; // a TIDE is a line of its own: drawn across, at the middle
+        int l = n.line().ordinal();
+        float x = lay.keyCentre(n);
+        return y + (x - Field.CX) * tans(lay)[l] + lineNodes(lay)[l].offset(x);
+    }
+
+    /** @return the world slopes of the two lines that go with {@code lay}: the input's or the frame's. */
+    private float[] tans(LaneLayout lay) {
+        return lay == inputLayout ? evTan : frameTan;
+    }
+
+    /** @return y of {@code line} at world x, with the line heights and tilt that go with {@code lay}. */
+    private float lineYAt(Line line, float x, LaneLayout lay, float lowerY, float upperY) {
+        int l = line.ordinal();
+        return lineY(line, lowerY, upperY) + (x - Field.CX) * tans(lay)[l] + lineNodes(lay)[l].offset(x);
+    }
+
+    /** @return the lines' nodes that go with {@code lay}: the input's or the frame's. */
+    private NodeLine[] lineNodes(LaneLayout lay) {
+        return lay == inputLayout ? evNodes : frameNodes;
+    }
+
+    /**
+     * 无垂判 (2026-12-10): true when a touch at (x, y) counts for note n, i.e. 垂判 is on (whole columns, as before), or
+     * the touch is within the judge zone ({@link Field#zoneHalf}) of the line n is judged on: across its TIDE for a key
+     * on a sea (along the turned TIDE's normal), else vertically from where n's lane crosses its line (tilted or not).
+     * A TIDE is measured at the touch's x. y NaN (a keyboard key) always counts.
+     */
+    private boolean inZone(Note n, float x, float y, LaneLayout lay) {
+        if (Float.isNaN(y) || (lay == inputLayout ? evVj : frameVj)) return true;
+        boolean ev = lay == inputLayout;
+        float lowerY = ev ? evLowerY : frameLowerY;
+        float upperY = ev ? evUpperY : frameUpperY;
+        float beat = ev ? evBeat : frameBeat;
+        Sea sea = n.sea();
+        if (sea != null) return seaNormalGap(n, x, y, lay, beat) <= Field.zoneHalf();
+        float cx = n.type().inLane() ? lay.keyCentre(n) : x;
+        return Math.abs(y - lineYAt(n.line(), cx, lay, lowerY, upperY)) <= Field.zoneHalf();
+    }
+
+    /** As {@link #inZone} for a whole line (its TIDEs, its fingers): within its zone at x, or 垂判 on. */
+    private boolean inLineZone(Line line, float x, float y, LaneLayout lay, float lowerY, float upperY) {
+        if (lay == inputLayout ? evVj : frameVj) return true;
+        return Math.abs(y - lineYAt(line, x, lay, lowerY, upperY)) <= Field.zoneHalf();
+    }
+
+    /**
+     * World distance of (x, y) from the TIDE key n lands on, along that TIDE's normal (turned with it, through the
+     * field's stretch, as {@link #seaGap}).
+     */
+    private float seaNormalGap(Note n, float x, float y, LaneLayout lay, float beat) {
+        Note t = n.sea().tide();
+        float ky = noteY(n, beat, lay, 0f, 0f);
+        double a = Math.toRadians(t.angleAt(beat));
+        float sin = (float) Math.sin(a);
+        float cos = (float) Math.cos(a);
+        if (Math.abs(sin) <= NoteShapes.UPRIGHT_SIN && cos >= 0f) return Math.abs(y - ky);
+        float r = Field.ky() / Field.kx();
+        float kx = keyX(n, lay); // a point on the turned TIDE (where the key lands)
+        float sx = keyLandY(n, lay, kx, ky, t, cos, sin, r);
+        // direction along the turned TIDE (cos, r·sin); the normal is (−r·sin, cos)
+        float len = (float) Math.hypot(cos, r * sin);
+        return Math.abs(-(x - kx) * r * sin + (y - sx) * cos) / len;
+    }
+
+    /** y of key n turned with its TIDE (the y part of {@link #keyX}'s turn), from its upright landing (kx unused). */
+    private float keyLandY(Note n, LaneLayout lay, float kx, float ky, Note t, float cos, float sin, float r) {
+        float x = lay.keyCentre(n) + n.seaSlideAt(frameBeat) * Field.kx();
+        float ox = t.spanned() ? lay.axis() + (t.spanX() + t.offsetXAt(frameBeat)) * Field.kx()
+            : 0.5f * (lay.windowLeft() + lay.windowRight());
+        float vx = t.pivotX() * Field.kx();
+        float vy = t.pivotY() * Field.ky();
+        boolean up = t.isUpper();
+        float px = up ? ox - vx : ox + vx;
+        float py = up ? ky - vy : ky + vy;
+        return py + r * sin * (x - px) + cos * (ky - py);
+    }
+
+    /**
+     * x of the column key n is judged in, with layout {@code lay}: its lane's centre ({@link LaneLayout#keyCentre});
+     * for a key on a turned TIDE (Kelvin 2026-12-02), where the TIDE's turn at the last frame puts it: turned about
+     * the middle of the window (of its bar, for a TIDE with its own length) moved by the TIDE's pivot, as the renderer
+     * turns it (which also counts half the bar's thickness, a few pixels, that the column ignores). A key on a TIDE
+     * that slides sideways slides with it ({@link Note#seaSlideAt}, Kelvin 2026-12-04).
+     */
+    private float keyX(Note n, LaneLayout lay) {
+        float x = lay.keyCentre(n);
+        Sea sea = n.sea();
+        if (sea == null) return x;
+        x += n.seaSlideAt(frameBeat) * Field.kx();
+        Note t = sea.tide();
+        double a = Math.toRadians(t.angleAt(frameBeat));
+        float sin = (float) Math.sin(a);
+        float cos = (float) Math.cos(a);
+        if (Math.abs(sin) <= NoteShapes.UPRIGHT_SIN && cos >= 0f) return x; // upright (NoteShapes.turned)
+        float y = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+        float ox = t.spanned() ? lay.axis() + (t.spanX() + t.offsetXAt(frameBeat)) * Field.kx()
+            : 0.5f * (lay.windowLeft() + lay.windowRight());
+        float vx = t.pivotX() * Field.kx();
+        float vy = t.pivotY() * Field.ky();
+        boolean up = t.isUpper();
+        float px = up ? ox - vx : ox + vx;
+        float py = up ? y - vy : y + vy;
+        float r = Field.ky() / Field.kx(); // turned through the stretch, as the renderer turns it (tideTurn)
+        return px + cos * (x - px) - sin / r * (y - py);
+    }
+
+    /**
+     * How far a touch at (x, y) is from key n's column, in widths of the key ({@link LaneLayout#keyWidth}): the
+     * column is perpendicular to the key's TIDE (垂直判定, Kelvin 2026-12-03 「然后浪花的垂直判定呢？」), so the
+     * distance is taken along the TIDE, at any distance from it. On an upright TIDE that is x alone, as before; on
+     * one turned 90° the column is a band across the screen at the key's height. y NaN (a keyboard key) or a key in
+     * a lane: x alone, from {@link #keyX}.
+     */
+    private float seaGap(Note n, float x, float y, LaneLayout lay) {
+        float w = lay.keyWidth(n);
+        Sea sea = n.sea();
+        if (sea == null || Float.isNaN(y)) return Math.abs(x - keyX(n, lay)) / w;
+        Note t = sea.tide();
+        double a = Math.toRadians(t.angleAt(frameBeat));
+        float sin = (float) Math.sin(a);
+        float cos = (float) Math.cos(a);
+        float kx = lay.keyCentre(n) + n.seaSlideAt(frameBeat) * Field.kx(); // slid with its TIDE (keyX)
+        if (Math.abs(sin) <= NoteShapes.UPRIGHT_SIN && cos >= 0f) return Math.abs(x - kx) / w;
+        float ky = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+        float ox = t.spanned() ? lay.axis() + (t.spanX() + t.offsetXAt(frameBeat)) * Field.kx()
+            : 0.5f * (lay.windowLeft() + lay.windowRight());
+        float vx = t.pivotX() * Field.kx();
+        float vy = t.pivotY() * Field.ky();
+        boolean up = t.isUpper();
+        float px = up ? ox - vx : ox + vx;
+        float py = up ? ky - vy : ky + vy;
+        // the key where its TIDE's turn puts it (as keyX), and the gap along the turned TIDE, whose direction on a
+        // screen taller than 16 : 10 is (cos, r·sin): turned through the stretch (tideTurn)
+        float r = Field.ky() / Field.kx();
+        float rx = px + cos * (kx - px) - sin / r * (ky - py);
+        float ry = py + r * sin * (kx - px) + cos * (ky - py);
+        // the key's width along the turned TIDE on a stretched screen
+        float k = (float) Math.hypot(cos, sin * Field.ky() / Field.kx());
+        float along = Math.abs((x - rx) * cos + (y - ry) * sin * r);
+        if (r != 1f) along /= k;
+        return along / (w * k);
     }
 
     /** @return the state of note i ({@code STATE_*}). */

@@ -9,7 +9,7 @@ import org.kelvinizer.profile.Settings;
 import org.kelvinizer.ui.Ui;
 
 /**
- * 右上角暂停键的位置与输入规则：靠右，上下居中在屏幕顶边和天线之间；300 ms 内在触摸区双击即暂停，判定了音符的触摸既不计数也不取消。
+ * 右上角暂停键的位置与输入规则：靠右，上下居中在顶边和天线之间（12-06 起是谱面 16:10 框的右上角）；300 ms 内在触摸区双击即暂停，判定了音符的触摸既不计数也不取消。
  * 纯 Java，不依赖 GL，测试可以直接用真实引擎和事件时间戳驱动它。
  *
  * <p>The top-right pause control (Kelvin's decisions 2026-10-12, DESIGN §21.5): where it sits and how
@@ -22,12 +22,13 @@ import org.kelvinizer.ui.Ui;
  * whose centres sit {@link #BAR_DX} either side of the ring centre. The centre is
  * {@link #EDGE_RIGHT}·k + r left of the right edge and, since Kelvin 2026-10-20 05:25, halfway
  * between the top edge and the default sky line ({@link JudgementLine#DEFAULT_UPPER} of the
- * 1920×1200 frame, a tenth of the world height under the visible top), where an edge is the visible
- * screen edge less the cutout inset and the Settings edge padding ({@code Ui.safeRight() +
- * Ui.MIN_MARGIN}, {@code Ui.safeTop() + Ui.MIN_MARGIN}); the ring never comes closer than
- * {@link #TOP_CLEAR} to the top edge, which only a large edge padding reaches. At 1920×1080 and k 1
- * the centre is (W − 58, 1026) and the ring's right edge is W − 26 (mock-up P14, 04:33).
- * The hit box is anchored to that top-right corner and reaches the screen edges; it is
+ * 1920×1200 frame, a tenth of the box height under its top), where an edge is the edge of the field's
+ * 16 : 10 box (since 2026-12-06; the screen's on a 16 : 10 or taller screen) less the cutout inset and the Settings
+ * edge padding ({@code Field.safeRight() + Ui.MIN_MARGIN}, {@code Field.safeTop() + Ui.MIN_MARGIN}); the ring never
+ * comes closer than {@link #TOP_CLEAR} to the top edge, which only a large edge padding reaches. At 1920×1080 and
+ * k 1 the centre is (R − 58, 1026), R the box's right edge (1824), and the ring's right edge is R − 26 (mock-up
+ * P14, 04:33).
+ * The hit box is anchored to that top-right corner and reaches the screen edges (across a spare side); it is
  * {@code max(P, P·k)} on each side ({@code P = Ui.touchTarget()}, the §0 minimum), never smaller
  * than the minimum target and always around the whole ring.
  *
@@ -111,12 +112,13 @@ public final class PauseControl {
     /** Recomputes the geometry from {@link Ui} (cheap; call once per frame and after a resize). */
     public void layout() {
         k = MathUtils.clamp(Ui.uiScale(), 0.9f, 1.3f);
-        edgeRight = Ui.safeRight() + Ui.MIN_MARGIN;
-        edgeTop = Ui.safeTop() + Ui.MIN_MARGIN;
+        edgeRight = Field.safeRight() + Ui.MIN_MARGIN; // the field box's corner (Kelvin 2026-12-06)
+        edgeTop = Field.safeTop() + Ui.MIN_MARGIN;
         r = RING_R * k;
         cx = edgeRight - EDGE_RIGHT * k - r;
         // the default sky line, from the world height (as Field maps it) so a reset Field cannot move it
-        sky = Ui.top() - Ui.worldH() * (Params.REF_H - JudgementLine.DEFAULT_UPPER) / Params.REF_H;
+        float top = Field.boxTop();
+        sky = top - (top - Field.boxBottom()) * (Params.REF_H - JudgementLine.DEFAULT_UPPER) / Params.REF_H;
         cy = Math.min((edgeTop + sky) * 0.5f, edgeTop - TOP_CLEAR - r - RING_STROKE * k * 0.5f);
         float p = Ui.touchTarget() * Math.max(1f, k);
         float w = Math.max(p, (EDGE_RIGHT + 2f * RING_R + BOX_SLACK) * k);

@@ -8,12 +8,16 @@ import org.kelvinizer.profile.Grades;
 /**
  * 全部颜色常量：文字墨色、面板、天空线和地面线的信号色、判定、音符、难度、评级和虹彩色等，以及取派生颜色的辅助方法。
  * 常量绝不能修改；需要改透明度或混色时，写进调用方自己的临时 {@link Color}。
+ * 唯一的例外：启动时材质包（{@link NoteSkin}）设一次音符颜色，在画任何东西之前。
  *
  * <p>Every colour token of DESIGN.md §1.2 and §12.
  *
  * <p>All fields are {@code static final} and must <b>never be mutated</b>. Code that needs a
  * derived colour (alpha change, blend, iridescent cycle) writes into its own scratch
- * {@link Color} through the helper methods below, which always take an {@code out} argument.
+ * {@link Color} through the helper methods below, which always take an {@code out} argument. The one exception: the
+ * active texture pack ({@link NoteSkin}) sets the note colours it names once at start, before anything is drawn
+ * (SKY_NOTE, SKY_NOTE_DEEP, GROUND_NOTE, GROUND_NOTE_DEEP, DRAG, DRAG_DEEP, DRAG_DIAMOND, DRAG_GLOW, MINE,
+ * MINE_CORE).
  *
  * <p><b>Enum-typed accessors.</b> ARCHITECTURE §3 calls {@code Theme.difficulty(Difficulty)} and
  * judgement colours by enum. Those overloads take {@code Enum<?>} so this package compiles without
@@ -58,12 +62,26 @@ public final class Theme {
     public static final Color ABYSS_BLACK = rgb(0x02040F, 1f);
     /** Map label shadow ({@code #02040F @ .6}). */
     public static final Color SHADOW = rgb(0x02040F, 0.6f);
+    /** Gameplay background, top to bottom: the top edge, 12 % down, half way down, the bottom edge (2026-11-27). */
+    public static final Color PLAY_TOP = rgb(0x3D4C6E, 1f);
+    public static final Color PLAY_HIGH = rgb(0x26365F, 1f);
+    public static final Color PLAY_MID = rgb(0x0B1535, 1f);
+    public static final Color PLAY_BOTTOM = rgb(0x0D2A4E, 1f);
     /** Ground signal: ground line, K1, lower curtain panel. */
     public static final Color GROUND_SIG = rgb(0x4FD8FF, 1f);
     /** Ground notes (DROP / STREAM / their trails); back to the ground signal's light blue since 2026-10-27 05:56. */
     public static final Color GROUND_NOTE = rgb(0x4FD8FF, 1f);
-    /** Sky signal: sky line, sky notes, K2, upper curtain panel. */
+    /** A ground note's body at its leading edge; it runs to {@link #GROUND_NOTE} at the far one (2026-11-27). */
+    public static final Color GROUND_NOTE_DEEP = rgb(0x2FA6DC, 1f);
+    /** Sky signal: sky line, K2, upper curtain panel (sky notes: {@link #SKY_NOTE}). */
     public static final Color SKY_SIG = rgb(0xF2F7FF, 1f);
+    /**
+     * Sky notes (DROP / STREAM / their trails): the sky signal's white unless a texture pack sets its own
+     * (2026-12-06), so the sky line keeps {@link #SKY_SIG}.
+     */
+    public static final Color SKY_NOTE = rgb(0xF2F7FF, 1f);
+    /** A sky note's body at its leading edge; it runs to {@link #SKY_NOTE} at the far one (2026-11-27). */
+    public static final Color SKY_NOTE_DEEP = rgb(0xCFE0F5, 1f);
     /** Curtain seam line. */
     public static final Color SEAM = rgb(0x0A1033, 1f);
     /** Cyan RGB-split copy colour. */
@@ -111,6 +129,17 @@ public final class Theme {
     public static final Color LATE = new Color(Judgement.LATE_RGBA);
 
     // ------------------------------------------------------------------ note types (§5.9, §5.15)
+    /**
+     * DRAG pill on both lines (Kelvin 2026-11-27: 「浅紫色的drag」, the mock-up's colours): light purple, paler on its
+     * far half.
+     */
+    public static final Color DRAG = rgb(0xC3ADFF, 1f);
+    /** The rim of a DRAG's white diamond. */
+    public static final Color DRAG_DEEP = rgb(0x9D82F0, 1f);
+    /** A DRAG's glow. */
+    public static final Color DRAG_GLOW = rgb(0xB49CFF, 1f);
+    /** A DRAG's diamond (white unless a texture pack sets it). */
+    public static final Color DRAG_DIAMOND = rgb(0xFFFFFF, 1f);
     /** Mine rim, studs, pulse and shock ring; the result's MINES row (DESIGN §5.15 {@code mine}). */
     public static final Color MINE = rgb(0xFF3344, 1f);
     /** Mine body fill, drawn at α .92 (DESIGN §5.15 {@code mineCore}). */

@@ -10,7 +10,7 @@
     {"id": "memoria", "song": "𝕄𝕖𝕞𝕠𝕣𝕚𝕒 ℙ𝕝ū𝕧𝕚æ short ver","x": 300, "y": -300, "price": 0},
     {"id": "devouring", "song": "Devouring Loop", "x": -560, "y": 0, "price": 0},
     {"id": "confusion", "song": "Confusion", "x": 560, "y": 0, "price": 0},
-    {"id": "mysoul", "song": "My Soul", "x": -300, "y": 300},
+    {"id": "mysoul", "song": "My Soul", "x": -300, "y": 300, "price": 0},
     {"id": "hyouten", "song": "氷点", "x": 300, "y": 300, "price": 0}
   ]
 }

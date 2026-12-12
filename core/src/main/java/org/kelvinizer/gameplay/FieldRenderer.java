@@ -4,6 +4,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.math.Matrix4;
 import org.kelvinizer.elements.Chart;
 import org.kelvinizer.elements.LaneLayout;
 import org.kelvinizer.elements.Line;
@@ -20,6 +21,8 @@ import org.kelvinizer.ui.Theme;
  * <p>Three passes, matching the blend blocks of §5.1:
  * <ul>
  *   <li>{@link #drawUnder} (normal block A): zone hint and the full-height lane separators;</li>
+ *   <li>Lines bent by nodes (2026-12-11, {@link GameEngine#lineYAt}) are drawn stretch by stretch in the world
+ *       ({@link #bentZone}, {@link #bentCore}, {@link #bentAdditive}); the ripple is not drawn on them.</li>
  *   <li>{@link #drawLines} (normal block B): line cores (with the High-quality hit ripple and the
  *       TIDE line swell) and lane ticks;</li>
  *   <li>{@link #drawAdditive} (additive block): line glows with combo tiers and beat pulse, the
@@ -27,6 +30,11 @@ import org.kelvinizer.ui.Theme;
  * </ul>
  * Every lane visual uses the lane's current span and is multiplied by its opacity. Times are in
  * "run seconds" (frozen while paused). No allocation after {@link #begin}.
+ *
+ * <p><b>Opening and closing</b> ({@link #show}, Kelvin 2026-12-11): the field opens out of the screen centre, 0.5 s
+ * for the lines to grow from the centre point into one line across the window, then 2.5 s for the separators to grow
+ * from that line to the screen's top and bottom; each judgement line rides the separators' tips until it reaches its
+ * own height. The closing after the music is the same backwards.
  */
 final class FieldRenderer {
     /**
@@ -48,9 +56,12 @@ final class FieldRenderer {
     private static final int MAX_BEADS = 8;
     private static final float RIPPLE_SEC = 0.22f;
     private static final float BEAD_SEC = 0.20f;
-    /** Lane separator α at each line and at mid-field (quadratic between, DESIGN §21.2). */
-    static final float SEPARATOR_LINE_A = 0.34f;
-    static final float SEPARATOR_MID_A = 0.16f;
+    /**
+     * Lane separator α at each line and at mid-field (quadratic between, DESIGN §21.2); the same all the way
+     * since 2026-11-27, like the mock-up's even lines (was .34 and .16).
+     */
+    static final float SEPARATOR_LINE_A = 0.36f;
+    static final float SEPARATOR_MID_A = 0.36f;
     /** Soft glow around each separator: total width and peak α. */
     static final float SEPARATOR_GLOW_W = 10f;
     static final float SEPARATOR_GLOW_A = 0.05f;
@@ -58,6 +69,10 @@ final class FieldRenderer {
     private static final int SEPARATOR_SEGMENTS = 6;
     /** Lane tick α (DESIGN §5.7, §21.2). */
     static final float TICK_A = 0.75f;
+    /** Opening / closing: the line growing from (or shrinking to) the centre point, then the separators (s). */
+    static final float SHOW_POINT_SEC = 0.5f;
+    static final float SHOW_LANES_SEC = 2.5f;
+    static final float SHOW_SEC = SHOW_POINT_SEC + SHOW_LANES_SEC;
     /** TIDE line swell (DESIGN §19.2): settles over 320 ms after a 60 ms rise; 4 px lift. */
     static final float SWELL_SEC = 0.32f;
     static final float SWELL_RISE_SEC = 0.06f;
@@ -104,6 +119,46 @@ final class FieldRenderer {
     private boolean[] holding = new boolean[0];
     private float[] approachA = new float[0];
     private boolean[] approachMine = new boolean[0];
+
+    /** Share of the window's half width the lines reach from the centre ({@link #show}). */
+    private float showW = 1f;
+    /** How far the separators reach above and below the centre (world units; infinite = the whole field). */
+    private float showH = Float.POSITIVE_INFINITY;
+
+    /**
+     * Sets the opening / closing for this frame.
+     *
+     * @param t seconds into the opening (0 = nothing but the centre point), or {@link #SHOW_SEC} minus the seconds
+     *          into the closing; {@link #SHOW_SEC} or more = the whole field
+     */
+    void show(float t) {
+        if (!(t < SHOW_SEC)) {
+            showW = 1f;
+            showH = Float.POSITIVE_INFINITY;
+            return;
+        }
+        t = Math.max(0f, t);
+        showW = smooth(t / SHOW_POINT_SEC);
+        float half = 0.5f * (Field.boxTop() - Field.boxBottom());
+        showH = half * smooth((t - SHOW_POINT_SEC) / SHOW_LANES_SEC);
+    }
+
+    private static float smooth(float k) {
+        k = MathUtils.clamp(k, 0f, 1f);
+        return k * k * (3f - 2f * k);
+    }
+
+    /** @return y of a line at y as shown: carried on the separators' tips until they pass it. */
+    private float showY(float y) {
+        if (showH == Float.POSITIVE_INFINITY) return y;
+        float c = Field.y(Field.CY);
+        return c + MathUtils.clamp(y - c, -showH, showH);
+    }
+
+    /** @return window x as reached by the lines growing from the centre. */
+    private float showX(float x) {
+        return Field.CX + (x - Field.CX) * showW;
+    }
 
     /** Creates the renderer over the shared atlas. */
     FieldRenderer(Draw draw) {
@@ -346,20 +401,42 @@ final class FieldRenderer {
      */
     void drawUnder(GameEngine e, float zoneK, float introK) {
         LaneLayout lay = e.layout();
-        float wl = lay.windowLeft();
-        float ww = lay.windowRight() - wl;
+        float wl = showX(lay.windowLeft());
+        float ww = showX(lay.windowRight()) - wl;
         if (ww <= 0f) return;
+        float lineA = lineOpacity(e);
         for (int li = 0; li < Line.COUNT; li++) {
             Line line = Line.of(li);
-            float y = e.lineY(line);
+            float y = showY(e.lineY(line));
             Color c = lineColor(line);
-            float a = ZONE_HINT_A * zoneK * introK;
-            if (a > 0.001f) zoneQuads(wl, ww, y, Field.zoneHalf(), c, a);
-            float t = tideApproach[li];
-            if (t > 0f) zoneQuads(wl, ww, y, zone(), Theme.TIDE, 0.06f * t);
+            if (bent(e, line)) { // nodes (2026-12-11): the band follows the polyline, measured vertically
+                float a = ZONE_HINT_A * zoneK * introK * lineA;
+                if (a > 0.001f) bentZone(e, line, wl, wl + ww, Field.zoneHalf(), c, a);
+                float t = tideApproach[li] * lineA;
+                if (t > 0f) bentZone(e, line, wl, wl + ww, zone(), Theme.TIDE, 0.06f * t);
+                continue;
+            }
+            boolean tilted = tiltBegin(e, line);
+            // turned, the band reaches past the window so its ends never show inside the screen
+            float pad = tilted ? Field.zoneHalf() * Math.abs(tiltK * MathUtils.sinDeg(e.lineAngle(line))) + ww : 0f;
+            float twl = tx(wl) - pad;
+            float tww = tx(wl + ww) + pad - twl;
+            float a = ZONE_HINT_A * zoneK * introK * lineA;
+            if (a > 0.001f) zoneQuads(twl, tww, y, Field.zoneHalf(), c, a);
+            float t = tideApproach[li] * lineA;
+            if (t > 0f) zoneQuads(twl, tww, y, zone(), Theme.TIDE, 0.06f * t);
+            if (tilted) tiltEnd();
         }
-        float y0 = e.lineY(Line.LOWER);
-        float y1 = e.lineY(Line.UPPER);
+        // the separators run from the very bottom to the very top of the screen, whatever the lines do (2026-12-10:
+        // 「导轨的端点始终在屏幕上下边缘」)
+        float y0 = Field.boxBottom();
+        float y1 = Field.boxTop();
+        if (showH != Float.POSITIVE_INFINITY) { // opening / closing: only as far as the tips have grown
+            if (showH <= 0.5f) return;
+            float c = Field.y(Field.CY);
+            y0 = Math.max(y0, c - showH);
+            y1 = Math.min(y1, c + showH);
+        }
         for (int i = 0; i < lay.count(); i++) {
             if (!lay.active(i)) continue;
             float op = boundaryOpacity(lay, i);
@@ -369,6 +446,14 @@ final class FieldRenderer {
                 if (o2 > 0.01f) separator(lay.right(i), y0, y1, o2 * introK);
             }
         }
+    }
+
+    /**
+     * @return the chart's line opacity at the frame's beat ({@code lines.opacityEvents}, Kelvin 2026-12-03): the
+     *         line cores, glows, ticks and zone hints are drawn × this
+     */
+    private static float lineOpacity(GameEngine e) {
+        return e.chart().lineEvents().opacityAt(e.visualBeat());
     }
 
     /** Colour {@code c} at α {@code a} on the line at y, fading to 0 at {@code z} above and below it. */
@@ -394,7 +479,7 @@ final class FieldRenderer {
         draw.rectGradientH(x, y0, gw, y1 - y0, c1, c0, 1f);
     }
 
-    /** Separator α at {@code s} (0 at one line, 1 at the other): .34 at the lines, .16 mid-field, quadratic. */
+    /** Separator α at {@code s} (0 at one line, 1 at the other): quadratic from the lines to mid-field. */
     static float separatorAlpha(float s) {
         float t = 2f * s - 1f;
         return SEPARATOR_MID_A + (SEPARATOR_LINE_A - SEPARATOR_MID_A) * t * t;
@@ -408,44 +493,236 @@ final class FieldRenderer {
     }
 
     /**
-     * Normal block B: line cores (4 px, α .95, across the window; drawn as 48 rippling segments
+     * Normal block B: line cores (4 px, α .95 × the chart's line opacity, across the window; drawn as 48 rippling segments
      * while a High-quality ripple runs; lifted up to 4 px toward the field and up to 2 px thicker
      * during a TIDE swell) and lane ticks (2×20 {@code ink1 @ .75}), which pop in from the centre
      * outward during the first 0.35 s ({@code introT}).
      */
     void drawLines(GameEngine e, float now, float introT) {
         LaneLayout lay = e.layout();
-        float wl = lay.windowLeft();
-        float wr = lay.windowRight();
-        if (wr <= wl) return;
+        float wl = showX(lay.windowLeft());
+        float wr = showX(lay.windowRight());
+        if (wr - wl < 0.5f) return;
         int bounds = lay.count() + 1;
         float mid = (bounds - 1) * 0.5f;
+        float lineA = lineOpacity(e);
+        if (lineA <= 0.001f) return;
         for (int li = 0; li < Line.COUNT; li++) {
             Line line = Line.of(li);
-            float y = e.lineY(line);
+            float y = showY(e.lineY(line));
             Color c = lineColor(line);
             float sw = swellEnvelope(li, now);
+            if (bent(e, line)) {
+                bentCore(e, lay, line, wl, wr, (line == Line.UPPER ? -1f : 1f) * SWELL_LIFT * sw,
+                    2f + 0.5f * SWELL_THICKEN * sw, c, lineA, introT, mid);
+                continue;
+            }
+            boolean tilted = tiltBegin(e, line);
             float yc = y + (line == Line.UPPER ? -1f : 1f) * SWELL_LIFT * sw;
             float half = 2f + 0.5f * SWELL_THICKEN * sw;
-            if (rippling(li, now)) rippleCore(li, wl, wr, yc, half, c, now);
-            else draw.rect(wl, yc - half, wr - wl, 2f * half, c, 0.95f);
-            // ticks
+            if (rippling(li, now)) rippleCore(li, tx(wl), tx(wr), yc, half, c, 0.95f * lineA, now);
+            else draw.rect(tx(wl), yc - half, tx(wr) - tx(wl), 2f * half, c, 0.95f * lineA);
+            // ticks (on a tilted line, where each boundary crosses it)
             for (int i = 0; i < lay.count(); i++) {
                 if (!lay.active(i)) continue;
                 float k = tickK(introT, Math.abs(i - mid));
                 float op = boundaryOpacity(lay, i);
+                if (showW < 1f && (lay.left(i) < wl || lay.left(i) > wr)) k = 0f; // not reached yet by the opening line
                 if (k > 0f && op > 0.01f) {
-                    draw.rect(lay.left(i) - 1f, y - 10f * k, 2f, 20f * k, Theme.INK1, TICK_A * op);
+                    draw.rect(tx(lay.left(i)) - 1f, y - 10f * k, 2f, 20f * k, Theme.INK1, TICK_A * op * lineA);
                 }
                 if (i == lay.count() - 1 || !lay.active(i + 1)) {
                     float k2 = tickK(introT, Math.abs(i + 1 - mid));
                     float o2 = lay.opacity(i);
+                    if (showW < 1f && (lay.right(i) < wl || lay.right(i) > wr)) k2 = 0f;
                     if (k2 > 0f && o2 > 0.01f) {
-                        draw.rect(lay.right(i) - 1f, y - 10f * k2, 2f, 20f * k2, Theme.INK1, TICK_A * o2);
+                        draw.rect(tx(lay.right(i)) - 1f, y - 10f * k2, 2f, 20f * k2, Theme.INK1,
+                            TICK_A * o2 * lineA);
                     }
                 }
             }
+            if (tilted) tiltEnd();
         }
+    }
+
+    // ------------------------------------------------------------------ bent lines (nodes, 2026-12-11)
+
+    /** Stretch ends of a bent line inside the window ({@link #stretches}). */
+    private float[] segX = new float[16];
+
+    /** @return true when {@code line} is bent by nodes this frame: drawn stretch by stretch in the world, tilt included. */
+    private static boolean bent(GameEngine e, Line line) {
+        return e.lineNodes(line).n > 0;
+    }
+
+    /** @return y of {@code line} at world x as shown (nodes and tilt included); {@code right}: just right of a break. */
+    private float ny(GameEngine e, Line line, float x, boolean right) {
+        return showY(e.lineYAt(line, right ? x + 0.01f : x));
+    }
+
+    /** @return the turn of {@code line} at world x in degrees (its stretch there, tilt included). */
+    private static float nDeg(GameEngine e, Line line, float x) {
+        float d = e.lineYAt(line, x + 0.5f) - e.lineYAt(line, x - 0.5f);
+        return d == 0f ? 0f : MathUtils.atan2(d, 1f) * MathUtils.radiansToDegrees;
+    }
+
+    /** Fills {@link #segX} with wl, the nodes strictly inside the window, wr. @return how many */
+    private int stretches(GameEngine e, Line line, float wl, float wr) {
+        GameEngine.NodeLine nl = e.lineNodes(line);
+        if (segX.length < nl.n + 2) segX = new float[nl.n + 2];
+        int c = 0;
+        segX[c++] = wl;
+        for (int i = 0; i < nl.n; i++) if (nl.x[i] > wl && nl.x[i] < wr) segX[c++] = nl.x[i];
+        segX[c++] = wr;
+        return c;
+    }
+
+    /** The zone hint of a bent line: {@code z} above and below it, fading out, stretch by stretch. */
+    private void bentZone(GameEngine e, Line line, float wl, float wr, float z, Color c, float a) {
+        Theme.withAlpha(c, a, c0);
+        Theme.withAlpha(c, 0f, c1);
+        int n = stretches(e, line, wl, wr);
+        for (int s = 0; s + 1 < n; s++) {
+            float x0 = segX[s], x1 = segX[s + 1];
+            float y0 = ny(e, line, x0, true), y1 = ny(e, line, x1, false);
+            draw.quadV(x0, y0, y0 + z, x1, y1, y1 + z, c0, c1, 1f);
+            draw.quadV(x0, y0 - z, y0, x1, y1 - z, y1, c1, c0, 1f);
+        }
+    }
+
+    /** Core and ticks of a bent line: one straight stroke per stretch, round where two stretches meet. */
+    private void bentCore(GameEngine e, LaneLayout lay, Line line, float wl, float wr, float lift, float half,
+                          Color c, float lineA, float introT, float mid) {
+        int n = stretches(e, line, wl, wr);
+        for (int s = 0; s + 1 < n; s++) {
+            float x0 = segX[s], x1 = segX[s + 1];
+            draw.line(x0, ny(e, line, x0, true) + lift, x1, ny(e, line, x1, false) + lift, 2f * half, c, 0.95f * lineA);
+            if (s > 0) {
+                float yl = ny(e, line, x0, false), yr = ny(e, line, x0, true);
+                if (Math.abs(yl - yr) < 0.5f) draw.disc(x0, yr + lift, half, c, 0.95f * lineA);
+            }
+        }
+        for (int i = 0; i < lay.count(); i++) {
+            if (!lay.active(i)) continue;
+            float k = tickK(introT, Math.abs(i - mid));
+            float op = boundaryOpacity(lay, i);
+            if (showW < 1f && (lay.left(i) < wl || lay.left(i) > wr)) k = 0f;
+            if (k > 0f && op > 0.01f) tick(lay.left(i), ny(e, line, lay.left(i), true), k, op * lineA);
+            if (i == lay.count() - 1 || !lay.active(i + 1)) {
+                float k2 = tickK(introT, Math.abs(i + 1 - mid));
+                float o2 = lay.opacity(i);
+                if (showW < 1f && (lay.right(i) < wl || lay.right(i) > wr)) k2 = 0f;
+                if (k2 > 0f && o2 > 0.01f) tick(lay.right(i), ny(e, line, lay.right(i), false), k2, o2 * lineA);
+            }
+        }
+    }
+
+    private void tick(float x, float y, float k, float a) {
+        draw.rect(x - 1f, y - 10f * k, 2f, 20f * k, Theme.INK1, TICK_A * a);
+    }
+
+    /** {@link #drawAdditive} for a bent line: glows along each stretch; lane glows and beads where they meet the line. */
+    private void bentAdditive(GameEngine e, LaneLayout lay, Line line, int li, float wl, float wr, float tier,
+                              float beatPulse, float lineA, float now, float shimmer, Color c) {
+        int n = stretches(e, line, wl, wr);
+        float sw = swellEnvelope(li, now);
+        float lift = (line == Line.UPPER ? -1f : 1f) * SWELL_LIFT * sw;
+        float wt = now - winFlashT[li];
+        float wdur = winFlashMine[li] ? MINE_FLASH_SEC : LOST_FLASH_SEC;
+        for (int s = 0; s + 1 < n; s++) {
+            float x0 = segX[s], x1 = segX[s + 1];
+            float y0 = ny(e, line, x0, true), y1 = ny(e, line, x1, false);
+            float len = (float) Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+            if (len < 0.5f) continue;
+            float deg = MathUtils.atan2(y1 - y0, x1 - x0) * MathUtils.radiansToDegrees;
+            float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+            draw.sprite(draw.glowV(), cx, cy, len, 48f * tier, deg, c, (0.18f + 0.10f * beatPulse) * lineA);
+            if (sw > 0.002f && swellC[li] != null) {
+                draw.sprite(draw.glowV(), cx, cy + lift, len, 48f * (1f + 0.5f * sw), deg, swellC[li],
+                    SWELL_GLOW_A * sw * swellK[li] * lineA);
+            }
+            if (wt >= 0f && wt < wdur) {
+                Color fc = winFlashMine[li] ? Theme.MINE : Theme.LOST;
+                float a = (winFlashMine[li] ? 0.45f : 0.40f) * (1f - wt / wdur);
+                draw.sprite(draw.glowV(), cx, cy, len, 40f, deg, fc, a);
+                draw.sprite(core, cx, cy, len, 4f, deg, fc, a);
+            }
+        }
+        for (int i = 0; i < lay.count(); i++) {
+            if (!lay.active(i)) continue;
+            int j = idx(line, i);
+            float lx = lay.left(i);
+            float lw = lay.width(i);
+            float mx = lx + lw * 0.5f;
+            float my = ny(e, line, mx, false);
+            float deg = nDeg(e, line, mx);
+            float op = lay.opacity(i);
+            float ap = approachA[j];
+            if (ap > 0.002f) {
+                Color ac = approachMine[j] ? Theme.MINE : c;
+                draw.sprite(draw.glowV(), mx, my, lw, 40f, deg, ac, ap * op);
+                draw.sprite(core, mx, my, lw, 4f, deg, ac, ap * 0.8f * op);
+            }
+            float ft = now - flashT[j];
+            float fdur = flashMine[j] ? MINE_FLASH_SEC : LOST_FLASH_SEC;
+            if (ft >= 0f && ft < fdur) {
+                Color fc = flashMine[j] ? Theme.MINE : Theme.LOST;
+                float a = (flashMine[j] ? 0.45f : 0.40f) * (1f - ft / fdur);
+                draw.sprite(draw.glowV(), mx, my, lw, 40f, deg, fc, a);
+                draw.sprite(core, mx, my, lw, 4f, deg, fc, a);
+            }
+            float lv = level[j];
+            if (lv > 0.002f && op > 0.01f) {
+                float a = (holding[j] ? 0.28f + shimmer : 0.20f) * lv * op;
+                batch.setColor(c.r, c.g, c.b, a);
+                if (line == Line.UPPER) batch.draw(glowDown, lx, my - COLUMN_H, lw, COLUMN_H);
+                else batch.draw(glowUp, lx, my, lw, COLUMN_H);
+            }
+        }
+        for (int k = 0; k < MAX_BEADS; k++) {
+            float t = now - beadT[li][k];
+            if (t < 0f || t >= BEAD_SEC) continue;
+            float p = Anim.POW2_OUT.apply(t / BEAD_SEC);
+            float bx = beadX[li][k];
+            draw.sprite(draw.softDot(), bx, ny(e, line, bx, false), 40f + 240f * p, 40f * (1f - 0.4f * p),
+                nDeg(e, line, bx), c, 0.8f * (1f - t / BEAD_SEC));
+        }
+    }
+
+    // ------------------------------------------------------------------ tilted lines (2026-12-10)
+
+    private final Matrix4 tiltSaved = new Matrix4();
+    private final Matrix4 tiltTurn = new Matrix4();
+    /** 1 / cos of the line being drawn tilted (1 when flat): window x maps to {@link #tx} along it. */
+    private float tiltK = 1f;
+
+    /**
+     * Turns the batch about the middle of {@code line} (x {@link Field#CX}, its y) by its tilt
+     * ({@link GameEngine#lineAngle}), so what follows is drawn along the tilted line; nothing for a flat line.
+     *
+     * @return true when turned: {@link #tiltEnd} must follow
+     */
+    private boolean tiltBegin(GameEngine e, Line line) {
+        float deg = e.lineAngle(line);
+        tiltK = 1f;
+        if (deg == 0f) return false;
+        float y = showY(e.lineY(line));
+        tiltK = 1f / MathUtils.cosDeg(deg);
+        tiltSaved.set(batch.getTransformMatrix());
+        tiltTurn.set(tiltSaved).translate(Field.CX, y, 0f).rotate(0f, 0f, 1f, deg).translate(-Field.CX, -y, 0f);
+        batch.setTransformMatrix(tiltTurn);
+        return true;
+    }
+
+    /** Undoes {@link #tiltBegin}. */
+    private void tiltEnd() {
+        batch.setTransformMatrix(tiltSaved);
+        tiltK = 1f;
+    }
+
+    /** @return where window x is drawn along the line being drawn: where the vertical at x crosses it when tilted. */
+    private float tx(float x) {
+        return Field.CX + (x - Field.CX) * tiltK;
     }
 
     private static float tickK(float introT, float rank) {
@@ -475,10 +752,10 @@ final class FieldRenderer {
         return sum;
     }
 
-    private void rippleCore(int l, float wl, float wr, float y, float half, Color c, float now) {
+    private void rippleCore(int l, float wl, float wr, float y, float half, Color c, float alpha, float now) {
         float step = (wr - wl) / SEGMENTS;
         for (int s = 0; s <= SEGMENTS; s++) offs[s] = rippleOffset(l, wl + step * s, now);
-        float col = Color.toFloatBits(c.r, c.g, c.b, c.a * 0.95f);
+        float col = Color.toFloatBits(c.r, c.g, c.b, c.a * alpha);
         float u = 0.5f * (core.getU() + core.getU2());
         float v = 0.5f * (core.getV() + core.getV2());
         for (int s = 0; s < SEGMENTS; s++) {
@@ -504,7 +781,7 @@ final class FieldRenderer {
 
     /**
      * Additive block: line glows ({@code glow_v} 48 tall × combo tier, α .18 + beat pulse), the
-     * TIDE swell glow (hit colour, α .35 × its envelope, on the lifted line), approach glows,
+     * TIDE swell glow (hit colour, α .35 × its envelope, on the lifted line), both × the chart's line opacity, approach glows,
      * LOST / mine flashes, hit beads and lane column glows.
      *
      * @param combo     current combo (glow height tiers 1.0 / 1.15 / 1.3 at 0 / 50 / 100)
@@ -517,16 +794,27 @@ final class FieldRenderer {
         if (wr <= wl) return;
         float tier = combo >= 100 ? 1.3f : combo >= 50 ? 1.15f : 1f;
         float shimmer = 0.04f * MathUtils.sin(now * MathUtils.PI2 * 2f);
+        float lineA = lineOpacity(e);
+        float wl0 = showX(wl);
+        float wr0 = showX(wr);
+        if (wr0 - wl0 < 0.5f) return;
         for (int li = 0; li < Line.COUNT; li++) {
             Line line = Line.of(li);
-            float y = e.lineY(line);
+            float y = showY(e.lineY(line));
             Color c = lineColor(line);
-            draw.sprite(draw.glowV(), (wl + wr) * 0.5f, y, wr - wl, 48f * tier, c, 0.18f + 0.10f * beatPulse);
+            if (bent(e, line)) {
+                bentAdditive(e, lay, line, li, wl0, wr0, tier, beatPulse, lineA, now, shimmer, c);
+                continue;
+            }
+            boolean tilted = tiltBegin(e, line);
+            wl = tx(wl0);
+            wr = tx(wr0);
+            draw.sprite(draw.glowV(), (wl + wr) * 0.5f, y, wr - wl, 48f * tier, c, (0.18f + 0.10f * beatPulse) * lineA);
             float sw = swellEnvelope(li, now);
             if (sw > 0.002f && swellC[li] != null) {
                 float ys = y + (line == Line.UPPER ? -1f : 1f) * SWELL_LIFT * sw;
                 draw.sprite(draw.glowV(), (wl + wr) * 0.5f, ys, wr - wl, 48f * (1f + 0.5f * sw), swellC[li],
-                    SWELL_GLOW_A * sw * swellK[li]);
+                    SWELL_GLOW_A * sw * swellK[li] * lineA);
             }
             // window flash (missed TIDE)
             float wt = now - winFlashT[li];
@@ -540,8 +828,8 @@ final class FieldRenderer {
             for (int i = 0; i < lay.count(); i++) {
                 if (!lay.active(i)) continue;
                 int j = idx(line, i);
-                float lx = lay.left(i);
-                float lw = lay.width(i);
+                float lx = tx(lay.left(i));
+                float lw = lay.width(i) * tiltK;
                 float op = lay.opacity(i);
                 float ap = approachA[j];
                 if (ap > 0.002f) {
@@ -571,9 +859,10 @@ final class FieldRenderer {
                 float t = now - beadT[li][k];
                 if (t < 0f || t >= BEAD_SEC) continue;
                 float p = Anim.POW2_OUT.apply(t / BEAD_SEC);
-                draw.sprite(draw.softDot(), beadX[li][k], y, 40f + 240f * p, 40f * (1f - 0.4f * p), c,
+                draw.sprite(draw.softDot(), tx(beadX[li][k]), y, 40f + 240f * p, 40f * (1f - 0.4f * p), c,
                     0.8f * (1f - t / BEAD_SEC));
             }
+            if (tilted) tiltEnd();
         }
         batch.setColor(Color.WHITE);
     }

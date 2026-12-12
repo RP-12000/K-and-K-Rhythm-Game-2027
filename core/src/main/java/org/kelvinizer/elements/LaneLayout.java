@@ -78,6 +78,8 @@ public final class LaneLayout {
     /** Source of the global lane scale and the camera frame; null = 1 and 0 (a plain lane array). */
     private JudgementLine lines;
     private float axis = TILE_CENTRE;
+    /** World units per reference unit at the last update. */
+    private float kx = 1f;
     private int patternLanes = 1;
     private float patternWidth;
     private float patternOrigin;
@@ -182,6 +184,7 @@ public final class LaneLayout {
      */
     public void update(float beat, float left, float right, float xScale) {
         float kx = xScale > 0f && xScale < Float.POSITIVE_INFINITY ? xScale : 1f;
+        this.kx = kx;
         float g = lines != null ? lines.laneScaleAt(beat) : 1f;
         axis = TILE_CENTRE + (lines != null ? lines.cameraFrameAt(beat) : 0f) * kx;
         if (lines != null && !tiled) {
@@ -427,6 +430,34 @@ public final class LaneLayout {
     public float weight(int i) { return weights[i]; }
     /** @return Σ of the evaluated width weights. */
     public float totalWeight() { return totalWeight; }
+
+    /**
+     * @return where key {@code n} is, the centre it is drawn and judged by: its lane's centre, for a key on a sea
+     *         ({@link Note#free()}) its own x from the lanes' axis, or for a key between
+     *         two lanes ({@link Note#laneFrac()}) the spot between them, the first half of the way from its lane's
+     *         centre to the border and the second half from the border to the next lane's centre
+     */
+    public float keyCentre(Note n) {
+        if (n.free()) return axis + n.x() * kx;
+        int l = n.laneIndex();
+        float f = n.laneFrac();
+        if (f <= 0f || l + 1 >= count) return centre(l);
+        float border = (right(l) + left(l + 1)) * 0.5f;
+        if (f <= 0.5f) return centre(l) + (border - centre(l)) * (f * 2f);
+        return border + (centre(l + 1) - border) * ((f - 0.5f) * 2f);
+    }
+
+    /**
+     * @return the width of key {@code n}'s place: its lane's, between two lanes their widths mixed, on a sea
+     *         {@link Note#FREE_WIDTH}
+     */
+    public float keyWidth(Note n) {
+        if (n.free()) return Note.FREE_WIDTH * kx;
+        int l = n.laneIndex();
+        float f = n.laneFrac();
+        if (f <= 0f || l + 1 >= count) return widths[l];
+        return widths[l] + (widths[l + 1] - widths[l]) * f;
+    }
 
     /** @return true when lane {@code i} is at least {@link #MIN_ACTIVE_WIDTH} wide (drawn and touchable). */
     public boolean active(int i) {

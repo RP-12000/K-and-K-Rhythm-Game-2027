@@ -1,5 +1,6 @@
 package org.kelvinizer.ui;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -21,11 +22,14 @@ import java.nio.ByteBuffer;
  * 共用绘图服务：全游戏唯一的 {@link SpriteBatch}、
  * 程序生成的 1024² 图集（界面、背景和粒子的全部小图）、{@link ShapeDrawer} 和着色器用的噪声贴图。
  * 还提供矩形、圆、圆角矩形和面板等不分配内存的绘制方法；由 Main 持有，只释放一次。
+ * 正在用的材质包（{@link NoteSkin}）的图也打进这张图集；放不下就把图集加高到 1024×2048，再放不下就不用材质包。
  *
  * <p>Shared drawing service (DESIGN §1.6, §2.1, ARCHITECTURE §3): the one {@link SpriteBatch},
  * a procedurally generated, mipmapped 1024² atlas holding every UI / backdrop / particle sprite, the
  * {@link ShapeDrawer} bound to the atlas' {@code white} region, a separate 128² tiling
- * {@code noise} texture for shaders, and allocation-free rounded-rectangle helpers.
+ * {@code noise} texture for shaders, and allocation-free rounded-rectangle helpers. The active texture pack's
+ * images ({@link NoteSkin}) join the same atlas page, which grows to 1024 × 2048 when they do not fit beside the
+ * built-in sprites; a pack too large for that is left out (built-in look).
  *
  * <p>Context loss: the atlas and noise textures are uploaded from retained pixmaps as
  * <em>managed</em> textures, so libGDX re-uploads them automatically after an Android context
@@ -74,7 +78,9 @@ public final class Draw implements Disposable {
     private static final float RING_THIN_R = 0.48f;
 
     private final SpriteBatch batch;
-    private final PixmapPacker packer;
+    private PixmapPacker packer;
+    /** The active texture pack, or null for the built-in note look. */
+    private final NoteSkin skin;
     private final Texture atlasTexture;
     private final TextureAtlas atlas;
     private final Pixmap noisePixmap;
@@ -99,13 +105,26 @@ public final class Draw implements Disposable {
     /** Creates the batch, atlas, noise texture and shape drawer. Must run on the GL thread. */
     public Draw() {
         batch = new SpriteBatch(4000);
-        packer = new PixmapPacker(ATLAS_SIZE, ATLAS_SIZE, Pixmap.Format.RGBA8888, ATLAS_PADDING, true,
-            new PixmapPacker.GuillotineStrategy());
-        // every sprite is white × alpha; white padding keeps the mip levels from darkening edges
-        packer.setTransparentColor(new Color(1f, 1f, 1f, 0f));
+        NoteSkin s = NoteSkin.load();
+        newPacker(ATLAS_SIZE);
         packAll();
+        if (s != null && !s.pack(packer)) {
+            // a pack that does not fit beside the built-in sprites gets a page twice as tall
+            packer.dispose();
+            newPacker(2 * ATLAS_SIZE);
+            packAll();
+            if (!s.pack(packer)) {
+                if (Gdx.app != null) Gdx.app.error("Draw", "texture pack '" + s.name + "' too large: built-in look");
+                s.disposeImages();
+                s = null;
+                packer.dispose();
+                newPacker(ATLAS_SIZE);
+                packAll();
+            }
+        }
+        if (s != null) s.disposeImages();
         if (packer.getPages().size != 1) {
-            throw new GdxRuntimeException("Atlas overflows one " + ATLAS_SIZE + "² page: " + packer.getPages().size);
+            throw new GdxRuntimeException("Atlas overflows one page: " + packer.getPages().size);
         }
         Pixmap page = packer.getPages().first().getPixmap();
         atlasTexture = new Texture(new PixmapTextureData(page, Pixmap.Format.RGBA8888, true, false, true));
@@ -124,6 +143,8 @@ public final class Draw implements Disposable {
                 r.getWidth(), r.getHeight());
             regions.put(RING_WATER + i, ringWater[i]);
         }
+        if (s != null) s.resolve(packer, atlasTexture);
+        skin = s;
         white = regions.get(WHITE);
         whiteCore = new TextureRegion(white, 1, 1, 2, 2);
         softDot = regions.get(SOFT_DOT);
@@ -162,7 +183,20 @@ public final class Draw implements Disposable {
         shapes = new ShapeDrawer(batch, whiteCore);
     }
 
+    /** A fresh packer for the one atlas page, {@link #ATLAS_SIZE} wide and {@code height} high. */
+    private void newPacker(int height) {
+        packer = new PixmapPacker(ATLAS_SIZE, height, Pixmap.Format.RGBA8888, ATLAS_PADDING, true,
+            new PixmapPacker.GuillotineStrategy());
+        // every sprite is white × alpha; white padding keeps the mip levels from darkening edges
+        packer.setTransparentColor(new Color(1f, 1f, 1f, 0f));
+    }
+
     // ------------------------------------------------------------------ accessors
+    /** The active texture pack (its regions are on {@link #atlasTexture()}), or null for the built-in note look. */
+    public NoteSkin skin() {
+        return skin;
+    }
+
     /** The shared SpriteBatch (do not dispose). */
     public SpriteBatch batch() {
         return batch;

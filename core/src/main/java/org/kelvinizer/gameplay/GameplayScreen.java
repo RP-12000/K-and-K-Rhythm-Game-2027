@@ -6,6 +6,8 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.MathUtils;
+import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
 import org.kelvinizer.Main;
 import org.kelvinizer.Params;
 import org.kelvinizer.audio.SongClock;
@@ -24,6 +26,7 @@ import org.kelvinizer.profile.Settings;
 import org.kelvinizer.transition.TransitionLayer;
 import org.kelvinizer.ui.Backdrop;
 import org.kelvinizer.ui.Haptics;
+import org.kelvinizer.ui.JacketBlur;
 import org.kelvinizer.ui.KkScreen;
 import org.kelvinizer.ui.Pressable;
 import org.kelvinizer.ui.Theme;
@@ -70,10 +73,13 @@ import java.util.Arrays;
  * drawn); the music starts when the clock crosses 0. Nothing is judged before that. A pause
  * during the pre-roll restarts it from the 3.
  *
- * <p><b>Stretch</b> (Kelvin 2026-10-12 16:09 / 16:17): the playfield fills the screen at every aspect.
+ * <p><b>Box</b> (Kelvin 2026-12-06, replacing the stretch to fill of 2026-10-12): the playfield is the largest
+ * 16 : 10 box centred on the screen; the backdrop fills the screen and the chart is clipped to the box. On a
+ * screen taller than 16 : 10 the box is the whole screen: the field's coordinates stretch to its height
+ * ({@link Field#fit}), shapes are not stretched.
  * {@link #begin} and every frame fit {@link Field} to the visible world; a change (a desktop resize, also
  * during the pre-roll or a pause) makes the engine re-evaluate its frame geometry, and the edge entries
- * follow on the next frame. The corner HUD stays pinned to the corners, unstretched.
+ * follow on the next frame. The corner HUD stays pinned to the box's corners, unscaled.
  */
 public class GameplayScreen extends KkScreen<Main> {
     /** Length of each resume countdown step (s): one second, as at the start (Kelvin 2026-10-21 16:45). */
@@ -100,6 +106,8 @@ public class GameplayScreen extends KkScreen<Main> {
     private double[] autoHitMs;
     /** The next of {@link #autoHitMs} to hand to the output. */
     private int autoHitNext;
+    /** Per note: a DRAG caught early whose hit sound is already timed (so its HIT plays none). */
+    private boolean[] dragSound = new boolean[0];
     /** Seconds since {@link #begin} (screen time, also while paused). */
     protected float time;
     /** Seconds the run has been unpaused since it started (playfield effects; frozen while paused). */
@@ -115,6 +123,7 @@ public class GameplayScreen extends KkScreen<Main> {
     private final Settings defaults = new Settings();
     private final FieldRenderer field;
     private final NoteRenderer notes;
+    private final VJudgeArrows vjArrows;
     private final TrailRenderer trails;
     private final FeedbackLayer feedback;
     /** The TIDE hit effect (DESIGN §19.2), block A. */
@@ -143,6 +152,10 @@ public class GameplayScreen extends KkScreen<Main> {
     private int[] holdFx = new int[0];
     /** The base point of the STREAM last asked ({@link #holdBase}). */
     private final float[] basePt = new float[2];
+    /** Scratch point of a key on a turned TIDE ({@link NoteRenderer#seaPoint}). */
+    private final float[] seaPt = new float[2];
+    private final Rectangle boxArea = new Rectangle();
+    private final Rectangle boxScissor = new Rectangle();
     /** The faint dot where a touch hits no zone: the tutorial's (players' SHOW TOUCHES draws {@link #marks}). */
     private boolean strayDots;
     private boolean showTouches;
@@ -164,13 +177,11 @@ public class GameplayScreen extends KkScreen<Main> {
     @SuppressWarnings("unused")
     private final Pressable resume;
 
-    // backdrop hooks: the wash is the library's (shared with the result), the song bg is ours,
-    // ChartVisualizer.png is held from the kit's ArtCache until dispose
-    private static final String DEFAULT_ART = "ChartVisualizer.png";
+    // backdrop hooks: the wash is the library's (shared with the result), the song bg is ours
     private Texture wash;
     private Texture art;
-    private Texture defaultArt;
-    private boolean defaultArtTried;
+    /** True when {@link #art} is the blurred jacket ({@link JacketBlur}), not the song's own background. */
+    private boolean artIsJacket;
     private String constText = "";
 
     /** Creates the screen once (Main caches it). */
@@ -179,12 +190,17 @@ public class GameplayScreen extends KkScreen<Main> {
         settings = defaults;
         field = new FieldRenderer(game.draw());
         notes = new NoteRenderer(game.draw());
+        vjArrows = new VJudgeArrows();
         trails = new TrailRenderer(notes);
         feedback = new FeedbackLayer(game.draw());
         tideWash = new TideWash(game.draw(), field);
         marks = new TouchMarks(game.draw());
         veilFx = new VeilRenderer(game.draw());
         curtainFx = new VeilRenderer(game.draw(), true);
+        // one scene buffer pair for both: the veils and the curtains draw into the same frame
+        veilFx.shareScene(curtainFx);
+        // the curtains are drawn after everything else that reads the frame: they show the scene on the window
+        curtainFx.lastReader(true);
         hud = new GameplayHud(game.fonts(), game.draw(), game.glitch(), feedback);
         pauseControl = hud.pause();
         overlay = new RunOverlay(game.fonts(), game.draw(), game.glitch());
@@ -251,21 +267,22 @@ public class GameplayScreen extends KkScreen<Main> {
         // session), so the first judgement never waits for a load
         if (game.audio() != null) game.audio().hitSound();
         applyOffsets();
-        // the playfield fills the screen (Kelvin 16:17): fit the stretch before the engine and the edge entries use it
+        // the playfield's 16:10 box (Kelvin 2026-12-06): fit it before the engine and the edge entries use it
         Field.fit(Ui.worldW(), Ui.worldH());
         engine.load(chart, autoplay);
         autoHitMs = autoplay && game.audio() != null && game.audio().timesHits() ? hitTimes(chart) : null;
         autoHitNext = 0;
+        if (dragSound.length < chart.noteCount()) dragSound = new boolean[chart.noteCount()];
+        Arrays.fill(dragSound, 0, chart.noteCount(), false);
         game.hitFx().clear();
 
         String title = song != null ? song.title() : chart.title();
         constText = song != null ? song.constantText(diff) : chart.chartConstant();
         if (constText == null) constText = "";
         field.begin(chart);
-        // compile the veil / curtain shaders and make the capture texture now, while the cover is still closed:
-        // doing it in the first drawn frame stalls long enough to let the song clock run past the first note
-        veilFx.prewarm();
-        curtainFx.prewarm();
+        // the veil / curtain shaders and buffers, the font pages and the art are made in prepareStep, a piece a
+        // frame, still under the cover: made in the first drawn frame they stalled it long enough to let the song
+        // clock run past the first note
         // the note size sets how far a turned body reaches, so which notes slide in (DESIGN §5.4)
         notes.setStyle(settings.noteSizeScale, game.hitFx().quality() == HitFx.QUALITY_HIGH);
         notes.setHitPoint(settings.hitPointPx);
@@ -275,13 +292,217 @@ public class GameplayScreen extends KkScreen<Main> {
         trails.begin(chart);
         feedback.clear();
         tideWash.clear();
-        hud.begin(title, diff, constText, autoplay, settings);
-        menu.prewarm();
-        overlay.begin(autoplay, !tutorial());
+        hud.begin(title, diff, constText, autoplay, settings, false);
         // the end banner waits 1 s after the music and stays 2 s, then the result (Kelvin 2026-10-17)
-        engine.setFinishDelayMs(tutorial() ? Params.FINISH_DELAY_MS : Params.BANNER_FINISH_DELAY_MS);
-        loadBackdropArt();
+        // the tutorial has no end banner, but its field still closes ({@link #showT})
+        engine.setFinishDelayMs(tutorial() ? FieldRenderer.SHOW_SEC * 1000f : Params.BANNER_FINISH_DELAY_MS);
+        disposeSongArt();
+        startArtDecode();
+        prep = 0;
+        prepSub = 0;
+        startGate = 0f;
+        fastFrames = 0;
     }
+
+    /** The next step of {@link #prepareStep}; {@link #PREP_DONE} once all are done. */
+    private int prep = PREP_DONE;
+    private static final int PREP_DONE = 1 << 20;
+
+    /**
+     * The heavy part of loading a run, one piece a frame, so the loading cover keeps moving (Anna 2026-12-06: the
+     * first time into a song the cover stood still for 1 to 4 s): the veil and curtain shaders and buffers, the
+     * HUD's and the pause menu's font pages, the backdrop art, then a hidden rehearsal of the chart's veils and
+     * curtains ({@link #rehearse}), so the first frames that really show them make nothing new and wait for nothing
+     * in the driver. Main calls it once a frame, before the window is cleared, after {@link #begin} and before it
+     * shows the screen, until it returns true.
+     *
+     * @return true when the run is ready to show
+     */
+    public boolean prepareStep() {
+        if (prep >= PREP_DONE) return true;
+        int step = prep++;
+        switch (step) {
+            case 0:
+                // the veil and curtain shaders, one a frame, then their buffers
+                if (veilFx.prewarmStep(prepSub++)) prep = 0;
+                else prepSub = 0;
+                return false;
+            case 1:
+                if (curtainFx.prewarmStep(prepSub++)) prep = 1;
+                else prepSub = 0;
+                return false;
+            case 2: menu.prewarm(); return false;
+            case 3: overlay.begin(autoplay, !tutorial()); return false;
+            case 4: rehearse(true, true, false); return false;
+            case 5: rehearse(false, true, true); return false;
+            case 6: rehearse(false, true, false); return false;
+            case 7: rehearse(true, false, false); return false;
+            case 8:
+                // the HUD's font pages, one a frame
+                if (!hud.warmStep()) prep = 8;
+                return false;
+            default:
+                // the backdrop art, decoded meanwhile on its own thread: waited for here at most a second more
+                if (prepWaitFrom == 0L) prepWaitFrom = System.nanoTime();
+                if (!artReady() && System.nanoTime() - prepWaitFrom < 1_000_000_000L) {
+                    prep = step;
+                    return false;
+                }
+                loadBackdropArt();
+                prep = PREP_DONE;
+                return true;
+        }
+    }
+
+    private long prepWaitFrom;
+    private int prepSub;
+
+    /** Decodes the backdrop art ({@link #loadBackdropArt}) off the GL thread; one thread, made when first needed. */
+    private static java.util.concurrent.ExecutorService artDecoder;
+    /** The decode under way or done for this run, or null when the setting is off. */
+    private java.util.concurrent.Future<ArtPixmap> artJob;
+
+    /** A decoded backdrop: the song's own background ({@code file}) or its blurred jacket ({@code file} null). */
+    private static final class ArtPixmap {
+        final com.badlogic.gdx.graphics.Pixmap pixmap;
+        final FileHandle file;
+
+        ArtPixmap(com.badlogic.gdx.graphics.Pixmap pixmap, FileHandle file) {
+            this.pixmap = pixmap;
+            this.file = file;
+        }
+    }
+
+    /** Starts decoding this run's backdrop art on the decoder thread (the picture is the same as before). */
+    private void startArtDecode() {
+        dropArtJob();
+        prepWaitFrom = 0L;
+        if (!settings.backgroundArt) return;
+        final FileHandle jacket = song != null && song.jacket() != null ? song.jacket() : chart.jacketFile();
+        final FileHandle bg = song != null ? song.background() : null;
+        final float[] box = song != null ? song.jacket16x9() : null;
+        if (artDecoder == null) {
+            artDecoder = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "kk-art");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        artJob = artDecoder.submit(() -> {
+            if (bg != null && bg.exists()) {
+                try {
+                    return new ArtPixmap(new com.badlogic.gdx.graphics.Pixmap(bg), bg);
+                } catch (Exception e) {
+                    // falls back to the jacket, as before
+                }
+            }
+            return new ArtPixmap(JacketBlur.pixmap(jacket, box), null);
+        });
+    }
+
+    private boolean artReady() {
+        return artJob == null || artJob.isDone();
+    }
+
+    /** @return the decoded art (waits for it), or null; this run's job is taken either way. */
+    private ArtPixmap takeArt() {
+        java.util.concurrent.Future<ArtPixmap> job = artJob;
+        artJob = null;
+        if (job == null) return null;
+        try {
+            return job.get();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Drops an earlier run's art decode that was never used, freeing its pixmap. */
+    private void dropArtJob() {
+        ArtPixmap a = takeArt();
+        if (a != null && a.pixmap != null) a.pixmap.dispose();
+    }
+
+    /**
+     * Draws the chart's first showing curtains and veils once, in the order and the combination a real frame does,
+     * straight onto the window, which Main clears afterwards (the loading cover is drawn over that frame anyway):
+     * a GPU driver finishes a shader, a buffer or a blend state the first time it really draws with it, and on Mate 9
+     * that took one frame up to 70 ms after the music had started.
+     *
+     * @param curtains draw the curtains
+     * @param veils    draw the veils
+     * @param mark     draw a veiled finger's glitch mark too
+     */
+    private void rehearse(boolean curtains, boolean veils, boolean mark) {
+        if (Gdx.gl == null || chart == null) return;
+        float cb = curtains ? firstShown(engine.curtains()) : Float.NaN;
+        float vb = veils ? firstShown(engine.veils()) : Float.NaN;
+        boolean curtained = !Float.isNaN(cb) && curtainFx.prepare(engine.curtains(), cb, 0f, 1f);
+        boolean veiled = !Float.isNaN(vb) && veilFx.prepare(engine.veils(), vb, 0f, 1f);
+        if (!curtained && !veiled) {
+            curtainFx.prepare(null, 0f, 0f, 0f);
+            veilFx.prepare(null, 0f, 0f, 0f);
+            return;
+        }
+        boolean glitchMarks = mark && veiled;
+        // a screen not shown yet has never been sized
+        Ui.applyViewport(viewport, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
+        viewport.apply();
+        batch.setProjectionMatrix(camera.combined);
+        batch.begin();
+        LaneLayout lay = engine.layout();
+        float ly = engine.lineY(Line.LOWER), lh = field.strokeHalf(Line.LOWER, 0f);
+        float uy = engine.lineY(Line.UPPER), uh = field.strokeHalf(Line.UPPER, 0f);
+        if (veiled) veilFx.prePasses(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
+        curtainFx.sceneBegin(batch);
+        veilFx.lastReader(!curtained && !glitchMarks);
+        boolean boxed = clipToBox();
+        if (veiled) {
+            if (veilFx.clipBegin(batch, false)) veilFx.clipEnd(batch);
+            veilFx.draw(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
+            if (veilFx.clipBegin(batch, true)) veilFx.clipEnd(batch);
+        }
+        if (boxed) {
+            batch.flush();
+            ScissorStack.popScissors();
+        }
+        if (glitchMarks) {
+            veilFx.drawTouch(batch, Ui.worldW() * 0.5f, Ui.worldH() * 0.5f, glitchMarkRadius(), 1f, 0f, 0);
+        }
+        if (curtained) {
+            curtainFx.draw(batch);
+            if (curtainFx.clipBegin(batch, true)) curtainFx.clipEnd(batch);
+        }
+        curtainFx.sceneEnd(batch);
+        batch.end();
+        curtainFx.prepare(null, 0f, 0f, 0f);
+        veilFx.prepare(null, 0f, 0f, 0f);
+    }
+
+    /** @return the first beat, on a quarter-beat grid, at which one of {@code veils} shows, or NaN for none. */
+    private static float firstShown(org.kelvinizer.elements.Veil[] veils) {
+        if (veils == null) return Float.NaN;
+        float best = Float.NaN;
+        for (org.kelvinizer.elements.Veil v : veils) {
+            float from = v.startTime(), to = v.endTime();
+            if (!Float.isNaN(best) && from >= best) continue;
+            for (int i = 0; i < 256; i++) {
+                float beat = from + 0.25f * i;
+                if (beat > to || (!Float.isNaN(best) && beat >= best)) break;
+                if (v.opacityAt(beat) > 0.003f) {
+                    best = beat;
+                    break;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** The song start gate (see draw): frames in a row under {@link #START_FAST_SEC}, and how long it waited. */
+    private int fastFrames;
+    private float startGate;
+    private static final int START_FAST_FRAMES = 3;
+    private static final float START_FAST_SEC = 0.025f;
+    private static final float START_GATE_MAX_SEC = 2f;
 
     /**
      * The song clock starts before the first note can be drawn (DESIGN §5.11), so the first frame
@@ -299,15 +520,34 @@ public class GameplayScreen extends KkScreen<Main> {
     }
 
     /**
-     * Jacket wash (16×16, linear) and the image hook (song bg, else ChartVisualizer.png), DESIGN
-     * §2.7–§2.8. The wash comes from {@link org.kelvinizer.library.SongLibrary#wash(FileHandle)}:
+     * Jacket wash (16×16, linear) and the image hook (the song's bg, else its blurred jacket, {@link JacketBlur}),
+     * DESIGN §2.7–§2.8. The wash comes from {@link org.kelvinizer.library.SongLibrary#wash(FileHandle)}:
      * Main's chart loader already computed it off the render thread, the result screen reuses it.
      */
     private void loadBackdropArt() {
         disposeSongArt();
         FileHandle jacket = song != null && song.jacket() != null ? song.jacket() : chart.jacketFile();
         wash = jacket != null && game.library() != null ? game.library().wash(jacket) : null;
-        if (!settings.backgroundArt) return;
+        ArtPixmap decoded = takeArt();
+        if (!settings.backgroundArt) {
+            if (decoded != null && decoded.pixmap != null) decoded.pixmap.dispose();
+            return;
+        }
+        if (decoded != null && decoded.file != null) {
+            // the file stays the texture's source: it is read again after a lost GL context, as before
+            try {
+                art = new Texture(new com.badlogic.gdx.graphics.glutils.FileTextureData(decoded.file, decoded.pixmap,
+                    null, false));
+                art.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            } catch (Exception e) {
+                art = null;
+            }
+        } else if (decoded != null) {
+            art = JacketBlur.texture(decoded.pixmap);
+            artIsJacket = art != null;
+        }
+        if (decoded != null && (art != null || decoded.file == null)) return;
+        // not decoded ahead (should not happen): as before, here
         FileHandle bg = song != null ? song.background() : null;
         if (bg != null && bg.exists()) {
             try {
@@ -317,22 +557,39 @@ public class GameplayScreen extends KkScreen<Main> {
                 art = null;
             }
         }
+        if (art == null) { // no background of its own: the jacket, blurred (Kelvin 2026-12-03)
+            art = JacketBlur.make(jacket, song != null ? song.jacket16x9() : null);
+            artIsJacket = art != null;
+        }
     }
 
+    /**
+     * The song's own background when it has one, else its blurred jacket (Kelvin 2026-12-03), when the setting
+     * allows it. A song with neither plays on the plain play field (Kelvin 2026-11-27 12:01: no default picture and
+     * no dim over it any more).
+     */
     private Texture imageHook() {
-        if (!settings.backgroundArt) return null;
-        if (art != null) return art;
-        if (!defaultArtTried) {
-            defaultArtTried = true;
-            defaultArt = game.art().acquire(DEFAULT_ART);
-        }
-        return defaultArt;
+        return settings.backgroundArt ? art : null;
     }
 
     private void disposeSongArt() {
         wash = null; // the library's
         if (art != null) art.dispose();
         art = null;
+        artIsJacket = false;
+    }
+
+    /**
+     * @return the field's opening / closing time ({@link FieldRenderer#show}, Kelvin 2026-12-11): the pre-roll's
+     *         first 3 s open the field out of the centre; once the run is over (the music ended, or a note longer
+     *         than it, {@link GameEngine#endMs()}) it closes back in 3 s, the end banner's wait and stay (the tutorial
+     *         too, Kelvin 2026-12-11 「新手教程也要啊」).
+     */
+    private float showT() {
+        if (!started) return 0f;
+        if (preroll >= 0f) return preroll;
+        double past = engine.judgeMs() - engine.endMs();
+        return past > 0.0 ? FieldRenderer.SHOW_SEC - (float) (past / 1000.0) : FieldRenderer.SHOW_SEC;
     }
 
     /** True for the tutorial run ({@link IntroductionScreen}). */
@@ -400,7 +657,9 @@ public class GameplayScreen extends KkScreen<Main> {
         b.setDim(settings.backgroundDim);
         b.setWash(wash, JACKET_WASH_ALPHA, song != null ? song.jacket16x9() : null);
         Texture img = imageHook();
-        b.setImage(img, img != null ? ART_ALPHA * MathUtils.clamp(settings.artOpacity, 0f, 1f) : 0f);
+        float artAlpha = artIsJacket ? MathUtils.clamp(settings.jacketOpacity, 0f, 1f) // JACKET BACKGROUND
+            : ART_ALPHA * MathUtils.clamp(settings.artOpacity, 0f, 1f);
+        b.setImage(img, img != null ? artAlpha : 0f);
         b.setComboLife(0);
     }
 
@@ -434,9 +693,8 @@ public class GameplayScreen extends KkScreen<Main> {
         fade.dispose();
         veilFx.dispose();
         curtainFx.dispose();
+        dropArtJob();
         disposeSongArt();
-        if (defaultArt != null) game.art().release(DEFAULT_ART);
-        defaultArt = null;
     }
 
     // ================================================================== frame
@@ -444,8 +702,10 @@ public class GameplayScreen extends KkScreen<Main> {
     @Override
     protected void draw(float delta) {
         time += delta;
+        // the raw frame time: the clamped delta would hide a long frame
+        fastFrames = Gdx.graphics.getDeltaTime() < START_FAST_SEC ? fastFrames + 1 : 0;
         if (chart == null) return;
-        // a resize stretches the field anew; the engine re-evaluates its frame geometry even while it waits
+        // a resize fits the field anew; the engine re-evaluates its frame geometry even while it waits
         if (Field.fit(Ui.worldW(), Ui.worldH())) engine.refreshGeometry();
         if (!started && !inputLocked() && !menuOpen) {
             started = true; // t = 0: the pre-roll starts, the song clock waits (DESIGN §5.11)
@@ -471,7 +731,13 @@ public class GameplayScreen extends KkScreen<Main> {
         if (preroll >= 0f && !menuOpen) {
             preroll += delta;
             // the float sum of frame steps can land a hair short of 3.3: count it as there
-            if (preroll >= RunOverlay.PREROLL_SEC - 1e-4f) {
+            // the music waits for three frames in a row under 25 ms, at most 2 s (a first frame of a new effect can
+            // stall the GPU driver; the song clock must not run past notes meanwhile)
+            if (preroll >= RunOverlay.PREROLL_SEC - 1e-4f && fastFrames < START_FAST_FRAMES
+                && startGate < START_GATE_MAX_SEC) {
+                startGate += delta;
+                preroll = RunOverlay.PREROLL_SEC;
+            } else if (preroll >= RunOverlay.PREROLL_SEC - 1e-4f) {
                 preroll = -1f;
                 engine.start();
             }
@@ -502,8 +768,25 @@ public class GameplayScreen extends KkScreen<Main> {
         int combo = engine.scores().combo();
         game.backdrop().setComboLife(combo);
 
+        // the chart fades back in through the resume countdown (Kelvin 2026-10-21 15:40)
+        float fadeA = countdown >= 0f ? countFade(countdown) : 1f;
+        boolean curtained = curtainFx.prepare(engine.curtains(), engine.visualBeat(), runTime, fadeA);
+        boolean veiled = veilFx.prepare(engine.veils(), engine.visualBeat(), runTime, fadeA);
         batch.begin();
+        // under a curtain, a veil or a glitch mark the frame is drawn off screen, where they read it, and shown once at
+        // the end (Kelvin 2026-12-06: copying the window made Mate 9 drop frames; any number of them copies nothing)
+        boolean glitchMarks = marks.anyGlitch(time);
+        if (veiled) {
+            // the veils' pre-passes read nothing of the frame: done before it, so they do not break into it
+            LaneLayout lay = engine.layout();
+            veilFx.prePasses(batch, engine.lineY(Line.LOWER), field.strokeHalf(Line.LOWER, runTime),
+                engine.lineY(Line.UPPER), field.strokeHalf(Line.UPPER, runTime), lay.windowLeft(), lay.windowRight());
+        }
+        if (curtained || veiled || glitchMarks) curtainFx.sceneBegin(batch);
+        // with no curtain or glitch mark after them, the veils are the last to read the frame
+        veilFx.lastReader(!curtained && !glitchMarks);
         game.backdrop().render(batch, viewport, runDelta);
+        boolean boxed = clipToBox();
         // culling + approach state first: a TIDE approach brightens the zone hint of block A
         field.clearApproach();
         notes.setStyle(settings.noteSizeScale, fx.quality() == HitFx.QUALITY_HIGH);
@@ -515,16 +798,13 @@ public class GameplayScreen extends KkScreen<Main> {
         trails.prepare(engine, tideWash.quadsBound()); // block A may share block B's flush
         // ---- normal block A
         drawAbyssPressure();
-        // the chart fades back in through the resume countdown (Kelvin 2026-10-21 15:40)
-        float fadeA = countdown >= 0f ? countFade(countdown) : 1f;
         boolean faded = fadeA < 1f && fade.begin(batch, fadeA);
+        field.show(showT());
         field.drawUnder(engine, zoneStrength(), MathUtils.clamp(introT / 0.35f, 0f, 1f));
         tideWash.draw(engine);  // above the lane field, beneath notes, judgement word and HUD
         if (faded) fade.end(batch);
         // the veils cover the field and the notes (block B); the HUD beneath the notes stays above the most
         // prominent one: drawn outside it here, inside it again after the veils (CHART_FORMAT_v4 §6.10)
-        boolean veiled = veilFx.prepare(engine.veils(), engine.visualBeat(), runTime, fadeA);
-        boolean curtained = curtainFx.prepare(engine.curtains(), engine.visualBeat(), runTime, fadeA);
         boolean clipped = veiled && veilFx.clipBegin(batch, false);
         hud.drawUnder(batch, introT, runTime, !menuOpen);
         // ---- HUD-under text (recorded, then one draw call per font page)
@@ -543,6 +823,7 @@ public class GameplayScreen extends KkScreen<Main> {
         field.drawLines(engine, runTime, introT);
         notes.drawBands(engine, runTime); // TIDE STREAM bands beneath trails, lane notes and mines
         trails.draw(engine);   // afterimages beneath every live note (ARCHITECTURE §17)
+        notes.drawTethers(engine); // the lines joining tethered DRAGs, beneath the notes (2026-12-10)
         notes.draw(engine, runTime);
         if (faded) fade.end(batch);
         if (veiled) drawVeils(clipped);
@@ -556,6 +837,7 @@ public class GameplayScreen extends KkScreen<Main> {
         faded = fadeA < 1f && fade.begin(batch, fadeA);
         field.drawAdditive(engine, runTime, combo, beatPulse());
         notes.drawGlows();
+        vjArrows.draw(game.draw(), engine); // 垂判 / 无垂判 warning arrows (2026-12-10)
         if (faded) fade.end(batch);
         feedback.drawAdditive(runTime);
         overlay.drawBurst(batch, engine.judgeMs(), engine.endMs());
@@ -563,6 +845,10 @@ public class GameplayScreen extends KkScreen<Main> {
         fx.draw(batch);
         if (faded) fade.end(batch);
         batch.setBlendFunctionSeparate(src, dst, srcA, dstA);
+        if (boxed) {
+            batch.flush();
+            ScissorStack.popScissors();
+        }
         marks.draw(batch, veilFx, time, showTouches, glitchMarkRadius()); // over the notes and effects, under the HUD
         // ---- HUD-over
         drawExtras(delta);
@@ -578,13 +864,36 @@ public class GameplayScreen extends KkScreen<Main> {
             hud.drawCornerText(text, introT);
             text.replay();
             curtainFx.draw(batch);
+            // the combo and the judgement word stay readable above the curtain (Kelvin 2026-12-06: under the
+            // full-screen curtain at the start of My Soul Deep the combo could not be seen)
+            if (curtainFx.clipBegin(batch, true)) {
+                text.start(batch);
+                hud.drawUnderText(text, engine, runTime, !menuOpen && countdown < 0f);
+                text.replay();
+                curtainFx.clipEnd(batch);
+            }
         }
         menu.drawShapes(batch);
         text.start(batch);
         if (!curtained) hud.drawCornerText(text, introT);
         menu.drawText(text);
         text.replay();
+        curtainFx.sceneEnd(batch);
         batch.end();
+    }
+
+    /**
+     * Flushes the batch and clips what follows to the field's 16 : 10 box ({@link Field#boxLeft} etc.): the chart stays
+     * in the box, the backdrop fills the screen (Kelvin 2026-12-06).
+     *
+     * @return true when a scissor was pushed (pop it after the chart)
+     */
+    private boolean clipToBox() {
+        float l = Field.boxLeft(), b = Field.boxBottom();
+        boxArea.set(l, b, Field.boxRight() - l, Field.boxTop() - b);
+        viewport.calculateScissors(batch.getTransformMatrix(), boxArea, boxScissor);
+        batch.flush();
+        return ScissorStack.pushScissors(boxScissor);
     }
 
     /**
@@ -677,10 +986,11 @@ public class GameplayScreen extends KkScreen<Main> {
         if (t < 0f || t > ABYSS_PULSE_SEC) return;
         float a = 0.06f * (1f - t / ABYSS_PULSE_SEC);
         float s = 1000f;
-        game.draw().glowDot(Ui.left(), Ui.bottom(), s, Theme.GLITCH_M, a);
-        game.draw().glowDot(Ui.right(), Ui.bottom(), s, Theme.GLITCH_M, a);
-        game.draw().glowDot(Ui.left(), Ui.top(), s, Theme.GLITCH_M, a);
-        game.draw().glowDot(Ui.right(), Ui.top(), s, Theme.GLITCH_M, a);
+        float l = Field.boxLeft(), r = Field.boxRight(), lo = Field.boxBottom(), hi = Field.boxTop(); // the box's
+        game.draw().glowDot(l, lo, s, Theme.GLITCH_M, a);
+        game.draw().glowDot(r, lo, s, Theme.GLITCH_M, a);
+        game.draw().glowDot(l, hi, s, Theme.GLITCH_M, a);
+        game.draw().glowDot(r, hi, s, Theme.GLITCH_M, a);
     }
 
     // ================================================================== events
@@ -690,32 +1000,58 @@ public class GameplayScreen extends KkScreen<Main> {
         boolean high = fx.quality() == HitFx.QUALITY_HIGH;
         while (engine.pollEvent(ev)) {
             Line line = ev.line;
-            float ly = line != null ? engine.lineY(line) : ev.y;
+            // where the note lands: its line, or its sea for a key written on one
+            float ly = line == null ? ev.y : ev.note >= 0 ? engine.landY(chart.notes()[ev.note]) : engine.lineY(line);
+            float ex = ev.x;
+            if (line != null && ev.note >= 0) { // a key on a turned TIDE: where the TIDE turns it to
+                seaPt[0] = ex;
+                seaPt[1] = ly;
+                if (notes.seaPoint(engine, chart.notes()[ev.note], engine.visualBeat(), seaPt)) {
+                    ex = seaPt[0];
+                    ly = seaPt[1];
+                }
+            }
             boolean sky = line == Line.UPPER; // explicit: lines may cross y = 540 (no guessing from y)
             boolean universal = ev.has(GameEvent.FLAG_UNIVERSAL);
             boolean auto = ev.has(GameEvent.FLAG_AUTO);
+            boolean linked = ev.has(GameEvent.FLAG_LINK); // a link member: its text and early / late come with the group
             switch (ev.type) {
                 case GameEvent.HIT: {
-                    float x = universal ? ev.touchX : ev.x;
+                    float x = universal ? ev.touchX : ex;
                     if (!universal) fx.tap(x, ly, ev.judgement, 1f, sky); // TIDE: no point effect (DESIGN §19.2)
                     hitFeedback(line, ly, x, universal, high);
                     if (universal) tideWash.hit(line, ev.judgement == Judgement.RESONANCE, runTime);
                     else contact(line, ly, true, auto); // TIDE: no contact ring at the finger either (§19.2)
-                    hud.judgement(ev.judgement, ev.dtMs, ev.x, line, ly, runTime);
+                    if (!linked) hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
                     if (auto && autoHitMs == null) game.audio().playHit(ev.judgement);
+                    // a DRAG sounds as it is judged, unless its sound was timed when it was caught early
+                    else if (!auto && ev.has(GameEvent.FLAG_DRAG) && !dragSound[ev.note]) playHitAt(ev.timeMs);
                     break;
                 }
+                case GameEvent.JUDGE: // a link group's one judgement text and early / late (its worst member)
+                    if (line != null && ev.judgement != Judgement.LOST && settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
+                        feedback.chevron(ex, line, ly, ev.dtMs > 0f, runTime);
+                    }
+                    hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
+                    break;
+                case GameEvent.CATCH:
+                    // a DRAG caught early is a RESONANCE at its time: time its hit sound now, as autoplay's are
+                    if (game.audio() != null && game.audio().timesHits()) {
+                        playHitAt(ev.timeMs);
+                        dragSound[ev.note] = true;
+                    }
+                    break;
                 case GameEvent.HOLD_START: {
                     boolean based = ev.note >= 0 && holdBase(ev.note);
-                    float bx = based ? basePt[0] : ev.x, by = based ? basePt[1] : ly;
+                    float bx = based ? basePt[0] : ex, by = based ? basePt[1] : ly;
                     if (ev.note >= 0) {
                         if (holdFx[ev.note] >= 0) fx.holdEnd(holdFx[ev.note], false);
                         holdFx[ev.note] = fx.holdStart(bx, by, ev.judgement, 1f, sky);
                     }
                     if (!ev.has(GameEvent.FLAG_REGRAB)) {
                         fx.head(bx, by, ev.judgement, 1f, sky); // the head's own splash (LOST heads: nothing)
-                        hitFeedback(line, ly, ev.x, false, high);
-                        hud.judgement(ev.judgement, ev.dtMs, ev.x, line, ly, runTime);
+                        hitFeedback(line, ly, ex, false, high);
+                        if (!linked) hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
                     }
                     contact(line, ly, true, auto);
                     if (auto && autoHitMs == null) game.audio().playHit(ev.judgement);
@@ -731,7 +1067,7 @@ public class GameplayScreen extends KkScreen<Main> {
                     } else if (completed && !ev.has(GameEvent.FLAG_TIDE_STREAM)) {
                         boolean based = ev.note >= 0 && holdEndBase(ev.note);
                         // no held stream (effects were off at its head, or every slot was busy): the splash alone
-                        fx.release(based ? basePt[0] : ev.x, based ? basePt[1] : ly, ev.judgement, 1f, sky);
+                        fx.release(based ? basePt[0] : ex, based ? basePt[1] : ly, ev.judgement, 1f, sky);
                     }
                     if (completed) {
                         game.audio().playHoldEnd(); // optional Sounds/hold_end.* (DESIGN §5.14)
@@ -739,9 +1075,9 @@ public class GameplayScreen extends KkScreen<Main> {
                             tideWash.complete(line, ev.judgement == Judgement.RESONANCE, runTime);
                         }
                     } else {
-                        fx.lost(ev.x, line == Line.UPPER ? ly - 120f : ly + 120f, 1f);
+                        fx.lost(ex, line == Line.UPPER ? ly - 120f : ly + 120f, 1f);
                         field.flash(line, ev.lane, false, runTime); // a TIDE STREAM (lane −1) flashes the window
-                        hud.judgement(Judgement.LOST, 0f, ev.x, line, ly, runTime);
+                        if (!linked) hud.judgement(Judgement.LOST, 0f, ex, line, ly, runTime);
                         // a broken TIDE STREAM drains the tide level (unless another one keeps it up)
                         if (ev.has(GameEvent.FLAG_TIDE_STREAM) && !engine.tideRunning(line)) {
                             tideWash.drain(line, runTime);
@@ -750,10 +1086,10 @@ public class GameplayScreen extends KkScreen<Main> {
                     break;
                 }
                 case GameEvent.LOST:
-                    fx.lost(ev.x, line == Line.UPPER ? ly - 120f : ly + 120f, 1f);
+                    fx.lost(ex, line == Line.UPPER ? ly - 120f : ly + 120f, 1f);
                     if (universal) field.flashWindow(line, false, runTime);
                     else field.flash(line, ev.lane, false, runTime);
-                    hud.judgement(Judgement.LOST, 0f, ev.x, line, ly, runTime);
+                    if (!linked) hud.judgement(Judgement.LOST, 0f, ex, line, ly, runTime);
                     break;
                 case GameEvent.MINE:
                     if (Gdx.graphics.getFrameId() != mineSoundFrame) {
@@ -763,7 +1099,7 @@ public class GameplayScreen extends KkScreen<Main> {
                     feedback.mineShock(ev.touchX, ly, runTime);
                     field.flash(line, ev.lane, true, runTime);
                     hud.mineBreak();
-                    hud.mineWord(ev.x, line, ly, runTime); // red LOST word (Kelvin 2026-10-12 00:42)
+                    hud.mineWord(ex, line, ly, runTime); // red LOST word (Kelvin 2026-10-12 00:42)
                     break;
                 case GameEvent.EMPTY:
                     if (line != null) {
@@ -785,8 +1121,8 @@ public class GameplayScreen extends KkScreen<Main> {
         if (line == null || universal) return; // TIDE: the tide wash swells the whole line instead (DESIGN §19.2)
         if (high) field.ripple(line, x, 4f, runTime);
         else field.bead(line, x, runTime);
-        if (settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
-            feedback.chevron(ev.x, line, ly, ev.dtMs > 0f, runTime);
+        if (!ev.has(GameEvent.FLAG_LINK) && settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
+            feedback.chevron(x, line, ly, ev.dtMs > 0f, runTime);
         }
     }
 
@@ -816,8 +1152,9 @@ public class GameplayScreen extends KkScreen<Main> {
     protected void drawNoteDemo(float x, float y, float laneWidth, boolean upper, float alpha) {
         float w = notes.headWidth(laneWidth);
         float h = notes.noteHeight();
-        Color c = upper ? Theme.SKY_SIG : Theme.GROUND_NOTE;
-        notes.paintLaneNote(x, y, w, h, upper ? 180f : 0f, c, alpha, 1f, 0f, 0f, 0f, 0f, 0f, false);
+        Color c = upper ? Theme.SKY_NOTE : Theme.GROUND_NOTE;
+        Color deep = upper ? Theme.SKY_NOTE_DEEP : Theme.GROUND_NOTE_DEEP;
+        notes.paintLaneNote(upper, x, y, w, h, upper ? 180f : 0f, c, deep, alpha, 1f, 0f, 0f, 0f, 0f, 0f, false);
         notes.batch().setColor(Color.WHITE);
     }
 
@@ -900,7 +1237,8 @@ public class GameplayScreen extends KkScreen<Main> {
         int r = engine.touchDown(pointer, x, y, ns);
         marks.down(pointer, x, y, r == GameEngine.INPUT_VEILED, time);
         if (r == GameEngine.INPUT_JUDGED) {
-            game.audio().playHit(engine.lastInputJudgement(), ns);
+            // a press that judged a DRAG alone (no grade of its own) leaves the sound to the DRAG's HIT
+            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement(), ns);
             if (settings.haptics == Settings.HAPTICS_ALL) Haptics.light();
         } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
             game.audio().playHit(null);
@@ -981,8 +1319,9 @@ public class GameplayScreen extends KkScreen<Main> {
             return true;
         }
         int r = engine.keyDown(keycode, eventNanos());
-        if (r == GameEngine.INPUT_JUDGED) game.audio().playHit(engine.lastInputJudgement());
-        else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
+        if (r == GameEngine.INPUT_JUDGED) {
+            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement());
+        } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
             game.audio().playHit(null);
         }
         return GameKeys.slotOf(keycode) >= 0;
@@ -1071,11 +1410,32 @@ public class GameplayScreen extends KkScreen<Main> {
         }
     }
 
-    /** The run paused: hit sounds not yet heard are dropped; autoplay's are handed over again after the resume. */
+    /**
+     * Plays the hit sound so it is heard at chart time {@code ms} (the clock less the audio offset, as notes are judged
+     * on): at once when that has passed, else timed by the output.
+     */
+    private void playHitAt(double ms) {
+        if (game.audio() == null) return;
+        SongClock clock = engine.clock();
+        long now = clock.nanoTime();
+        double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
+        game.audio().playHit(Judgement.RESONANCE, ms <= t ? now : now + (long) ((ms - t) * 1e6));
+    }
+
+    /**
+     * The run paused: hit sounds not yet heard are dropped; autoplay's are handed over again after the resume, and a
+     * caught DRAG's sound when it is judged.
+     */
     private void dropQueuedHits() {
         if (game.audio() != null) game.audio().cancelTimedHits();
-        if (autoHitMs == null) return;
         double t = engine.clock().nowMs() - engine.audioOffsetMs();
+        Note[] all = chart != null ? chart.notes() : null;
+        for (int i = 0; all != null && i < Math.min(all.length, dragSound.length); i++) {
+            if (dragSound[i] && engine.noteState(i) == GameEngine.STATE_PENDING && all[i].judgementMs() > t) {
+                dragSound[i] = false;
+            }
+        }
+        if (autoHitMs == null) return;
         autoHitNext = 0;
         while (autoHitNext < autoHitMs.length && autoHitMs[autoHitNext] <= t) autoHitNext++;
     }

@@ -526,17 +526,28 @@ public final class Backdrop implements Disposable {
         batch.setColor(Color.WHITE);
 
         folded = false;
-        if (detail() == Detail.HIGH) drawShader(batch);
-        else drawLow(batch);
-        if (!folded) drawImage(batch);
-        if (mode == Mode.GAMEPLAY && dim > 0f) draw.rect(vx0, vy0, vw, vh, Theme.ABYSS_BLACK, dim);
+        boolean play = mode == Mode.GAMEPLAY;
+        if (play) {
+            // the plain play field of the mock-up; a song's own art still shows over it, under the dim scrim
+            drawPlayField();
+            if (image != null && imageAlpha > 0.001f) {
+                drawImage(batch);
+                if (dim > 0f) draw.rect(vx0, vy0, vw, vh, Theme.ABYSS_BLACK, dim);
+            }
+        } else {
+            if (detail() == Detail.HIGH) drawShader(batch);
+            else drawLow(batch);
+            if (!folded) drawImage(batch);
+        }
 
         boolean additive = mode == Mode.MENU;
         if (additive) batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
-        drawParticles(batch);
-        drawMotes(batch);
+        if (!play) {
+            drawParticles(batch);
+            drawMotes(batch);
+        }
         sonar.draw(batch);
-        drawTears(batch);
+        if (!play) drawTears(batch);
         if (additive) batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 
         batch.setPackedColor(oldColor);
@@ -639,6 +650,23 @@ public final class Backdrop implements Disposable {
         float k = vh * SHAFT_SCALE;
         double lean = Math.atan(SHAFT_SLANT / k) - Math.toRadians(shaftTilt);
         return (float) (k * Math.tan(MathUtils.clamp(lean, -1.4, 1.4)));
+    }
+
+    /** Share of the height, from the top, where the play field's gradient passes {@link Theme#PLAY_HIGH}. */
+    private static final float PLAY_HIGH_AT = 0.12f;
+
+    /**
+     * The gameplay background (Kelvin 2026-11-27 12:01: 「是不是背景的问题啊？我要一模一样的界面」): the mock-up's
+     * plain vertical gradient over the whole view, {@link Theme#PLAY_TOP} at the top through
+     * {@link Theme#PLAY_HIGH} and {@link Theme#PLAY_MID} (half way down) to {@link Theme#PLAY_BOTTOM}; no water
+     * shader, jacket wash, vignette or drifting particles.
+     */
+    private void drawPlayField() {
+        float half = vh * 0.5f;
+        float high = vh * (1f - PLAY_HIGH_AT);
+        draw.rectGradientV(vx0, vy0, vw, half + 1f, Theme.PLAY_BOTTOM, Theme.PLAY_MID, 1f);
+        draw.rectGradientV(vx0, vy0 + half, vw, high - half + 1f, Theme.PLAY_MID, Theme.PLAY_HIGH, 1f);
+        draw.rectGradientV(vx0, vy0 + high, vw, vh - high, Theme.PLAY_HIGH, Theme.PLAY_TOP, 1f);
     }
 
     private void drawLow(Batch batch) {

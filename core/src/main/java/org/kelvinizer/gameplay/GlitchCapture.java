@@ -8,6 +8,7 @@ import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Affine2;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.NumberUtils;
 
 /**
@@ -65,8 +66,21 @@ final class GlitchCapture implements Batch {
     private float boxLo, boxHi;
     private final float[] polyA = new float[8 * 5];
     private final float[] polyB = new float[8 * 5];
-    private final float[] out = new float[20];
     private int rng;
+    // what the real batch shows this replay (its own coordinates): quads wholly outside are skipped
+    private final Matrix4 inv = new Matrix4();
+    private final Vector3 corner = new Vector3();
+    private float viewL, viewR, viewB, viewT;
+    // the recorded quads cut into the strips (cut), and one pass of them moved and recoloured (pass)
+    private float[] pieces = new float[INITIAL_QUADS * 20];
+    private Texture[] pieceTex = new Texture[INITIAL_QUADS];
+    private float[] pieceDx = new float[INITIAL_QUADS];
+    private int pieceN;
+    private float[] run = new float[INITIAL_QUADS * 20];
+    // the last colour colour() worked out in this pass
+    private boolean memo;
+    private int memoIn;
+    private float memoOut;
 
     /** Side of the cells a bent quad is cut into (reference units), and the most cells along one of its sides. */
     private static final float BEND_CELL = 24f;
@@ -150,8 +164,11 @@ final class GlitchCapture implements Batch {
             float alpha = 1f;
             if (flicker > 0f && next() < FLICKER_CHANCE * intensity * flicker) alpha = FLICKER_DIM;
             strips(minY, maxY, intensity, slice, open);
-            if (split > 0f && alpha == 1f) {
-                float s = (2f + 10f * intensity) * split;
+            view(b);
+            boolean parted = split > 0f && alpha == 1f;
+            float s = parted ? (2f + 10f * intensity) * split : 0f;
+            cut(s);
+            if (parted) {
                 float a = Math.min(1f, (0.35f + 0.45f * intensity) * Math.min(1f, split));
                 n += pass(b, -s, true, RED_R, RED_G, RED_B, a);
                 n += pass(b, s, true, BLUE_R, BLUE_G, BLUE_B, a);
@@ -314,6 +331,34 @@ final class GlitchCapture implements Batch {
         stripHi[strips - 1] = Math.max(stripHi[strips - 1], maxY) + 1f;
     }
 
+    /**
+     * Works out the rectangle of the real batch's own coordinates that lands in the viewport (projection and
+     * transform), so {@link #pass} can skip quads that would land wholly outside it: they draw nothing, so skipping
+     * them changes no pixel (Kelvin 2026-12-06: a hundred glitching notes at once cut into ten thousand pieces).
+     */
+    private void view(Batch b) {
+        inv.set(b.getProjectionMatrix()).mul(b.getTransformMatrix());
+        viewL = viewB = Float.NEGATIVE_INFINITY;
+        viewR = viewT = Float.POSITIVE_INFINITY;
+        if (!(Math.abs(inv.det()) > 1e-20f)) return;
+        inv.inv();
+        float l = Float.POSITIVE_INFINITY, r = Float.NEGATIVE_INFINITY;
+        float lo = Float.POSITIVE_INFINITY, hi = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < 4; i++) {
+            corner.set((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, 0f).prj(inv);
+            l = Math.min(l, corner.x);
+            r = Math.max(r, corner.x);
+            lo = Math.min(lo, corner.y);
+            hi = Math.max(hi, corner.y);
+        }
+        if (!(r > l) || !(hi > lo)) return;
+        // a unit of slack for rounding
+        viewL = l - 1f;
+        viewR = r + 1f;
+        viewB = lo - 1f;
+        viewT = hi + 1f;
+    }
+
     private void addStrip(float lo, float hi, float dx) {
         if (strips > 0 && dx == 0f && stripDx[strips - 1] == 0f) {
             stripHi[strips - 1] = hi;
@@ -325,32 +370,139 @@ final class GlitchCapture implements Batch {
         strips++;
     }
 
-    /** Draws every recorded quad once, cut into the strips and moved by {@code shift}; returns quads submitted. */
-    private int pass(Batch b, float shift, boolean tint, float tr, float tg, float tb, float alpha) {
-        int n = 0;
+    /**
+     * Cuts every recorded quad into the strips once, moved by its strip's offset, into {@link #pieces}: the passes of
+     * one replay (red, blue, the note) only move and recolour the same pieces (Kelvin 2026-12-06: a hundred glitching
+     * notes at once took too long to cut three times over). Quads that land wholly outside the viewport even with the
+     * largest offset and {@code spread} are left out; they would draw nothing.
+     */
+    private void cut(float spread) {
+        pieceN = 0;
+        float reach = 0f;
+        for (int k = 0; k < strips; k++) reach = Math.max(reach, Math.abs(stripDx[k]));
+        float left = viewL - spread - reach, right = viewR + spread + reach;
         for (int q = 0; q < quads; q++) {
             int o = q * 20;
             float y0 = Math.min(Math.min(verts[o + 1], verts[o + 6]), Math.min(verts[o + 11], verts[o + 16]));
             float y1 = Math.max(Math.max(verts[o + 1], verts[o + 6]), Math.max(verts[o + 11], verts[o + 16]));
+            if (y1 < viewB || y0 > viewT) continue;
+            float x0 = Math.min(Math.min(verts[o], verts[o + 5]), Math.min(verts[o + 10], verts[o + 15]));
+            float x1 = Math.max(Math.max(verts[o], verts[o + 5]), Math.max(verts[o + 10], verts[o + 15]));
+            if (x1 < left || x0 > right) continue;
+            // an upright rectangle of one colour (most of what a note draws) is cut by working out the new y and v of
+            // its corners: the same piece the polygon clip below makes, without the clip (Kelvin 2026-12-06)
+            boolean upright = verts[o] == verts[o + 5] && verts[o + 10] == verts[o + 15]
+                && verts[o + 1] == verts[o + 16] && verts[o + 6] == verts[o + 11]
+                && verts[o + 3] == verts[o + 8] && verts[o + 13] == verts[o + 18]
+                && verts[o + 4] == verts[o + 19] && verts[o + 9] == verts[o + 14]
+                && verts[o + 2] == verts[o + 7] && verts[o + 2] == verts[o + 12] && verts[o + 2] == verts[o + 17];
             for (int k = 0; k < strips; k++) {
                 float lo = stripLo[k], hi = stripHi[k];
                 if (hi <= y0 || lo >= y1) {
                     if (lo >= y1) break;
                     continue;
                 }
-                float dx = stripDx[k] + shift;
+                float dx = stripDx[k];
+                if (upright) {
+                    band(tex[q], o, Math.max(lo, y0), Math.min(hi, y1), dx);
+                    continue;
+                }
+                System.arraycopy(verts, o, polyA, 0, 20);
                 if (y0 >= lo && y1 <= hi) {
-                    System.arraycopy(verts, o, polyA, 0, 20);
-                    n += polygon(b, tex[q], polyA, 4, dx, tint, tr, tg, tb, alpha);
+                    piece(tex[q], polyA, 4, dx);
                 } else {
-                    System.arraycopy(verts, o, polyA, 0, 20);
                     int m = clip(polyA, 4, polyB, lo, true);
                     m = clip(polyB, m, polyA, hi, false);
-                    if (m >= 3) n += polygon(b, tex[q], polyA, m, dx, tint, tr, tg, tb, alpha);
+                    if (m >= 3) piece(tex[q], polyA, m, dx);
                 }
             }
         }
-        return n;
+    }
+
+    /**
+     * Adds the part of the upright one-colour recorded quad at {@code o} between heights lo and hi (inside it) to
+     * {@link #pieces}, to be moved by dx: its corners keep their order, their y clamped to lo..hi and v following y.
+     */
+    private void band(Texture t, int o, float lo, float hi, float dx) {
+        if (!(hi > lo)) return;
+        morePieces();
+        int d = pieceN * 20;
+        System.arraycopy(verts, o, pieces, d, 20);
+        // corners 0 and 3 share one y and v, corners 1 and 2 the other
+        float ya = verts[o + 1], yb = verts[o + 6], va = verts[o + 4], vb = verts[o + 9];
+        float na = Math.min(hi, Math.max(lo, ya)), nb = Math.min(hi, Math.max(lo, yb));
+        if (na != ya) {
+            float v = va + (vb - va) * ((na - ya) / (yb - ya));
+            pieces[d + 1] = na;
+            pieces[d + 16] = na;
+            pieces[d + 4] = v;
+            pieces[d + 19] = v;
+        }
+        if (nb != yb) {
+            float v = vb + (va - vb) * ((nb - yb) / (ya - yb));
+            pieces[d + 6] = nb;
+            pieces[d + 11] = nb;
+            pieces[d + 9] = v;
+            pieces[d + 14] = v;
+        }
+        pieceDx[pieceN] = dx;
+        pieceTex[pieceN++] = t;
+    }
+
+    /** Makes room in {@link #pieces} for one more piece. */
+    private void morePieces() {
+        if (pieceN < pieceTex.length) return;
+        Texture[] nt = new Texture[pieceTex.length * 2];
+        System.arraycopy(pieceTex, 0, nt, 0, pieceN);
+        pieceTex = nt;
+        float[] nd = new float[pieceDx.length * 2];
+        System.arraycopy(pieceDx, 0, nd, 0, pieceN);
+        pieceDx = nd;
+        float[] nv = new float[pieces.length * 2];
+        System.arraycopy(pieces, 0, nv, 0, pieceN * 20);
+        pieces = nv;
+    }
+
+    /** Adds a convex polygon of m (3..6) vertices to {@link #pieces} as a fan of quads, to be moved by dx. */
+    private void piece(Texture t, float[] p, int m, float dx) {
+        for (int start = 1; start + 1 < m; start += 2) {
+            morePieces();
+            int d = pieceN * 20;
+            int i3 = Math.min(start + 2, m - 1);
+            System.arraycopy(p, 0, pieces, d, 5);
+            System.arraycopy(p, start * 5, pieces, d + 5, 5);
+            System.arraycopy(p, (start + 1) * 5, pieces, d + 10, 5);
+            System.arraycopy(p, i3 * 5, pieces, d + 15, 5);
+            pieceDx[pieceN] = dx;
+            pieceTex[pieceN++] = t;
+        }
+    }
+
+    /**
+     * Draws the pieces {@link #cut} made, moved by {@code shift} and recoloured, into the real batch, one call per run
+     * of pieces on the same texture; returns quads submitted.
+     */
+    private int pass(Batch b, float shift, boolean tint, float tr, float tg, float tb, float alpha) {
+        memo = false;
+        if (run.length < pieces.length) run = new float[pieces.length];
+        boolean recolour = tint || alpha != 1f;
+        int from = 0;
+        for (int q = 0; q < pieceN; q++) {
+            int o = q * 20;
+            float dx = pieceDx[q] + shift;
+            for (int v = o; v < o + 20; v += 5) {
+                run[v] = pieces[v] + dx;
+                run[v + 1] = pieces[v + 1];
+                run[v + 2] = recolour ? colour(pieces[v + 2], tint, tr, tg, tb, alpha) : pieces[v + 2];
+                run[v + 3] = pieces[v + 3];
+                run[v + 4] = pieces[v + 4];
+            }
+            if (q + 1 == pieceN || pieceTex[q + 1] != pieceTex[q]) {
+                b.draw(pieceTex[q], run, from * 20, (q + 1 - from) * 20);
+                from = q + 1;
+            }
+        }
+        return pieceN;
     }
 
     /**
@@ -396,40 +548,21 @@ final class GlitchCapture implements Batch {
         return MathUtils.clamp(Math.round(x + (y - x) * t), 0, 255);
     }
 
-    /** Submits a convex polygon of m (3..6) vertices as a fan of quads, moved by dx and recoloured. */
-    private int polygon(Batch b, Texture t, float[] p, int m, float dx, boolean tint, float tr, float tg, float tb,
-                        float alpha) {
-        int n = 0;
-        for (int start = 1; start + 1 < m; start += 2) {
-            int i1 = start, i2 = start + 1, i3 = Math.min(start + 2, m - 1);
-            vertex(0, p, 0, dx, tint, tr, tg, tb, alpha);
-            vertex(1, p, i1, dx, tint, tr, tg, tb, alpha);
-            vertex(2, p, i2, dx, tint, tr, tg, tb, alpha);
-            vertex(3, p, i3, dx, tint, tr, tg, tb, alpha);
-            b.draw(t, out, 0, 20);
-            n++;
+    /** @return packed colour c with its alpha times {@code alpha}, its rgb (tr, tg, tb) when {@code tint}. */
+    private float colour(float c, boolean tint, float tr, float tg, float tb, float alpha) {
+        int abgr = NumberUtils.floatToIntColor(c);
+        if (memo && abgr == memoIn) return memoOut;
+        float a = ((abgr >>> 24) & 0xff) / 255f * alpha;
+        if (tint) {
+            c = Color.toFloatBits(tr, tg, tb, a);
+        } else {
+            c = Color.toFloatBits((abgr & 0xff) / 255f, ((abgr >>> 8) & 0xff) / 255f,
+                ((abgr >>> 16) & 0xff) / 255f, a);
         }
-        return n;
-    }
-
-    private void vertex(int slot, float[] p, int i, float dx, boolean tint, float tr, float tg, float tb, float alpha) {
-        int s = slot * 5, v = i * 5;
-        out[s] = p[v] + dx;
-        out[s + 1] = p[v + 1];
-        float c = p[v + 2];
-        if (tint || alpha != 1f) {
-            int abgr = NumberUtils.floatToIntColor(c);
-            float a = ((abgr >>> 24) & 0xff) / 255f * alpha;
-            if (tint) {
-                c = Color.toFloatBits(tr, tg, tb, a);
-            } else {
-                c = Color.toFloatBits((abgr & 0xff) / 255f, ((abgr >>> 8) & 0xff) / 255f,
-                    ((abgr >>> 16) & 0xff) / 255f, a);
-            }
-        }
-        out[s + 2] = c;
-        out[s + 3] = p[v + 3];
-        out[s + 4] = p[v + 4];
+        memo = true;
+        memoIn = abgr;
+        memoOut = c;
+        return c;
     }
 
     // ------------------------------------------------------------------ recording

@@ -23,10 +23,12 @@ import org.kelvinizer.ui.Ui;
  * 游玩界面的 HUD：分数在左上角（不显示准确率，离屏幕左边固定距离；顶边到上判定线默认位置这一段按 0.3 / 0.4 / 0.3 分，
  * 分数字高占中间 0.4），暂停键在右上角，难度标签和曲名在左下角，剩余时间在右下角（这一行贴着屏幕底边，
  * 三样都比 §5.3 大 1.25 倍）；顶上的进度条厚度是屏幕高度的 1%；连击数和判定字仍在屏幕中央，自动游玩时连击数下面写
- * AUTOPLAY。四角的 HUD 最后绘制，光柱和按住的长条都盖不住它。
+ * AUTOPLAY。四角的 HUD 最后绘制，光柱和按住的长条都盖不住它。2026-12-06 起「屏幕」的边和角都指谱面的 16:10 框
+ * （{@link Field#boxLeft} 等），16:10 和更高的屏幕（平板）上就是屏幕本身。
  *
- * <p>Persistent gameplay HUD in the screen corners (Kelvin's decisions 2026-10-12; DESIGN §21.5, which
- * they override where they differ, §5.3, §5.5, §5.6): the score top-left, the pause
+ * <p>Persistent gameplay HUD in the screen corners, since 2026-12-06 the corners of the field's 16 : 10 box
+ * ({@link Field#safeLeft} etc.; the screen's own on a 16 : 10 or taller screen) (Kelvin's decisions 2026-10-12;
+ * DESIGN §21.5, which they override where they differ, §5.3, §5.5, §5.6): the score top-left, the pause
  * control top-right ({@link PauseControl}), difficulty chip and song title bottom-left, time
  * remaining bottom-right, each anchored to the {@code Ui.safe*()} edges at every aspect (16:9, 20:9,
  * 16:10, 3:2, 4:3), except that the score and the chip keep a fixed distance from the screen's left edge, the
@@ -50,9 +52,10 @@ import org.kelvinizer.ui.Ui;
  * comes within {@link #LINE_GUARD} of it inside the lane window, or while an at-lane word overlaps
  * it. Combo, word, meter and counters keep the zone-overlap rule.
  *
- * <p><b>Behaviour (§5.5, §18.1).</b> The score ({@link #SCORE_DIGITS} digits, grouped, leading
- * zeros dim: {@code 000,000,000}; it only ever rises) eases to each new value in 120 ms and its
- * changed digit cells pop; with FC / AR INDICATOR on (Kelvin 2026-10-18 16:17) it is light blue while every
+ * <p><b>Behaviour (§5.5, §18.1).</b> The score ({@link #SCORE_DIGITS} digits, no group commas while
+ * playing (Anna 2026-12-08), leading zeros dim: {@code 000000000}; it only ever rises) eases to each
+ * new value in 120 ms and its changed digit cells pop; with FC / AR INDICATOR on (Kelvin 2026-10-18
+ * 16:17) it is light blue while every
  * judgement so far is RESONANCE, purple while the combo holds through ECHOs and white once it broke (a LOST or
  * a touched mine), as {@link ScoreKeeper#isFullComboSoFar()} says; a PERFECT RESONANCE
  * (|Δt| ≤ {@link Judgement#PERFECT_MS}) draws a 2 px
@@ -174,11 +177,10 @@ final class GameplayHud {
     private static final float GUARD_SEC = 0.12f;
     private static final int METER_N = 12;
     private static final float METER_MS = Judgement.TIER2_MS;
-    /** Digits of the HUD score (DESIGN §18.1: 9, grouped; up to 100,010,000 + the PERFECT bonus). */
+    /** Digits of the HUD score (DESIGN §18.1: 9, ungrouped; up to 100010000 + the PERFECT bonus). */
     static final int SCORE_DIGITS = 9;
-    /** Cells of the HUD score: the digits plus their group commas. */
-    /** Minus (scores read negative, Kelvin 2026-11-01), digits and group commas. */
-    private static final int SCORE_CELLS = 1 + SCORE_DIGITS + (SCORE_DIGITS - 1) / 3;
+    /** Minus (scores read negative, Kelvin 2026-11-01) and digits; the HUD score has no group commas. */
+    private static final int SCORE_CELLS = 1 + SCORE_DIGITS;
     /** PERFECT glint sweep (DESIGN §18.1). */
     private static final float GLINT_SEC = 0.09f;
     /** Glint trail colour: the gradient starts at the settled trail's alpha (.35 of the head's .95), no seam. */
@@ -328,6 +330,15 @@ final class GameplayHud {
 
     /** Resets the HUD for a new run (load time). */
     void begin(String title, Difficulty diff, String constantText, boolean autoplay, Settings settings) {
+        begin(title, diff, constantText, autoplay, settings, true);
+    }
+
+    /**
+     * {@link #begin(String, Difficulty, String, boolean, Settings)}; with {@code warmNow} false the font pages are
+     * left to {@link #warmStep}, one page a frame, so a loading cover keeps moving.
+     */
+    void begin(String title, Difficulty diff, String constantText, boolean autoplay, Settings settings,
+               boolean warmNow) {
         this.title = title != null ? title : "";
         this.autoplay = autoplay;
         this.settings = settings;
@@ -365,7 +376,30 @@ final class GameplayHud {
         gPause = gScore = gChip = gTime = gCombo = gWord = gMeter = gCounters = 1f;
         wordState.reset();
         measuredGen = -1;
-        prewarm();
+        warmNext = 0;
+        if (warmNow) prewarm();
+    }
+
+    /** The next font page {@link #warmStep} makes; past the last when all are made. */
+    private int warmNext;
+
+    /**
+     * Makes one more of the font pages the running HUD may draw (see {@link #prewarm}).
+     *
+     * @return true when all of them are made
+     */
+    boolean warmStep() {
+        if (warmNext == 0) layout();
+        switch (warmNext++) {
+            case 0: fonts.prewarm(Fonts.Role.NUMBER, scoreCap, Fonts.GlyphSet.DIGITS); return false;
+            case 1: fonts.prewarm(Fonts.Role.NUMBER, numRaster(), Fonts.GlyphSet.DIGITS); return false;
+            case 2: fonts.prewarm(Fonts.Role.NUMBER, 96f * k, Fonts.GlyphSet.DIGITS); return false;
+            case 3: fonts.prewarm(Fonts.Role.UI, uiRaster(), Fonts.GlyphSet.FULL); return false;
+            case 4: fonts.prewarm(Fonts.Role.UI_BOLD, boldRaster(), Fonts.GlyphSet.FULL); return false;
+            case 5: fonts.prewarm(Fonts.Role.DISPLAY_SOFT, 32f * k, Fonts.GlyphSet.FULL); return false;
+            case 6: fonts.prewarm(Fonts.Role.DISPLAY_SOFT, 22f, Fonts.GlyphSet.WORDS); return true;
+            default: return true;
+        }
     }
 
     /**
@@ -524,9 +558,10 @@ final class GameplayHud {
         // the live preview is a picture of a whole screen: its corners keep only the minimum margin, not this
         // device's cutout insets and edge padding, which pushed the score in from the panel's corner on phones
         // (Kelvin 2026-10-20 03:20)
-        sl = scoreOnly ? Ui.left() + Ui.MIN_MARGIN : Ui.safeLeft();
-        sr = scoreOnly ? Ui.right() - Ui.MIN_MARGIN : Ui.safeRight();
-        float sb = scoreOnly ? Ui.bottom() + Ui.MIN_MARGIN : Ui.safeBottom();
+        // the corners are the field box's (Kelvin 2026-12-06), the screen's on a 16:10 or taller screen
+        sl = scoreOnly ? Field.boxLeft() + Ui.MIN_MARGIN : Field.safeLeft();
+        sr = scoreOnly ? Field.boxRight() - Ui.MIN_MARGIN : Field.safeRight();
+        float sb = scoreOnly ? Field.boxBottom() + Ui.MIN_MARGIN : Field.safeBottom();
         pause.layout();
         pauseX = pause.boxX();
         pauseY = pause.boxY();
@@ -534,14 +569,14 @@ final class GameplayHud {
         pauseH = pause.boxH();
         // top-left: the score, its cap 0.4 of the top band from the top edge (the pause control's, less cutout and
         // edge padding; the live preview's own top) down to the default sky line, 0.3 of the band above it
-        float bandTop = scoreOnly ? Ui.top() : pause.edgeTop();
+        float bandTop = scoreOnly ? Field.boxTop() : pause.edgeTop();
         float topBand = bandTop - pause.sky();
         scoreCap = Math.max(SCORE_BAND_CAP * topBand, Ui.minEssentialCap());
         chipH = CHIP_H * k;
         if (measuredGen != Ui.generation() || measuredK != k || measuredCap != scoreCap) measure();
-        // a fixed distance from the screen's left edge (no cutout inset; the live preview's corner has no edge
+        // a fixed distance from the box's left edge (no cutout inset; the live preview's corner has no edge
         // padding either)
-        scoreX = scoreOnly ? sl : Ui.left() + SCORE_LEFT + Ui.edgePadding();
+        scoreX = scoreOnly ? sl : Field.boxLeft() + SCORE_LEFT + Ui.edgePadding();
         scoreTop = bandTop - SCORE_BAND_TOP * topBand;
         // bottom-left: chip, title after it; bottom-right: time; one row on the safe bottom edge, the chip under the
         // score, a fixed distance from the screen's left edge (Kelvin 2026-10-20 22:12: anchored to the bottom-left
@@ -551,9 +586,9 @@ final class GameplayHud {
         titleX = chipX + chipW + TITLE_GAP * k;
         titleMax = Math.max(0f, Math.min(TITLE_MAX * k, sr - timeMaxW - TIME_GAP * k - titleX));
         // the progress bar along the top edge (visible edge less cutout and edge padding), 1 % of the screen high
-        progH = PROGRESS_SHARE * Ui.worldH();
+        progH = PROGRESS_SHARE * (Field.boxTop() - Field.boxBottom());
         progY = pause.edgeTop() - progH;
-        float bottom = Math.max(Ui.bottom(), sb - 24f);
+        float bottom = Math.max(Field.boxBottom(), sb - 24f);
         bandBottomY = (bottom + 12f) * 0.5f;
         countersY = bandBottomY;
         updateRects();
@@ -564,7 +599,7 @@ final class GameplayHud {
         measuredGen = Ui.generation();
         measuredK = k;
         measuredCap = scoreCap;
-        scoreW = fonts.scoreWidth(Fonts.Role.NUMBER, scoreCap, SCORE_DIGITS, true);
+        scoreW = fonts.scoreWidth(Fonts.Role.NUMBER, scoreCap, SCORE_DIGITS, false);
         chipNameW = boldWidth(diffName, CHIP_CAP * k);
         constW = constText.length() == 0 ? 0f : constDigits
             ? numFixedWidth(constText, CHIP_CAP * k)
@@ -591,7 +626,7 @@ final class GameplayHud {
         float cy = chipY + chipH * 0.5f;
         float th = TIME_CAP * k * 0.5f;
         setRect(EL_TIME, sr - timeW, cy - th, sr, cy + th);
-        setRect(EL_PROGRESS, Ui.left(), progY, Ui.right(), progY + progH);
+        setRect(EL_PROGRESS, Field.boxLeft(), progY, Field.boxRight(), progY + progH);
         if (band && settings.liveCounters && cntVal[0] >= 0) {
             float total = cntW[0] + cntW[1] + cntW[2] + 2f * sepW;
             float ch = 22f * k * 0.5f;
@@ -862,8 +897,8 @@ final class GameplayHud {
         }
         fcState = !settings.fcArIndicator || !s.isFullComboSoFar() ? FC_NONE
             : s.count(Judgement.ECHO) > 0 ? FC_ECHO : FC_AR;
-        // time remaining
-        double remain = Math.max(0.0, e.lastNoteEndMs() - Math.max(0.0, e.judgeMs()));
+        // time remaining until the music ends (or the last note, if it runs longer; Kelvin 2026-12-11)
+        double remain = Math.max(0.0, e.endMs() - Math.max(0.0, e.judgeMs()));
         int sec = (int) Math.ceil(remain / 1000.0);
         if (sec != timeSec) {
             timeSec = sec;
@@ -911,7 +946,7 @@ final class GameplayHud {
         cntW[i] = boldWidth(sb, 22f * k);
     }
 
-    /** Pops the digit cells of the {@link #SCORE_DIGITS}-digit grouped score that differ between a and b. */
+    /** Pops the digit cells of the {@link #SCORE_DIGITS}-digit score that differ between a and b. */
     private void markChangedCells(int a, int b, float now) {
         // a score below 0 (mines took more than the run earned) shows positive: its sign cell pops too
         if ((a < 0) != (b < 0)) cellPop[0] = now;
@@ -920,11 +955,8 @@ final class GameplayHud {
         for (int p = 0; p < SCORE_DIGITS; p++) {
             int e = SCORE_DIGITS - 1 - p;
             int div = pow10(e);
-            if ((a / div) % 10 != (b / div) % 10) {
-                // the minus is cell 0; commas precede every digit whose exponent is a multiple of 3 (except the last)
-                int cell = 1 + p + (SCORE_DIGITS - 1) / 3 - e / 3;
-                cellPop[cell] = now;
-            }
+            // the minus is cell 0, then one cell per digit (no group commas in the HUD score)
+            if ((a / div) % 10 != (b / div) % 10) cellPop[1 + p] = now;
         }
     }
 
@@ -1095,8 +1127,8 @@ final class GameplayHud {
         float s = slide(introT);
         float off = (1f - s) * 90f;
         // progress bar along the top edge
-        float vl = Ui.left();
-        float vw = Ui.worldW();
+        float vl = Field.boxLeft();
+        float vw = Field.boxRight() - vl;
         draw.rect(vl, progY, vw, progH, Theme.INK1, 0.12f * s);
         draw.rect(vl, progY, vw * e.progress(), progH, Theme.GROUND_SIG, 0.60f * s);
         // difficulty chip plate
@@ -1166,7 +1198,7 @@ final class GameplayHud {
         // blue while all RESONANCE, purple while a FULL COMBO with ECHOs, white after a break (Kelvin 2026-10-18 16:17)
         Color sc = autoplay ? Theme.AUTO : fcState == FC_AR ? Theme.ALL_RESONANCE : fcState == FC_ECHO
             ? Theme.FULL_COMBO : Theme.INK1;
-        fonts.drawScore(b, Fonts.Role.NUMBER, scoreCap, scoreCap, scoreShown, SCORE_DIGITS, true, scoreX - off,
+        fonts.drawScore(b, Fonts.Role.NUMBER, scoreCap, scoreCap, scoreShown, SCORE_DIGITS, false, scoreX - off,
             scoreTop, Align.left | Align.top, sc, Theme.LEADING_ZERO, 0.80f * s * gScore, cellScale);
         if (scoreOnly) return;
         float chipCy = chipY + chipH * 0.5f;

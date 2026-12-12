@@ -39,6 +39,7 @@ import org.kelvinizer.ui.Avatar;
 import org.kelvinizer.ui.Backdrop;
 import org.kelvinizer.ui.DepthCrest;
 import org.kelvinizer.ui.Draw;
+import org.kelvinizer.ui.FastCores;
 import org.kelvinizer.ui.Fonts;
 import org.kelvinizer.ui.GlitchText;
 import org.kelvinizer.ui.Haptics;
@@ -110,6 +111,8 @@ public class Main extends Game implements KkServices {
 
     /** Screen to show at the start of the next frame (deferred switch). */
     private Screen pendingScreen;
+    /** The chart load whose run is being got ready a piece a frame under the cover, or null. */
+    private ChartLoad preparingLoad;
     /** Screen that already opened its font epoch while it was prepared (see {@link #prepareFonts}). */
     private Screen fontsPreparedFor;
     /** Trim font pages after the next frame (the first frame of a new screen). */
@@ -171,6 +174,8 @@ public class Main extends Game implements KkServices {
     // ------------------------------------------------------------------ lifecycle
     @Override
     public void create() {
+        // the drawing thread keeps to the fast cores of a phone with slow ones too (Kelvin 2026-12-06)
+        FastCores.keepDrawing();
         Gdx.input.setCatchKey(Input.Keys.BACK, true);
         ui = new UiKit();
         ui.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
@@ -222,6 +227,8 @@ public class Main extends Game implements KkServices {
         // no autosave serialisation or disk I/O during a song (explicit saves still happen)
         profiles.setAutosaveSuspended(screen != null && (screen == gameplay || screen == introduction));
         profiles.update(delta);
+        // a piece of a run's loading; it may draw (a hidden rehearsal), so before the window is cleared
+        if (preparingLoad != null && !disposed) preparingLoad.prepareStep();
         Gdx.gl.glClearColor(0f, 0f, 0f, 1f);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
         super.render();
@@ -265,6 +272,7 @@ public class Main extends Game implements KkServices {
         if (screen != null) screen.hide();
         screen = null;
         pendingScreen = null;
+        preparingLoad = null;
         if (loader != null) loader.shutdownNow();
         prefetch = null;
         disposeScreen(welcome);
@@ -610,6 +618,8 @@ public class Main extends Game implements KkServices {
         final boolean autoplay, tutorial;
         int token;
         boolean covered, parsed, finished;
+        /** The screen {@link #prepareStep} is getting ready, or null. */
+        GameplayScreen preparing;
         /**
          * The claimed prefetch of this chart, or null. Set before {@link #parse} is queued; the
          * loader is one thread, so the prefetch has finished by the time {@link #parse} runs.
@@ -687,11 +697,37 @@ public class Main extends Game implements KkServices {
                     }
                     prepareFonts(target);
                     target.begin(c, song, diff, autoplay);
-                    pendingScreen = target;
+                    // the rest of the loading, a piece a frame under the cover (prepareStep), then the switch
+                    preparing = target;
+                    preparingLoad = this;
+                    return;
                 } catch (RuntimeException e) {
                     error = e;
                 }
             }
+            failOrOpen(c);
+        }
+
+        /** One piece of {@link GameplayScreen#prepareStep} (GL thread, once a frame); opens the cover when done. */
+        void prepareStep() {
+            GameplayScreen target = preparing;
+            if (target == null) return;
+            boolean done;
+            try {
+                done = target.prepareStep();
+            } catch (RuntimeException e) {
+                error = e;
+                done = true;
+            }
+            if (!done) return;
+            preparing = null;
+            preparingLoad = null;
+            if (error == null) pendingScreen = target;
+            failOrOpen(chart);
+        }
+
+        /** Shows the map and says so when the load failed; then opens the cover either way. */
+        private void failOrOpen(Chart c) {
             if (error != null || c == null) {
                 if (error != null) Gdx.app.error(TAG, "cannot start " + song.id() + " " + diff, error);
                 else Gdx.app.error(TAG, "cannot start " + song.id() + " " + diff + ": no chart");

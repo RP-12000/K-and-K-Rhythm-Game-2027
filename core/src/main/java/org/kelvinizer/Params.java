@@ -19,7 +19,7 @@ public final class Params {
      * Build version shown on Welcome and in Settings → ABOUT. Keep it equal to
      * {@code projectVersion} in gradle.properties and {@code versionName} in android/build.gradle.
      */
-    public static final String VERSION = "0.1.0-beta.6";
+    public static final String VERSION = "0.2.1";
 
     /** Width of the reference frame of the playfield and the charts. */
     public static final float REF_W = 1920f;

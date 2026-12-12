@@ -12,7 +12,8 @@ import java.util.List;
 /**
  * 教学关卡的全部定时字幕，英文和中文各一套，按语言设置选用；拍点和位置按 Kelvin 手写的谱面（2026-10-17）手工排好。
  * 最后一潜之后的四句对白暂时是空的占位（2026-10-21），以后补新文案；结尾的标题和游戏名一样是 K &amp; K。
- * The tutorial's timed captions (DESIGN §10.2, §17.3) for {@code Introduction/Surface.json}: 120 BPM,
+ * The tutorial's timed captions (DESIGN §10.2, §17.3) for {@code Introduction/Shallow.json} ({@code Surface.json}
+ * in the old file names): 120 BPM,
  * {@code offsetMs} 27. The chart is hand-charted by Kelvin (2026-10-17, 102 notes); the old v3 generator
  * no longer owns it or this class. The captions are timed and placed by hand to the chart: a
  * centred caption is gone before notes appear, and a side or half-screen plate sits over lanes that stay free while it

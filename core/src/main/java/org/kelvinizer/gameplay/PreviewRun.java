@@ -250,21 +250,27 @@ public final class PreviewRun {
             if (line == null) continue;
             float ly = engine.lineY(line);
             boolean sky = line == Line.UPPER;
-            if (ev.type == GameEvent.HIT) {
+            boolean linked = ev.has(GameEvent.FLAG_LINK); // a link member: its text and early / late come with the group
+            if (ev.type == GameEvent.JUDGE) {
+                if (ev.judgement != Judgement.LOST && st.showsEarlyLate(ev.judgement, ev.dtMs)) {
+                    feedback.chevron(ev.x, line, ly, ev.dtMs > 0f, runTime);
+                }
+                hud.judgement(ev.judgement, ev.dtMs, ev.x, line, ly, runTime);
+            } else if (ev.type == GameEvent.HIT) {
                 fx.tap(ev.x, ly, ev.judgement, 1f, sky);
                 if (high) field.ripple(line, ev.x, 4f, runTime);
                 else field.bead(line, ev.x, runTime);
-                if (st.showsEarlyLate(ev.judgement, ev.dtMs)) feedback.chevron(ev.x, line, ly, ev.dtMs > 0f, runTime);
+                if (!linked && st.showsEarlyLate(ev.judgement, ev.dtMs)) feedback.chevron(ev.x, line, ly, ev.dtMs > 0f, runTime);
                 feedback.contact(ev.touchX, ly, true, runTime);
                 LaneLayout lay = engine.layout();
                 if (ev.lane >= 0 && ev.lane < lay.count() && lay.active(ev.lane)) {
                     feedback.brackets(lay.left(ev.lane), lay.right(ev.lane), ly, runTime);
                 }
-                hud.judgement(ev.judgement, ev.dtMs, ev.x, line, ly, runTime);
+                if (!linked) hud.judgement(ev.judgement, ev.dtMs, ev.x, line, ly, runTime);
             } else if (ev.type == GameEvent.LOST) {
                 fx.lost(ev.x, sky ? ly - 120f : ly + 120f, 1f);
                 field.flash(line, ev.lane, false, runTime);
-                hud.judgement(Judgement.LOST, 0f, ev.x, line, ly, runTime);
+                if (!linked) hud.judgement(Judgement.LOST, 0f, ev.x, line, ly, runTime);
             }
         }
     }

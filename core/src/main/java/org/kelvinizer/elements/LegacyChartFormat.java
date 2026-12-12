@@ -135,6 +135,21 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * counted in {@link Chart.LoadReport#veilsFixed()}; a polygon with fewer than 3 usable points, or an entry that is
  * not an object, is dropped ({@link Chart.LoadReport#veilsDropped()}). v1 charts get none. Written only when there
  * are some, so charts without veils are written exactly as before.
+ *
+ * <p><b>连线、垂判、母线倾斜</b>（2026-12-10，CHANGES §8.45）：制谱器的 v4 工作文本也带这三样，读法和 v5 一样。
+ * <br>Tethers, 垂判 / 无垂判 and tilted lines (2026-12-10) are read from the Charter's v4 working text too, with the
+ * same meaning as in v5: {@code "tether": n} (a DRAG, or the DROP, STREAM or TIDE that starts a chain) and a DROP's or
+ * STREAM's {@code "link": n}; the top-level {@code "vjudge"} array
+ * ({@link ChartFormatV5#parseVJudge}); and in {@code LineEvents} {@code upperRotation} / {@code lowerRotation} with
+ * {@code upperRotationEvents} / {@code lowerRotationEvents} as v4 events ({@code "type": "Rotation"},
+ * {@code startTime}, {@code endTime}, {@code initial}, {@code final}, {@code exponent}). Angles are degrees and are
+ * not moved by the v1–v3 frame and line conversions.
+ *
+ * <p><b>母线折点</b>（2026-12-11，§8.47）：制谱器的 v4 工作文本也带 {@code LineEvents} 里的 {@code upperNodes} /
+ * {@code lowerNodes}，写法和 v5 一样。
+ * <br>Line nodes (2026-12-11) in the Charter's v4 working text: {@code upperNodes} / {@code lowerNodes} in
+ * {@code LineEvents}, written as in v5 ({@link ChartFormatV5#parseNodes}, their events with {@code beats},
+ * {@code values} and {@code ease}).
  */
 final class LegacyChartFormat {
     private LegacyChartFormat() {
@@ -222,6 +237,8 @@ final class LegacyChartFormat {
                 case "judgementLine": c.line = parseLine(p, v); break;
                 case "veils": c.veils = parseVeils(p, v); break;
                 case "curtains": c.curtains = parseVeils(p, v); break;
+                // 垂判 / 无垂判 switches (2026-12-10): the same array as v5, also in the Charter's v4 working text
+                case "vjudge": c.vjudge = ChartFormatV5.parseVJudge(p, v); break;
                 default: p.skipChildren(); break;
             }
         }
@@ -350,6 +367,10 @@ final class LegacyChartFormat {
                     case "opacity": l.opacity = floatValue(p, fv, Lane.DEFAULT_OPACITY); break;
                     case "widthEvents": l.widthEvents = parseEvents(p, fv); break;
                     case "opacityEvents": l.opacityEvents = parseEvents(p, fv); break;
+                    case "upper": l.upper = floatValue(p, fv, 0f); break;
+                    case "lower": l.lower = floatValue(p, fv, 0f); break;
+                    case "upperEvents": l.upperEvents = parseEvents(p, fv); break;
+                    case "lowerEvents": l.lowerEvents = parseEvents(p, fv); break;
                     case "insert": parseInsert(p, fv, l); break;
                     case "delete": parseDelete(p, fv, l); break;
                     default: p.skipChildren(); break;
@@ -400,10 +421,36 @@ final class LegacyChartFormat {
                     case "type": n.type = text(p, fv); break;
                     case "line": n.line = text(p, fv); break;
                     case "lane": {
+                        // kept as written too: a DRAG's lane may be a decimal between two lanes
+                        n.lanePos = fv.isScalarValue() ? floatValue(p, fv, Float.NaN) : Float.NaN;
                         long lane = intValue(p, fv);
                         n.hasLane = fv != JsonToken.VALUE_NULL;
                         n.laneInvalid = n.hasLane && lane == NO_INT;
                         n.lane = lane == NO_INT ? 0 : (int) lane;
+                        break;
+                    }
+                    // the 2D route's keys bound to a TIDE (2026-11-28), the same in every format: the Charter's own
+                    // text is still v4
+                    case "x": n.x = floatValue(p, fv, Float.NaN); break;
+                    case "width": n.width = floatValue(p, fv, Float.NaN); break;
+                    case "on": {
+                        long on = intValue(p, fv);
+                        n.on = on == NO_INT || on < 1 ? 0 : (int) on;
+                        break;
+                    }
+                    case "bind": {
+                        long bind = intValue(p, fv);
+                        n.bind = bind == NO_INT || bind < 1 ? 0 : (int) bind;
+                        break;
+                    }
+                    case "link": { // a link group of DROPs / STREAMs (2026-12-10)
+                        long link = intValue(p, fv);
+                        n.link = link == NO_INT || link < 1 || link > Integer.MAX_VALUE ? 0 : (int) link;
+                        break;
+                    }
+                    case "tether": { // a chain of DRAGs (2026-12-10)
+                        long tether = intValue(p, fv);
+                        n.tether = tether == NO_INT || tether < 1 || tether > Integer.MAX_VALUE ? 0 : (int) tether;
                         break;
                     }
                     case "appearance": n.appearance = floatValue(p, fv, Float.NaN); break;
@@ -462,6 +509,15 @@ final class LegacyChartFormat {
                 case "laneScaleEvents": l.laneScaleEvents = parseEvents(p, fv); break;
                 case "cameraFrame": l.hasCamera = true; l.camera = floatValue(p, fv, Float.NaN); break;
                 case "cameraFrameEvents": l.cameraEvents = parseEvents(p, fv); break;
+                case "opacityEvents": l.opacityEvents = parseEvents(p, fv); break;
+                // line tilt (2026-12-10): degrees CCW about x 960, events like upperEvents ("type": "Rotation")
+                case "upperRotation": l.upperAngle = floatValue(p, fv, 0f); break;
+                case "lowerRotation": l.lowerAngle = floatValue(p, fv, 0f); break;
+                case "upperRotationEvents": l.upperAngleEvents = parseEvents(p, fv); break;
+                case "lowerRotationEvents": l.lowerAngleEvents = parseEvents(p, fv); break;
+                // line nodes (2026-12-11): as in v5
+                case "upperNodes": l.upperNodes = ChartFormatV5.parseNodes(p, fv); break;
+                case "lowerNodes": l.lowerNodes = ChartFormatV5.parseNodes(p, fv); break;
                 default: p.skipChildren(); break;
             }
         }

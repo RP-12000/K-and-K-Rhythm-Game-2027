@@ -222,7 +222,7 @@ public final class EdgeEntry {
 
     /**
      * Works out the entry beats for the visible extent {@code [bottom, top]} (world y) of a world
-     * {@code width} wide at note size {@code noteSize} (the setting, 0.8–1.3: a body's reach grows
+     * {@code width} wide at note size {@code noteSize} (the setting, 0.75–1.25: a body's reach grows
      * with it) and the current {@link Field} stretch, when any of them differs from the last call (a
      * resize). No allocation.
      *
@@ -302,7 +302,7 @@ public final class EdgeEntry {
         float tail = Math.min(tailAt[i] * ky, NoteRenderer.MAX_TAIL_DRAW);
         switch (kind[i]) {
             case K_LANE: {
-                float w = lw * 5f / 6f * Math.min(u, 1.15f);
+                float w = lw * u;
                 float r = 0.5f * w * sin + back * NoteRenderer.NOTE_H * u;
                 if (tail > 0f) r = Math.max(r, 0.5f * NoteShapes.ribbonWidth(lw, up) * sin + back * tail);
                 return r;
