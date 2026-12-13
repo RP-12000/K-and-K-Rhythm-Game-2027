@@ -4,14 +4,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 一段扭曲（谱面 {@code "distortion"} 键里的一段，不可变）：起止拍和强度（可以渐变）。0 不扭曲，1 是漩涡定下的扭曲，2 是两倍。
+ * 一段扭曲（谱面 {@code "distortion"} 键里的一段，不可变）：起止拍和强度（可以渐变）。0 不扭曲，1 是默认的水波扭曲（当初为漩涡定下，漩涡已于 2026-12-12 去掉），2 是两倍。
  * 只是画面效果，引擎从不读取；{@link #of} 会修正非法值，从不抛异常。
  *
  * <p>One distortion segment (CHART_FORMAT_v4 §6.11, Kelvin 2026-10-23 16:57 / 17:01), immutable and pure Java: the
- * slow water wobble of how a note or a veil looks. Strength 0 is still, 1 is the veil's approved wobble (two sine
+ * slow water wobble of how a note or a curtain looks. Strength 0 is still, 1 is the approved wobble (two sine
  * layers of 9 and 3.5 reference units on a 6 s loop), 2 is double. Only a show: the engine never reads it.
  *
- * <p>Chart key (notes of every type and veils, optional), written like {@code "glitch"}: one segment as an object,
+ * <p>Chart key (notes of every type and curtains, optional), written like {@code "glitch"}: one segment as an object,
  * or several as an array of objects:
  * <pre>
  * "distortion": [ { "from": 64, "to": 66, "intensity": 0, "intensityEnd": 2 }, { "from": 80, "intensity": 0.5 } ]
@@ -19,17 +19,17 @@ import java.util.Locale;
  * {@code from} / {@code to} (beats, both inclusive; absent = unbounded; {@code duration} may stand for {@code to}),
  * {@code intensity} (0..{@value #MAX_INTENSITY}, default {@value #DEFAULT_INTENSITY}) eased to {@code intensityEnd}
  * (default = {@code intensity}) with {@code exponent} (default 1), as a glitch segment ramps. Outside every segment a
- * note is still ({@value #NOTE_BASE}) and a veil keeps its own wobble ({@value #VEIL_BASE}): {@link #strengthAt}.
+ * note is still ({@value #NOTE_BASE}) and a curtain keeps its own wobble ({@value #VEIL_BASE}): {@link #strengthAt}.
  * Where segments overlap, the one that started last wins.
  */
 public final class NoteDistortion {
-    /** Default {@code intensity}: the veil's own wobble. */
+    /** Default {@code intensity}: a curtain's own wobble (first made for the removed veils). */
     public static final float DEFAULT_INTENSITY = 1f;
     /** Largest {@code intensity}. */
     public static final float MAX_INTENSITY = 4f;
     /** Strength of a note outside its segments. */
     public static final float NOTE_BASE = 0f;
-    /** Strength of a veil outside its segments. */
+    /** Strength of a curtain (class {@link Veil}) outside its segments. */
     public static final float VEIL_BASE = 1f;
 
     private final float from;
@@ -111,7 +111,7 @@ public final class NoteDistortion {
 
     /**
      * @return the strength at {@code beat}: the active segment's, or {@code base} when none covers it
-     *         ({@link #NOTE_BASE} for a note, {@link #VEIL_BASE} for a veil)
+     *         ({@link #NOTE_BASE} for a note, {@link #VEIL_BASE} for a curtain)
      */
     public static float strengthAt(List<NoteDistortion> segments, float beat, float base) {
         if (segments.isEmpty()) return base;

@@ -27,7 +27,7 @@ import java.util.Set;
  * 把旧谱面（v1–v4）一次性转换成 v5 的工具：歌曲信息写进 {@code song.json}，谱面编辑器的键保留；转换前后逐项比对，一致才写入。
  *
  * <p>Converts the old charts (v1–v4) of song folders to format v5 (CHART_FORMAT §7): each chart is read as before,
- * written as v5 and read back, and the two models are compared value by value (every note, lane, line and veil); a
+ * written as v5 and read back, and the two models are compared value by value (every note, lane, line and curtain); a
  * folder is written only when every chart in it matches and its charts agree on the song values, which go into
  * {@code song.json} (its other keys kept). The Charter's own keys are kept: {@code iterations}, {@code flowBpmList}
  * and {@code fallBy} move into {@code "editor"}, and {@code rel} / {@code flow} stay on their note events. A desktop

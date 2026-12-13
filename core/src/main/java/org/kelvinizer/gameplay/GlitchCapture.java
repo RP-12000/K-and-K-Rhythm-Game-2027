@@ -36,8 +36,8 @@ import com.badlogic.gdx.utils.NumberUtils;
  * the real batch.
  *
  * <p>A distorted note (CHART_FORMAT_v4 §6.11) records the same way: {@link #bend} cuts the quads into small cells and
- * moves their corners with the veils' water wobble, then {@link #emit} tears them as above or {@link #emitPlain} draws
- * them as they are.
+ * moves their corners with the water wobble (the one the curtains' shader uses), then {@link #emit} tears them as above
+ * or {@link #emitPlain} draws them as they are.
  */
 final class GlitchCapture implements Batch {
     /** Most strips a note is cut into. */
@@ -199,7 +199,7 @@ final class GlitchCapture implements Batch {
     // ------------------------------------------------------------------ distortion
 
     /**
-     * Bends the recorded quads with the water wobble of the veils (CHART_FORMAT_v4 §6.11, Kelvin 2026-10-23 16:57):
+     * Bends the recorded quads with the water wobble (CHART_FORMAT_v4 §6.11, Kelvin 2026-10-23 16:57):
      * each quad is cut into cells about {@link #BEND_CELL} reference units wide (at most {@link #BEND_MAX} along a
      * side), and every corner p moves by {@code −strength · scale · wobble((p − origin) / scale, t)}
      * ({@link VeilRenderer#wobbleX}), so the waves ride with the note when {@code origin} is its head. Call between

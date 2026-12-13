@@ -37,6 +37,11 @@ import org.kelvinizer.ui.Theme;
  * note is always the brightest. A copy that would sit exactly on the note it trails
  * ({@link TrailGeometry#sameAs}) is not drawn, so copies never change the live note's look.
  *
+ * <p>A key on a turned 浪花 (a {@link org.kelvinizer.elements.Sea}) is placed as on its 浪花 upright and turned with
+ * the 浪花 as it was at the copy's moment ({@link NoteRenderer#seaTurn}), as the live key is: a key on a spinning
+ * 浪花 leaves its copies fanned out behind it, not upright at its lane (Kelvin 2026-12-12: 「这个残影到底怎么回事？」).
+ * A copy counts as sitting on its note only when that turn matches too.
+ *
  * <p>A note that slides in from the screen edge ({@link EdgeEntry}, DESIGN §5.4) has copies of
  * its slide too: they stream in from the edge behind it, with the pose of its first movement,
  * and none exists before its entry beat.
@@ -119,6 +124,8 @@ final class TrailRenderer {
     private float[] cRefW = new float[0];
     private float[] cRefRot = new float[0];
     private float[] cRefTail = new float[0];
+    /** Per candidate: the angle its 浪花 turned the reference placement by ({@link NoteRenderer#seaAngle}). */
+    private float[] cRefSea = new float[0];
     private int cutoff;
 
     private boolean lowQuality;
@@ -171,6 +178,7 @@ final class TrailRenderer {
             cRefW = new float[count];
             cRefRot = new float[count];
             cRefTail = new float[count];
+            cRefSea = new float[count];
         }
         int c = 0;
         for (int i = 0; i < notes.length; i++) {
@@ -329,6 +337,7 @@ final class TrailRenderer {
                 cRefW[k] = geo.laneWidth;
                 cRefRot[k] = geo.rot;
                 cRefTail[k] = geo.tail;
+                cRefSea[k] = painter.seaAngle(n, ref);
             }
             // narrow from both ends to the copies that can be seen (off screen, coincident and
             // invisible ones leave the count); a probe budget bounds the work per frame
@@ -491,6 +500,7 @@ final class TrailRenderer {
         TrailGeometry g = geo;
         if (!place(n, seg[cNote[k]].mode(), s, beat, e.layout(), e.landY(n))) return 0f;
         boolean up = n.isUpper();
+        float sea = painter.seaAngle(n, s); // turned with its 浪花: drawn anywhere, not culled (as the live key)
         switch (n.type()) {
             case MINE: {
                 float pad = NoteRenderer.rotPad(g.rot, g.laneWidth);
@@ -499,7 +509,9 @@ final class TrailRenderer {
                 // body or column turned toward the line reaches its length beyond the leading edge
                 float toward = NoteRenderer.turnReach(up, g.rot, 0f, Math.max(painter.mineHeight(), tail));
                 float near = NoteRenderer.FLAT_CULL + pad + Math.max(pad > 0.5f ? tail : 0f, toward);
-                if (NoteRenderer.offScreen(up, g.y, Math.max(painter.mineHeight(), tail) + pad, near)) return 0f;
+                if (sea == 0f && NoteRenderer.offScreen(up, g.y, Math.max(painter.mineHeight(), tail) + pad, near)) {
+                    return 0f;
+                }
                 break;
             }
             case UNIVERSAL:
@@ -520,11 +532,14 @@ final class TrailRenderer {
                     far += NoteRenderer.rotPad(g.rot, w);
                     near += NoteRenderer.turnReach(up, g.rot, w, painter.noteHeight() + tail);
                 }
-                if (NoteRenderer.offScreen(up, g.y, far, near)) return 0f;
+                if (sea == 0f && NoteRenderer.offScreen(up, g.y, far, near)) return 0f;
                 break;
             }
         }
-        if (cRefOk[k] && g.sameAs(n.type(), cRefX[k], cRefY[k], cRefW[k], cRefRot[k], cRefTail[k])) return 0f;
+        if (cRefOk[k] && g.sameAs(n.type(), cRefX[k], cRefY[k], cRefW[k], cRefRot[k], cRefTail[k])
+            && TrailGeometry.angleGap(sea, cRefSea[k]) < TrailGeometry.COINCIDE_DEG) {
+            return 0f;
+        }
         int c = cNote[k];
         return n.shownOpacityAt(following ? entry.look(trailed[c], s) : s) * fadeIn(c, s, g.lineY, up);
     }
@@ -535,6 +550,7 @@ final class TrailRenderer {
      */
     private boolean place(Note n, NoteTrail.Mode mode, float s, float beat, LaneLayout frame, float lineY) {
         TrailGeometry g = geo;
+        g.setShift(painter.keyShift(n), painter.tideShift()); // a key on a 浪花 of the other line: as the live key
         if (!g.place(n, mode, s, beat, frame, lineY)) return false;
         if (!n.type().inLane()) return true;
         boolean mine = n.type() == NoteType.MINE;
@@ -593,10 +609,17 @@ final class TrailRenderer {
             colDeep.set(deep);
         }
         if (a <= NoteRenderer.MIN_ALPHA) return 0;
-        if (drag) return painter.paintDrag(up, g.x, g.y, w, h, g.rot, col, a);
-        float rw = hold ? NoteShapes.ribbonWidth(g.laneWidth, up) : 0f;
-        return painter.paintLaneNote(up, g.x, g.y, w, h, g.rot, col, colDeep, a, headMul, ribHead, ribTail, tail, rw,
-            NoteShapes.ribbonEdge(rw, up), lost);
+        boolean turned = painter.seaTurn(e, n, s); // on a turned 浪花: as the key was drawn at moment s
+        int q;
+        if (drag) {
+            q = painter.paintDrag(up, g.x, g.y, w, h, g.rot, col, a);
+        } else {
+            float rw = hold ? NoteShapes.ribbonWidth(g.laneWidth, up) : 0f;
+            q = painter.paintLaneNote(up, g.x, g.y, w, h, g.rot, col, colDeep, a, headMul, ribHead, ribTail, tail,
+                rw, NoteShapes.ribbonEdge(rw, up), lost);
+        }
+        if (turned) painter.tideTurnEnd();
+        return q;
     }
 
     private int copyMine(GameEngine e, int i, Note n, int k, int j, int stride, float s, float beat) {
@@ -621,7 +644,10 @@ final class TrailRenderer {
                 e.lineY(n.line().other()), false, false);
             return q; // no red head (2026-12-11)
         }
-        return q + painter.paintMine(n.isUpper(), g.x, g.y, mw, mh, g.rot, a);
+        boolean turned = painter.seaTurn(e, n, s); // on a turned 浪花: as the mine was drawn at moment s
+        q += painter.paintMine(n.isUpper(), g.x, g.y, mw, mh, g.rot, a);
+        if (turned) painter.tideTurnEnd();
+        return q;
     }
 
     /**

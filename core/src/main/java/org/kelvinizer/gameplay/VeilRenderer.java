@@ -13,67 +13,41 @@ import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.Disposable;
-import org.kelvinizer.elements.NoteGlitch;
 import org.kelvinizer.elements.Veil;
 import org.kelvinizer.ui.Draw;
-import org.kelvinizer.ui.GlitchText;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
 /**
- * 漩涡和被漩涡判成无效的手指的画法：读已经画好的画面，用着色器画出折射、同心圆或光网、平常自带的扭曲和 glitch；
- * 判定线、连击数和判定字留在漩涡上面。着色器编译不了时退回简单的圆和轮廓。只是画面，不影响判定。
- * 贵的部分（水幕的光网和折射）先在半分辨率的缓冲里算，再按原分辨率画轮廓和水下的音符；水帘整个在半分辨率里算好再贴上去，
- * 它的模糊先缩到八分之一分辨率用两遍高斯做好，水的晃动和软边也在八分之一分辨率里先算。有水帘、漩涡或 glitch 触点时整帧先画到
- * 一块和窗口一样大的缓冲里，最后一次贴到屏幕上，它们都从那里读，不管有几个都不复制屏幕；漩涡和触点读的地方就是画的地方，
- * 所以画到同样大的第二块缓冲里（框外的部分顺手从第一块抄过去），画完两块对调，不再贴回；最后一个读画面的直接画到屏幕上。
- * 同一帧的几块水帘叠在一块半分辨率的缓冲里，整帧只缩小一次，最后贴到屏幕时和整帧一起合成，
- * 后一块模糊的是前面几块叠在缩小的画面上的样子。漩涡的半分辨率预处理在整帧开始前做完，并把到轮廓的距离存进去，
- * 原分辨率那遍只在轮廓附近精确计算（2026-12-06 省帧率，画面不变）。
+ * 水帘的画法：读已经画好的画面，用着色器把它下面的东西模糊、加上软边和落下的细水纹；水帘只是画面，从不影响判定。
+ * 贵的部分先在半分辨率的缓冲里算好再贴上去，模糊先缩到八分之一分辨率用两遍高斯做好，水的晃动和软边也在八分之一分辨率里先算。
+ * 有水帘时整帧先画到一块和窗口一样大的缓冲里，最后一次贴到屏幕上，水帘都从那里读，不管有几块都不复制屏幕。同一帧的几块水帘叠在
+ * 一块半分辨率的缓冲里，整帧只缩小一次，最后贴到屏幕时和整帧一起合成，后一块模糊的是前面几块叠在缩小的画面上的样子。
+ * （这个类原来也画漩涡和被漩涡判成无效的手指；漩涡在 2026-12-12 去掉了，着色器里漩涡的几种模式留着没用。）
  *
- * <p>Draws the veils (CHART_FORMAT_v4 §6.10, DESIGN §24.56; Kelvin 2026-10-23 16:09–16:47, distortion 16:57) and the
- * glitch mark of a finger a veil made invalid (17:01). Each veil reads the frame under it (from the scene buffer,
- * see below) and redraws that patch with one shader, after the formulas of the approved mock-up:
- * <ul>
- *   <li>the drawn shape wobbles on its own (two sine layers of 9 and 3.5 reference units, a 6 s loop, times the
- *       veil's distortion strength) while the blocking area stays the exact circle or polygon;</li>
- *   <li>a circle shows concentric rings drifting outward, a polygon a flowing caustic net; both bend what is
- *       under them, and notes keep their own colour under the water;</li>
- *   <li>a glitch segment tears the skin only (rows slide and dim, red and blue part), as notes glitch;</li>
- *   <li>a curtain (水帘, made with {@code curtain} true) only blurs everything drawn under it, judgement lines,
- *       hit effects and HUD included, with a soft edge and thin streaks of water falling through it; it has no
- *       skin, outline or glitch, and never blocks a touch;</li>
- *   <li>on a veil the judgement line strokes stay crisp above the water, and the HUD drawn beneath the notes (combo,
- *       judgement word, timing meter) is drawn again above the most prominent veil through {@link #clipBegin}.</li>
- * </ul>
- * The mark ({@link #drawTouch}) bends and tears the picture under the finger with a ring as wide as a note.
- * Shapes stretch with the field like every other chart event: the centre maps through {@link Field#x} /
- * {@link Field#y} and the outline is authored in the reference frame and multiplied by {@link Field#kx()} and
- * {@link Field#ky()} separately (Kelvin 2026-11-04), the same mapping {@link Veils} judges with. The costly part
- * (a veil's caustic net and bend, a whole curtain) is worked out at half resolution first ({@link #prePass},
- * Kelvin 2026-12-06: the frame rate dropped under veils and curtains), then the outline, the wobble and the notes
- * under the water are drawn at full resolution (a curtain is laid over the frame as it is; its blur is a Gaussian at
- * eighth resolution and its wobble and edge an eighth-resolution field, {@link #curtainBelow}). While a curtain, a
- * veil or a mark shows, the frame is drawn into a buffer the size of the window ({@link #sceneBegin}) and shown once
- * at the end ({@link #sceneEnd}); they all read it there, so however many there are the window is never copied (a
- * veil or a mark draws into a second buffer of that size, the rest of the frame copied there in the same pass, and
- * the two buffers then swap, so nothing is copied back; the last of them to read the frame draws straight onto the
- * window instead, {@link #lastReader}, see {@link Scene}). The curtains of a frame are stacked in one
- * half-resolution buffer: the frame is brought down once for all of them ({@link #prePass}) and they are laid over
- * it as the frame goes onto the window, in the same pass. A veil's half-resolution pass is done before the frame
- * begins ({@link #prePasses}) and keeps the distance to the outline, so the full-resolution pass works the exact
- * outline out only near it (Kelvin 2026-12-06: the same picture, fewer passes on Mate 9). The copy
- * ({@code glCopyTexSubImage2D}) is left only for when those buffers cannot be made. No allocation per frame (the
- * buffers are made again only when the viewport size changes).
+ * <p>Draws the curtains (水帘, CHART_FORMAT §6.1): each reads the frame under it (from the scene buffer, see below) and
+ * lays over it a blurred copy with a soft edge and thin streaks of water falling through it, judgement lines, hit
+ * effects and HUD included; it has no skin, outline or glitch and never blocks a touch. Shapes stretch with the field
+ * like every other chart event: the centre maps through {@link Field#x} / {@link Field#y} and the outline is authored
+ * in the reference frame and multiplied by {@link Field#kx()} and {@link Field#ky()} separately (Kelvin 2026-11-04).
+ * A curtain is worked out whole at half resolution first ({@link #prePass}, Kelvin 2026-12-06: the frame rate dropped
+ * under curtains) and laid over the frame as it is; its blur is a Gaussian at eighth resolution and its wobble and
+ * edge an eighth-resolution field ({@link #curtainBelow}). While a curtain shows, the frame is drawn into a buffer the
+ * size of the window ({@link #sceneBegin}) and shown once at the end ({@link #sceneEnd}); the curtains read it there,
+ * so however many there are the window is never copied. The curtains of a frame are stacked in one half-resolution
+ * buffer: the frame is brought down once for all of them and they are laid over it as the frame goes onto the window,
+ * in the same pass. The copy ({@code glCopyTexSubImage2D}) is left only for when those buffers cannot be made. No
+ * allocation per frame (the buffers are made again only when the viewport size changes).
+ * <p>The class used to draw the veils (漩涡) and the glitch mark of a finger a veil made invalid too; veils were
+ * removed on 2026-12-12 with their passes, the mark and its shader. The veil modes (0 to 4) of {@code VEIL_FRAGMENT}
+ * are still in the shader text but no longer drawn.
  */
 public final class VeilRenderer implements Disposable {
     /** Seconds of one loop of the veil's own motion. */
     public static final float LOOP_SEC = 6f;
     /** Angular speed of that loop (rad/s). */
     private static final float OM = (float) (2.0 * Math.PI / LOOP_SEC);
-    /** Radius of the glitch mark the mock-up was tuned at (px); its sizes scale with the radius over this. */
-    private static final float MARK_TUNED_R = 160f;
 
     private static final String VERTEX = "attribute vec4 a_position;\n"
         + "attribute vec4 a_color;\n"
@@ -385,97 +359,6 @@ public final class VeilRenderer implements Disposable {
         + "        reg.b * (1.0 - sb.a) + sb.b, 1.0);\n"
         + "}\n";
 
-    /** The glitch mark of a veiled finger (veil_mock5 glitch_mark): lens, swirl, torn rows and blocks, split. */
-    private static final String TOUCH_FRAGMENT = HEAD
-        + "uniform vec4 u_pt;\n" // finger (window px), radius (px), radius / 160
-        + "uniform vec4 u_tl;\n" // t (s), life, pattern seed, row drop chance
-        + "const vec3 WHITE = vec3(0.7843, 0.9098, 1.0);\n"
-        + "const vec3 TINT = vec3(0.4314, 0.7059, 1.0);\n"
-        + "float rnd(float a, float k) {\n"
-        + "    return fract(sin(a * 12.9898 + u_tl.z * 78.233 + k * 37.719) * 43758.5453);\n"
-        + "}\n"
-        + "float region(vec2 l) {\n"
-        + "    return pow(clamp(1.15 - (length(l) + 1e-3) / (u_pt.z * 1.12), 0.0, 1.0), 0.7);\n"
-        + "}\n"
-        // the picture under the mark: a rippling lens and a swirl, strongest in the middle
-        + "vec3 lens(vec2 l) {\n"
-        + "    float k = u_pt.w;\n"
-        + "    float t = u_tl.x;\n"
-        + "    float rho = length(l) + 1e-3;\n"
-        + "    float q = rho / (u_pt.z * 1.08);\n"
-        + "    float inside = clamp(1.0 - q * q, 0.0, 1.0);\n"
-        + "    float d = (12.0 * sin(rho / (9.0 * k) - 14.0 * t) + 6.0 * sin(rho / (4.3 * k) + 9.0 * t))\n"
-        + "        * inside * k;\n"
-        + "    float sw = 0.35 * inside * sin(3.0 * atan(l.y, l.x) + 6.0 * t);\n"
-        + "    float c = cos(sw);\n"
-        + "    float s = sin(sw);\n"
-        + "    return cap(u_pt.xy + vec2(l.x * c - l.y * s, l.x * s + l.y * c) + d * l / rho);\n"
-        + "}\n"
-        // the mark itself on wobbling coordinates: faint fill, inner ring, ring, centre dot (premultiplied)
-        + "vec4 ring(vec2 l) {\n"
-        + "    float r = u_pt.z;\n"
-        + "    float k = u_pt.w;\n"
-        + "    float t = u_tl.x;\n"
-        + "    vec2 u = l + k * vec2(13.0 * sin(l.y / (21.0 * k) + 11.0 * t)\n"
-        + "        + 4.0 * sin((l.x + l.y) / (15.0 * k) - 17.0 * t),\n"
-        + "        13.0 * sin(l.x / (25.0 * k) - 9.0 * t) + 4.0 * sin((l.x - l.y) / (16.0 * k) + 13.0 * t));\n"
-        + "    float q = length(u);\n"
-        + "    vec3 c = vec3(0.0);\n"
-        + "    float al = 0.0;\n"
-        + "    float a = clamp(r - q + 0.5, 0.0, 1.0) * 0.16;\n"
-        + "    c = c * (1.0 - a) + TINT * a; al = al * (1.0 - a) + a;\n"
-        + "    a = clamp(1.0 - abs(q - r * 0.62) / max(2.2 * k, 1.3), 0.0, 1.0) * 0.45;\n"
-        + "    c = c * (1.0 - a) + WHITE * a; al = al * (1.0 - a) + a;\n"
-        + "    a = clamp(1.0 - abs(q - r) / max(6.5 * k, 2.6), 0.0, 1.0) * 0.95;\n"
-        + "    c = c * (1.0 - a) + WHITE * a; al = al * (1.0 - a) + a;\n"
-        + "    a = clamp(20.0 * k - q + 0.5, 0.0, 1.0) * 0.9;\n"
-        + "    c = c * (1.0 - a) + WHITE * a; al = al * (1.0 - a) + a;\n"
-        + "    return vec4(c, al);\n"
-        + "}\n"
-        // one colour channel's view at l: displaced blocks, then the torn row, then picture and mark
-        + "vec3 torn(vec2 l, float shift, float drop) {\n"
-        + "    float k = u_pt.w;\n"
-        + "    float P = u_pt.z + 90.0 * k;\n"
-        + "    float nb = 3.0 + floor(rnd(1.0, 50.0) * 4.0);\n"
-        + "    vec2 b = l;\n"
-        + "    for (int j = 0; j < 6; j++) {\n"
-        + "        float fj = float(j);\n"
-        + "        if (fj >= nb) break;\n"
-        + "        float bw = max(6.0, (24.0 + 86.0 * rnd(fj, 51.0)) * k);\n"
-        + "        float bh = max(3.0, (6.0 + 20.0 * rnd(fj, 52.0)) * k);\n"
-        + "        float by = -P + rnd(fj, 53.0) * max(1.0, 2.0 * P - bh);\n"
-        + "        float bx = -P + rnd(fj, 54.0) * max(1.0, 2.0 * P - bw);\n"
-        + "        float sx = clamp(bx + (rnd(fj, 55.0) * 80.0 - 40.0) * k, -P, P - bw);\n"
-        + "        if (l.x >= bx && l.x < bx + bw && l.y >= by && l.y < by + bh) b.x = l.x + sx - bx;\n"
-        + "    }\n"
-        + "    b.x -= shift;\n"
-        + "    vec3 u = mix(cap(u_pt.xy + b), lens(b), region(b));\n"
-        + "    vec4 s = ring(b) * drop;\n"
-        + "    return u * (1.0 - s.a) + s.rgb;\n"
-        + "}\n"
-        + "void main() {\n"
-        + "    vec2 frag = gl_FragCoord.xy;\n"
-        + "    vec2 l = frag - u_pt.xy;\n"
-        + "    float m = clamp(region(l) * u_tl.y * 1.6, 0.0, 1.0);\n"
-        + "    if (m <= 0.002) {\n"
-        + "        if (u_opq > 0.5) { gl_FragColor = vec4(cap(frag), 1.0); return; }\n"
-        + "        discard;\n"
-        + "    }\n"
-        + "    float k = u_pt.w;\n"
-        + "    float rh = 27.0 * k;\n"
-        + "    float blk = floor(l.y / rh);\n"
-        + "    float n = 1.0 + floor(rnd(blk, 60.0) * 4.0);\n"
-        + "    float row = blk * 4.0 + floor(fract(l.y / rh) * n);\n"
-        + "    float shift = 0.0;\n"
-        + "    if (rnd(row, 61.0) < 0.5) shift = (rnd(row, 62.0) < 0.5 ? -1.0 : 1.0)\n"
-        + "        * max(2.0, (8.0 + 56.0 * rnd(row, 63.0)) * k);\n"
-        + "    float drop = rnd(row, 64.0) < u_tl.w ? 0.05 : 1.0;\n"
-        + "    float split = max(3.0, (8.0 + 7.0 * rnd(2.0, 65.0)) * k);\n"
-        + "    vec3 o = vec3(torn(l - vec2(split, 0.0), shift, drop).r, torn(l, shift, drop).g,\n"
-        + "        torn(l + vec2(split, 0.0), shift, drop).b);\n"
-        + "    gl_FragColor = vec4(mix(cap(frag), o, m), 1.0);\n"
-        + "}\n";
-
     /**
      * The curtain's blur ({@link #curtainBelow}): mode 0 averages an 8 × 8 block of the copy (16 bilinear reads
      * of 2 × 2), mode 1 is one direction of a Gaussian (15 reads {@code u_step.xy} apart, sigma
@@ -565,22 +448,13 @@ public final class VeilRenderer implements Disposable {
         "u_anim", "u_gl", "u_keep", "u_keepX", "u_blur", "u_an", "u_pat", "u_sm", "u_fld", "u_fs", "u_opq"};
     private static final int CAP = 0, RECT = 1, WIN = 2, XF = 3, ROT = 4, SHAPE = 5, PTS = 6, ANIM = 7, GL = 8,
         KEEP = 9, KEEP_X = 10, BLUR = 11, AN = 12, PAT = 13, SM = 14, FLD = 15, FS = 16, OPQ = 17;
-    private static final String[] TOUCH_UNIFORMS = {"u_cap", "u_rect", "u_pt", "u_tl", "u_opq"};
-    private static final int T_PT = 2, T_TL = 3, T_OPQ = 4;
-    private static final Color FILL = new Color(14 / 255f, 44 / 255f, 140 / 255f, 1f);
-    private static final Color EDGE = new Color(128 / 255f, 194 / 255f, 250 / 255f, 1f);
 
     private final Draw draw;
-    /** True for the curtains (水帘): blur only, no skin, no glitch. */
-    private final boolean curtain;
     private ShaderProgram veilShader;
-    private ShaderProgram touchShader;
     private boolean veilFailed;
-    private boolean touchFailed;
     private final int[] veilLoc = new int[VEIL_UNIFORMS.length];
-    private final int[] touchLoc = new int[TOUCH_UNIFORMS.length];
     private Texture capture;
-    /** The half-resolution pre-pass: a veil's pattern and bend, or a curtain's blurred picture. */
+    /** The half-resolution pre-pass: a curtain's blurred picture. */
     private FrameBuffer half;
     /**
      * The curtain's picture at eighth resolution (blurred, in the end), the buffer between its two
@@ -611,44 +485,29 @@ public final class VeilRenderer implements Disposable {
     private int capW;
     private int capH;
     /**
-     * The frame buffers the veils and the curtains of one screen share ({@link #shareScene}): while a veil, a curtain
-     * or a glitch mark shows, the whole frame is drawn into {@code main}, the size of the window ({@link #sceneBegin}),
-     * and shown on the window once at the end ({@link #sceneEnd}). Every veil, curtain and mark reads the frame from
-     * there: copying the window instead ({@code glCopyTexSubImage2D}) made Mate 9 wait, and each copy moved the drawing
-     * thread off the fast cores again (Kelvin 2026-12-06). A curtain reads {@code main} only in its pre-passes, so it
-     * is laid straight onto it; a veil or a mark reads it where it draws, so it draws the whole frame with itself in
-     * it into {@code scratch} (the same size) and the two swap: nothing is copied back (Kelvin 2026-12-06). The last
-     * effect of a frame that reads the frame ({@link #lastReader}) shows the scene on the window first and draws itself
-     * there, so the rest of the frame goes straight to the window: the scene is not read back in and shown once more
-     * at the end. Two window-size buffers in all, however many veils and curtains show.
+     * The scene buffer: while a curtain shows, the whole frame is drawn into {@code main}, the size of the window
+     * ({@link #sceneBegin}), and shown on the window once at the end ({@link #sceneEnd}). Every curtain reads the
+     * frame from there: copying the window instead ({@code glCopyTexSubImage2D}) made Mate 9 wait, and each copy moved
+     * the drawing thread off the fast cores again (Kelvin 2026-12-06). A curtain reads {@code main} only in its
+     * pre-passes, so it is laid straight onto it. When this renderer draws the last effect of the frame
+     * ({@link #lastReader}) it shows the scene on the window first and draws itself there, so the rest of the frame
+     * goes straight to the window. One window-size buffer, however many curtains show.
      */
     private static final class Scene {
         FrameBuffer main;
-        FrameBuffer scratch;
         /** Whether the frame is being drawn into {@link #main} now. */
         boolean active;
         /** The game's viewport while drawing into {@link #main}: x, y, width, height. */
         final int[] vp = new int[4];
     }
 
-    private Scene sc = new Scene();
+    private final Scene sc = new Scene();
     /** The buffer the frame is drawn into now (the scene), null for the window: where a pass goes back to. */
     private static FrameBuffer drawingInto;
     /** The box {@link #box} worked out. */
     private float bx0, by0, bx1, by1;
     /** See {@link #lastReader}. */
     private boolean last;
-    /** Most veils whose pre-pass is done before the frame ({@link #prePasses}); the rest do it as they draw. */
-    private static final int PRE_MAX = 6;
-    /**
-     * The pass each veil is drawn in ({@link #grouped}): veils whose boxes do not overlap share a pass, one pre-pass
-     * buffer and one copy of the scene; one that overlaps an earlier veil goes in a later pass, so it still sees that
-     * one through its water (Kelvin 2026-12-12: each veil copied the whole scene once, twenty small veils ran at 31
-     * frames a second on Mate 9).
-     */
-    private int[] grp = new int[0];
-    /** Passes worked out by {@link #prePasses} this frame (0: every veil draws on its own, as before). */
-    private int groups;
     /** For a stacked curtain: no curtain stacked before it this frame overlaps its box ({@link #curtainBelow}). */
     private boolean stackApart;
     /** Curtains stacked in {@link #acc} so far this frame, and the world box they cover. */
@@ -663,30 +522,17 @@ public final class VeilRenderer implements Disposable {
     private float[] gb = new float[0];
     /** Each curtain's layer ({@link #layered}). */
     private int[] lg = new int[0];
-    /** Set while {@link #drawGrouped} draws its last pass onto the window: {@link #copy} reads the scene's texture. */
-    private boolean sceneShown;
-    /** Their pre-passes, one buffer each, and how many of this frame's are done. */
-    private final FrameBuffer[] pre = new FrameBuffer[PRE_MAX];
-    private int preReady;
-    /** Set while {@link #prePasses} draws the second and later veils of a pass into its buffer: no clear. */
-    private boolean preKeep;
-    /** Where world points landed on the window when they were done (winX, winY, pxX, pxY). */
-    private final float[] preAt = new float[4];
-    /** Where {@link #prePass} draws a veil's pre-pass: {@link #half}, or one of {@link #pre}. */
-    private FrameBuffer preInto;
     /** A buffer could not be made: none is tried again this session (see {@link #buffer}). */
     private static boolean buffersFailed;
     /** What the scene renders at while {@link #lowRes} is on: 85 % of the window each way (Kelvin 2026-12-12). */
     static final float LOW_RES = 0.85f;
     /**
-     * Set by the gameplay screen before {@link #sceneBegin}: true while curtains and veils show together, when the
-     * scene buffers are made {@link #LOW_RES} of the window and stretched onto it at the end. On Mate 9 two curtains
-     * and two veils ran at 52 frames a second, three and two at 46; at 85 % they run at 60 and 58 (Kelvin 2026-12-12).
+     * Set by the gameplay screen before {@link #sceneBegin}: true while many curtains show, when the scene buffer is
+     * made {@link #LOW_RES} of the window and stretched onto it at the end (Kelvin 2026-12-12, Mate 9).
      */
     public static boolean lowRes;
     /** The scale of the scene begun last: {@link #LOW_RES} or 1. */
     static float sceneScale = 1f;
-    private static final IntBuffer windowViewport = BufferUtils.newIntBuffer(16);
     /** What the shader reads as the picture under: the texture, the window px of its (0, 0), its size in px. */
     private Texture src;
     private float srcX;
@@ -694,7 +540,6 @@ public final class VeilRenderer implements Disposable {
     private int srcW = 1;
     private int srcH = 1;
     private final IntBuffer viewport = BufferUtils.newIntBuffer(16);
-    private final IntBuffer scissorBox = BufferUtils.newIntBuffer(16);
     private final Matrix4 combined = new Matrix4();
     private int vpX;
     private int vpY;
@@ -712,7 +557,7 @@ public final class VeilRenderer implements Disposable {
     private float rectY1;
     private final float[] pts = new float[36];
 
-    // this frame's showing veils
+    // this frame's showing curtains
     private int count;
     private int clip = -1;
     private float time;
@@ -753,19 +598,13 @@ public final class VeilRenderer implements Disposable {
         return t < 0f ? t + LOOP_SEC : t;
     }
 
-    /** Creates the renderer; {@code draw} draws the plain stand-in when a shader does not compile. */
+    /** Creates the curtain renderer (水帘, CHART_FORMAT §6.1). */
     public VeilRenderer(Draw draw) {
-        this(draw, false);
-    }
-
-    /** @param curtain true to draw curtains (水帘, CHART_FORMAT §6.1): they blur what is under them */
-    public VeilRenderer(Draw draw, boolean curtain) {
         this.draw = draw;
-        this.curtain = curtain;
     }
 
     /**
-     * Compiles the shaders and makes the capture texture now, so the first veil of a run costs no stall: compiling
+     * Compiles the shaders and makes the capture texture now, so the first curtain of a run costs no stall: compiling
      * the fragment shader in the first drawn frame let the song clock (nanoTime-anchored) jump past the first note's
      * fall — seen only on the first run of a session and only in a chart with a curtain (Kelvin 2026-11-04). Call
      * while the screen is covered; cheap after the first call.
@@ -777,18 +616,17 @@ public final class VeilRenderer implements Disposable {
     }
 
     /**
-     * One piece of {@link #prewarm}, so a loading cover can keep moving between them: piece 0 to 3 compile the
-     * shaders, one each, piece 4 makes the buffers.
+     * One piece of {@link #prewarm}, so a loading cover can keep moving between them: piece 0 to 2 compile the
+     * shaders, one each, piece 3 makes the buffers.
      *
      * @return true while there are more pieces after {@code i}
      */
     public boolean prewarmStep(int i) {
         switch (i) {
             case 0: veilProgram(); return true;
-            case 1: touchProgram(); return true;
-            case 2: if (curtain) blurProgram(); return true;
-            case 3: if (curtain) composeProgram(); return true;
-            case 4: prewarmBuffers(); return false;
+            case 1: blurProgram(); return true;
+            case 2: composeProgram(); return true;
+            case 3: prewarmBuffers(); return false;
             default: return false;
         }
     }
@@ -801,27 +639,16 @@ public final class VeilRenderer implements Disposable {
         vpH = viewport.get(3);
         if (vpW <= 0 || vpH <= 0) return;
         blank();
-        // the buffers too: made in the first frame of a veil or a curtain they cost it a stall (the scene's two are
-        // shared, so the second renderer finds them made)
+        // the buffers too: made in the first frame of a curtain they cost it a stall
         try {
             half = buffer(half, (vpW + 1) / 2, (vpH + 1) / 2);
-            if (!curtain) {
-                // two veils' pre-passes before the frame (prePasses); more are made when more show
-                pre[0] = buffer(pre[0], (vpW + 1) / 2, (vpH + 1) / 2);
-                pre[1] = buffer(pre[1], (vpW + 1) / 2, (vpH + 1) / 2);
-            }
-            if (curtain) {
-                field = buffer(field, (vpW + 7) / 8, (vpH + 7) / 8);
-                eighth = buffer(eighth, (vpW + 7) / 8, (vpH + 7) / 8);
-                across = buffer(across, (vpW + 7) / 8, (vpH + 7) / 8);
-                acc = buffer(acc, (vpW + 1) / 2, (vpH + 1) / 2);
-                base = buffer(base, (vpW + 7) / 8, (vpH + 7) / 8);
-            }
+            field = buffer(field, (vpW + 7) / 8, (vpH + 7) / 8);
+            eighth = buffer(eighth, (vpW + 7) / 8, (vpH + 7) / 8);
+            across = buffer(across, (vpW + 7) / 8, (vpH + 7) / 8);
+            acc = buffer(acc, (vpW + 1) / 2, (vpH + 1) / 2);
+            base = buffer(base, (vpW + 7) / 8, (vpH + 7) / 8);
             int w = Gdx.graphics.getBackBufferWidth(), h = Gdx.graphics.getBackBufferHeight();
-            if (w > 0 && h > 0) {
-                sc.main = buffer(sc.main, w, h);
-                sc.scratch = buffer(sc.scratch, w, h);
-            }
+            if (w > 0 && h > 0) sc.main = buffer(sc.main, w, h);
         } catch (RuntimeException e) {
             // logged once by buffer()
             // without the scene the old copy is used: have its texture ready
@@ -830,31 +657,20 @@ public final class VeilRenderer implements Disposable {
     }
 
     /**
-     * Has this renderer use the scene buffers of {@code other} (the veils and the curtains of one screen draw into
-     * the same frame), so there are only two window-size buffers. Call before {@link #prewarm}.
-     */
-    public void shareScene(VeilRenderer other) {
-        if (other != null && other != this) sc = other.sc;
-    }
-
-    /**
-     * Works out which veils show at {@code beat} and how; call once a frame before {@link #clipBegin} and
-     * {@link #draw}. Allocates only when a chart with more veils than before comes.
+     * Works out which curtains show at {@code beat} and how; call once a frame before {@link #clipBegin} and
+     * {@link #draw}. Allocates only when a chart with more curtains than before comes.
      *
-     * @param now  seconds of the run's own clock (the veils' motion stops while paused)
+     * @param now  seconds of the run's own clock (the curtains' motion stops while paused)
      * @param fade the chart's opacity (the resume countdown fades it in)
-     * @return true when at least one veil shows
+     * @return true when at least one curtain shows
      */
     public boolean prepare(Veil[] veils, float beat, float now, float fade) {
         count = 0;
-        preReady = 0;
-        groups = 0;
         clip = -1;
         time = loopTime(now);
         if (veils == null || veils.length == 0 || !(fade > 0f)) return false;
         room(veils.length);
         scale = Field.shapeScale();
-        boolean reduce = GlitchText.reduceFlashing();
         float best = 0f;
         for (int i = 0; i < veils.length; i++) {
             Veil v = veils[i];
@@ -875,18 +691,7 @@ public final class VeilRenderer implements Disposable {
             glDim[k] = 0f;
             glSeed[k] = 0f;
             float margin = 4f + 12.5f * dist[k];
-            blur[k] = curtain ? v.blurAt(beat) : 0f;
-            NoteGlitch g = v.glitches().isEmpty() ? null : NoteGlitch.activeAt(v.glitches(), beat);
-            float in = g == null ? 0f : g.intensityAt(beat);
-            if (in > 0.001f && !curtain) {
-                glSlide[k] = Math.min(1f, (0.25f + 0.6f * in) * g.slice());
-                glReach[k] = 1f + 40f * in * g.slice();
-                glSplit[k] = (2f + 10f * in) * g.split();
-                glDim[k] = reduce ? 0f : GlitchCapture.FLICKER_CHANCE * in * g.flicker();
-                int seed = GlitchCapture.seed(i, g.step(beat, reduce ? 0.5f : 1f), Float.floatToIntBits(g.from()));
-                glSeed[k] = ((seed >>> 1) % 9973) * 0.1f;
-                margin += 3f + glReach[k] + glSplit[k];
-            }
+            blur[k] = v.blurAt(beat); // a curtain takes no glitch (its glitch segments are kept, not drawn)
             // the quad's reach in reference units: draw() multiplies it by the field's x and y stretch separately
             reach[k] = v.extent() + margin;
             float weight = v.extent() * v.extent() * a;
@@ -918,9 +723,8 @@ public final class VeilRenderer implements Disposable {
 
     /**
      * Sends what {@code b} draws next only outside ({@code inside} false) or only inside the most prominent showing
-     * veil (largest by size and opacity), as drawn this frame: the HUD beneath the notes is drawn outside it before
-     * the notes and inside it again after {@link #draw}, so it stays readable above the water. Ends with
-     * {@link #clipEnd}.
+     * curtain (largest by size and opacity), as drawn this frame: the combo and the judgement word are drawn inside it
+     * again after {@link #draw}, so they stay readable above it. Ends with {@link #clipEnd}.
      *
      * @return false when there is nothing to clip (then draw normally and do not call {@link #clipEnd})
      */
@@ -938,24 +742,18 @@ public final class VeilRenderer implements Disposable {
         b.setShader(null);
     }
 
-    /** Draws the prepared shapes keeping nothing crisp under them: the curtains blur the judgement lines too. */
-    public void draw(SpriteBatch b) {
-        draw(b, 0f, -1f, 0f, -1f, 0f, 0f);
-    }
-
     /**
-     * Draws every showing veil over what {@code b} has drawn so far (flushes first). The judgement line strokes
-     * (centre y and half thickness, world units, across {@code wl..wr}) stay as they are.
+     * Draws every showing curtain over what {@code b} has drawn so far (flushes first), keeping nothing crisp under
+     * them: the curtains blur the judgement lines too.
      */
-    public void draw(SpriteBatch b, float lowerY, float lowerHalf, float upperY, float upperHalf, float wl, float wr) {
-        drawVeils(b, lowerY, lowerHalf, upperY, upperHalf, wl, wr);
+    public void draw(SpriteBatch b) {
+        drawCurtains(b);
     }
 
     /**
      * Has what {@code b} draws from now on go into the scene buffer, the size of the window, instead of the window,
-     * until {@link #sceneEnd} (call at the start of a frame in which a veil, a curtain or a glitch mark shows): they
-     * then read the frame there instead of copying the window. The buffer is shared with the renderer given to
-     * {@link #shareScene}, so either one may begin and end it. Flushes first.
+     * until {@link #sceneEnd} (call at the start of a frame in which a curtain shows): the curtains then read the frame
+     * there instead of copying the window. Flushes first.
      *
      * @return false when nothing changes (already begun, or the buffer cannot be made: the copy is used then)
      */
@@ -967,7 +765,6 @@ public final class VeilRenderer implements Disposable {
             sceneScale = lowRes ? LOW_RES : 1f;
             int sw = Math.round(w * sceneScale), sh = Math.round(h * sceneScale);
             sc.main = buffer(sc.main, sw, sh);
-            sc.scratch = buffer(sc.scratch, sw, sh);
         } catch (RuntimeException e) {
             // logged once by buffer()
             return false;
@@ -1027,77 +824,16 @@ public final class VeilRenderer implements Disposable {
     }
 
     /**
-     * Before a veil or a mark draws (scene only): the scene, whole, is copied into the scratch buffer with blending
-     * and scissor off, and the next draws go there, over that copy. A veil or a mark reads the scene where it draws, so
-     * it cannot draw into it; {@link #swapEnd} then makes the scratch buffer the scene. Copying the whole of it in the
-     * same pass costs Mate 9 less than copying the drawn patch back in a pass of its own, which also had to bring the
-     * scene in again (Kelvin 2026-12-06). Leaves the batch's shader, colour, blending and matrices as they were.
-     */
-    private void swapBegin(SpriteBatch b, float x0, float y0, float x1, float y1) {
-        b.flush();
-        boolean scissor = Gdx.gl.glIsEnabled(GL20.GL_SCISSOR_TEST);
-        if (scissor) Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
-        sc.scratch.bind();
-        Gdx.gl.glViewport(0, 0, sc.scratch.getWidth(), sc.scratch.getHeight());
-        // all of it is drawn over: cleared first, the GPU does not bring its old content in
-        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
-        boolean blend = b.isBlendingEnabled();
-        ShaderProgram shader = b.getShader();
-        toUnit(b, null);
-        b.disableBlending();
-        // around the pass's box only: the pass writes every pixel of its box itself (u_opq). The hole is a pixel
-        // smaller each way than the box, so no pixel is left out where the two meet
-        float w = sc.scratch.getWidth(), h = sc.scratch.getHeight();
-        float ax = winX + x0 * pxX, bx = winX + x1 * pxX, ay = winY + y0 * pxY, by = winY + y1 * pxY;
-        float hl = Math.min(ax, bx), hr = Math.max(ax, bx), hd = Math.min(ay, by), hu = Math.max(ay, by);
-        if (scissor) {
-            // the pass draws only inside the scissor: the hole stays within it
-            scissorBox.clear();
-            Gdx.gl.glGetIntegerv(GL20.GL_SCISSOR_BOX, scissorBox);
-            hl = Math.max(hl, scissorBox.get(0));
-            hd = Math.max(hd, scissorBox.get(1));
-            hr = Math.min(hr, scissorBox.get(0) + scissorBox.get(2));
-            hu = Math.min(hu, scissorBox.get(1) + scissorBox.get(3));
-        }
-        float l = MathUtils.clamp((hl + 1f) / w, 0f, 1f), r = MathUtils.clamp((hr - 1f) / w, 0f, 1f);
-        float d = MathUtils.clamp((hd + 1f) / h, 0f, 1f), u = MathUtils.clamp((hu - 1f) / h, 0f, 1f);
-        Texture t = sc.main.getColorBufferTexture();
-        if (!(r > l) || !(u > d)) {
-            b.draw(t, 0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f);
-        } else {
-            if (d > 0f) b.draw(t, 0f, 0f, 1f, d, 0f, 0f, 1f, d);
-            if (u < 1f) b.draw(t, 0f, u, 1f, 1f - u, 0f, u, 1f, 1f);
-            if (l > 0f) b.draw(t, 0f, d, l, u - d, 0f, d, l, u);
-            if (r < 1f) b.draw(t, r, d, 1f - r, u - d, r, d, 1f, u);
-        }
-        b.flush();
-        fromUnit(b);
-        b.setShader(shader);
-        if (blend) b.enableBlending();
-        Gdx.gl.glViewport(vpX, vpY, vpW, vpH);
-        if (scissor) Gdx.gl.glEnable(GL20.GL_SCISSOR_TEST);
-    }
-
-    /** After {@link #swapBegin} and the draws it was for: the scratch buffer, now holding the frame, is the scene. */
-    private void swapEnd(SpriteBatch b) {
-        b.flush();
-        FrameBuffer t = sc.main;
-        sc.main = sc.scratch;
-        sc.scratch = t;
-        drawingInto = sc.main;
-    }
-
-    /**
-     * Whether this renderer draws the last effect of the frame that reads the frame (no veil, curtain or mark reads
-     * it after this one's {@link #draw}): its last pass then shows the scene on the window first ({@link #sceneEnd})
-     * and draws itself there. Set before {@link #draw}, each frame for the veils.
+     * Whether this renderer draws the last effect of the frame that reads the frame (nothing reads it after this one's
+     * {@link #draw}): its last pass then shows the scene on the window first ({@link #sceneEnd}) and draws itself
+     * there. Set before {@link #draw}.
      */
     public void lastReader(boolean last) {
         this.last = last;
     }
 
     /**
-     * Before the last pass of {@link #drawVeils} when this is the frame's last reader: shows the scene on the window
+     * Before the last pass of {@link #drawCurtains} when this is the frame's last reader: shows the scene on the window
      * ({@link #sceneEnd}), so that pass and the rest of the frame are drawn there.
      *
      * @return true when the scene was shown (the pass then draws onto the window, reading the scene's texture)
@@ -1148,83 +884,12 @@ public final class VeilRenderer implements Disposable {
         return composeShader != null;
     }
 
-    /**
-     * Draws the half-resolution pre-pass of the first veils (up to {@link #PRE_MAX}) into buffers of their own before
-     * the frame is drawn (call after {@link #prepare}, before {@link #sceneBegin}, with the batch's matrices as for
-     * {@link #draw}; the judgement line strokes as {@link #draw} takes them). The pre-pass reads nothing the frame
-     * draws, and done in the middle of the frame it made Mate 9 write the whole frame out and read it in again
-     * (Kelvin 2026-12-06). Does nothing for the curtains, whose pre-passes read the frame. Flushes first.
-     */
-    public void prePasses(SpriteBatch b, float lowerY, float lowerHalf, float upperY, float upperHalf, float wl,
-                          float wr) {
-        preReady = 0;
-        groups = 0;
-        if (curtain || count == 0 || Gdx.gl == null || !veilProgram()) return;
-        b.flush();
-        frame(b);
-        if (vpW <= 0 || vpH <= 0) return;
-        ShaderProgram shader = b.getShader();
-        boolean blend = b.isBlendingEnabled();
-        b.setShader(veilShader);
-        b.disableBlending();
-        veilShader.setUniformf(veilLoc[KEEP], lowerY, lowerHalf, upperY, upperHalf);
-        veilShader.setUniformf(veilLoc[KEEP_X], wl, wr, 0f, 0f);
-        groups = grouped();
-        // the first passes' pre-passes before the frame; the rest do theirs as they draw (drawGrouped)
-        for (int g = 0; g < Math.min(groups, PRE_MAX); g++) {
-            try {
-                pre[g] = buffer(pre[g], (vpW + 1) / 2, (vpH + 1) / 2);
-            } catch (RuntimeException e) {
-                groups = 0; // logged once by buffer(); each veil does its own as it draws
-                break;
-            }
-            preInto = pre[g];
-            boolean first = true;
-            for (int k = 0; k < count && groups > 0; k++) {
-                if (grp[k] != g) continue;
-                box(k);
-                uniforms(k);
-                veilShader.setUniformf(veilLoc[GL], glSlide[k], glReach[k], glSplit[k], glDim[k]);
-                veilShader.setUniformf(veilLoc[BLUR], blur[k], 0f, 0f, 0f);
-                // the veils of a pass draw into one buffer: cleared before the first only
-                preKeep = !first;
-                if (!prePass(b, k, bx0, by0, bx1, by1, -1)) groups = 0;
-                first = false;
-            }
-            preKeep = false;
-            preInto = null;
-        }
-        int n = groups > 0 ? 0 : Math.min(count, PRE_MAX);
-        for (int k = 0; k < n; k++) {
-            try {
-                pre[k] = buffer(pre[k], (vpW + 1) / 2, (vpH + 1) / 2);
-            } catch (RuntimeException e) {
-                break; // logged once by buffer(); the rest do theirs as they draw
-            }
-            box(k);
-            uniforms(k);
-            veilShader.setUniformf(veilLoc[GL], glSlide[k], glReach[k], glSplit[k], glDim[k]);
-            veilShader.setUniformf(veilLoc[BLUR], blur[k], 0f, 0f, 0f);
-            preInto = pre[k];
-            boolean done = prePass(b, k, bx0, by0, bx1, by1, -1);
-            preInto = null;
-            if (!done) break;
-            preReady = k + 1;
-        }
-        preAt[0] = winX;
-        preAt[1] = winY;
-        preAt[2] = pxX;
-        preAt[3] = pxY;
-        b.setShader(shader);
-        if (blend) b.enableBlending();
-    }
-
-    /** Sets (bx0, by0)–(bx1, by1) to the world box veil k reads and its pre-pass covers. */
+    /** Sets (bx0, by0)–(bx1, by1) to the world box curtain k reads and its pre-pass covers. */
     private void box(int k) {
         float rx = reach[k] * Field.kx();
         float ry = reach[k] * Field.ky();
         // the copy also covers where the water bends the view from
-        float bend = 14f * dist[k] + 2f + (curtain ? blur[k] + 4f : 0f);
+        float bend = 14f * dist[k] + 2f + blur[k] + 4f;
         float bx = bend * Field.kx();
         float by = bend * Field.ky();
         bx0 = cx[k] - rx - bx;
@@ -1233,39 +898,23 @@ public final class VeilRenderer implements Disposable {
         by1 = cy[k] + ry + by;
     }
 
-    private void drawVeils(SpriteBatch b, float lowerY, float lowerHalf, float upperY, float upperHalf, float wl,
-                           float wr) {
-        if (count == 0) return;
-        if (!veilProgram()) {
-            if (!curtain) plain();
-            return;
-        }
+    private void drawCurtains(SpriteBatch b) {
+        if (count == 0 || !veilProgram()) return;
         b.flush();
         frame(b);
         if (!sc.active && !captureReady()) return;
         b.setShader(veilShader);
         b.disableBlending();
-        veilShader.setUniformf(veilLoc[KEEP], lowerY, lowerHalf, upperY, upperHalf);
-        veilShader.setUniformf(veilLoc[KEEP_X], wl, wr, 0f, 0f);
+        // nothing kept crisp: the curtains blur the judgement lines too
+        veilShader.setUniformf(veilLoc[KEEP], 0f, -1f, 0f, -1f);
+        veilShader.setUniformf(veilLoc[KEEP_X], 0f, 0f, 0f, 0f);
         // without the scene the pass draws over the window's copy: what it skips stays as it is
         veilShader.setUniformf(veilLoc[OPQ], 0f);
-        // the pre-passes done before the frame hold only while the field has not moved on the window since
-        if ((preReady > 0 || groups > 0)
-            && (preAt[0] != winX || preAt[1] != winY || preAt[2] != pxX || preAt[3] != pxY)) {
-            preReady = 0;
-            groups = 0;
-        }
-        if (!curtain && groups > 0 && sc.active) {
-            drawGrouped(b);
-            b.enableBlending();
-            b.setShader(null);
-            return;
-        }
         // curtains stacked in acc so far this frame, the world box they cover, and whether base holds the frame now
         stacked = 0;
         boolean baseOk = false;
         sx0 = sy0 = sx1 = sy1 = 0f;
-        if (curtain && sc.active && count > 1 && layered(b)) {
+        if (sc.active && count > 1 && layered(b)) {
             // every curtain stacked, layer by layer: laid with the scene shown, as below
             if (!composeEnd(b, sx0, sy0, sx1, sy1)) {
                 endEarly(b);
@@ -1276,15 +925,13 @@ public final class VeilRenderer implements Disposable {
             return;
         }
         for (int k = 0; k < count; k++) {
-            float rx = reach[k] * Field.kx();
-            float ry = reach[k] * Field.ky();
             box(k);
             float x0 = bx0, y0 = by0, x1 = bx1, y1 = by1;
             if (!copy(b, x0, y0, x1, y1, veilLoc)) continue;
             uniforms(k);
             veilShader.setUniformf(veilLoc[GL], glSlide[k], glReach[k], glSplit[k], glDim[k]);
             veilShader.setUniformf(veilLoc[BLUR], blur[k], 0f, 0f, 0f);
-            if (curtain && sc.active && stackable(k)) {
+            if (sc.active && stackable(k)) {
                 // stacked: worked out without reading the frame again and laid with the others at the end
                 if (!baseOk) baseOk = baseDown(b);
                 stackApart = stacked == 0 || x1 < sx0 || x0 > sx1 || y1 < sy0 || y0 > sy1;
@@ -1293,37 +940,17 @@ public final class VeilRenderer implements Disposable {
                     continue;
                 }
             }
-            if (curtain && stacked > 0) {
+            if (stacked > 0) {
                 // this one reads the frame itself: the stacked ones go down first
                 layHalf(b, acc, true, sx0, sy0, sx1, sy1);
                 stacked = 0;
             }
-            if (k < preReady) {
-                // done before the frame (prePasses)
-                veilShader.setUniformf(veilLoc[SM], 0f, 0f, 1f, 1f);
-                pre[k].getColorBufferTexture().bind(1);
-                Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
-                veilShader.setUniformi(veilLoc[PAT], 1);
-            } else if (!prePass(b, k, x0, y0, x1, y1, -1)) {
-                continue;
-            }
-            if (curtain) {
-                // laid onto the frame itself (the scene, when there is one): the next curtain reads it with this one
-                // in it, so it blurs this one too
-                if (k == count - 1) endEarly(b);
-                layHalf(b, half, false, x0, y0, x1, y1);
-                baseOk = false;
-                continue;
-            }
-            veilShader.setUniformf(veilLoc[ANIM], time, dist[k], 0f, glSeed[k]);
-            float qx = cx[k] - rx, qy = cy[k] - ry;
-            boolean swap = sc.active && !(k == count - 1 && endEarly(b));
-            if (swap) swapBegin(b, qx, qy, qx + 2f * rx, qy + 2f * ry);
-            // drawn into the swap's hole it writes every pixel of its box; onto the shown scene it skips what it keeps
-            veilShader.setUniformf(veilLoc[OPQ], swap ? 1f : 0f);
-            b.draw(src, qx, qy, 2f * rx, 2f * ry);
-            b.flush();
-            if (swap) swapEnd(b);
+            if (!prePass(b, k, x0, y0, x1, y1, -1)) continue;
+            // laid onto the frame itself (the scene, when there is one): the next curtain reads it with this one in
+            // it, so it blurs this one too
+            if (k == count - 1) endEarly(b);
+            layHalf(b, half, false, x0, y0, x1, y1);
+            baseOk = false;
         }
         if (stacked > 0 && !composeEnd(b, sx0, sy0, sx1, sy1)) {
             endEarly(b);
@@ -1333,93 +960,7 @@ public final class VeilRenderer implements Disposable {
         b.setShader(null);
     }
 
-    /**
-     * Puts each showing veil in a pass ({@link #grp}): after every earlier veil whose box overlaps its own, so within
-     * a pass no two boxes overlap. Uses {@link #box}.
-     *
-     * @return the number of passes
-     */
-    private int grouped() {
-        if (grp.length < count) grp = new int[count];
-        int n = 0;
-        for (int k = 0; k < count; k++) {
-            box(k);
-            float ax0 = bx0, ay0 = by0, ax1 = bx1, ay1 = by1;
-            int g = 0;
-            for (int j = 0; j < k; j++) {
-                box(j);
-                if (!(ax1 < bx0 || ax0 > bx1 || ay1 < by0 || ay0 > by1)) g = Math.max(g, grp[j] + 1);
-            }
-            grp[k] = g;
-            n = Math.max(n, g + 1);
-        }
-        return n;
-    }
-
-    /**
-     * Draws the veils pass by pass ({@link #grouped}): the scene copied once a pass, then every veil of the pass drawn
-     * over the copy with its pre-pass from that pass's buffer. The last pass of the frame's last reader draws onto the
-     * window, as a single veil does. The veil shader is bound and blending off.
-     */
-    private void drawGrouped(SpriteBatch b) {
-        for (int g = 0; g < groups; g++) {
-            FrameBuffer pat = g < PRE_MAX ? pre[g] : groupPre(b, g);
-            if (pat == null) continue;
-            boolean swap = !(g == groups - 1 && endEarly(b));
-            // shown on the window already (endEarly): the veils still read the scene's texture
-            sceneShown = !swap;
-            // an empty hole: the whole scene is copied, the veils then draw only their own pixels
-            if (swap) swapBegin(b, 0f, 0f, 0f, 0f);
-            veilShader.setUniformf(veilLoc[OPQ], 0f);
-            for (int k = 0; k < count; k++) {
-                if (grp[k] != g) continue;
-                box(k);
-                if (!copy(b, bx0, by0, bx1, by1, veilLoc)) continue;
-                uniforms(k);
-                veilShader.setUniformf(veilLoc[GL], glSlide[k], glReach[k], glSplit[k], glDim[k]);
-                veilShader.setUniformf(veilLoc[BLUR], blur[k], 0f, 0f, 0f);
-                veilShader.setUniformf(veilLoc[SM], 0f, 0f, 1f, 1f);
-                pat.getColorBufferTexture().bind(1);
-                Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
-                veilShader.setUniformi(veilLoc[PAT], 1);
-                veilShader.setUniformf(veilLoc[ANIM], time, dist[k], 0f, glSeed[k]);
-                float rx = reach[k] * Field.kx(), ry = reach[k] * Field.ky();
-                b.draw(src, cx[k] - rx, cy[k] - ry, 2f * rx, 2f * ry);
-                b.flush();
-            }
-            if (swap) swapEnd(b);
-        }
-        sceneShown = false;
-    }
-
-    /**
-     * The pre-passes of pass g (past {@link #PRE_MAX}) into {@link #half}, before its copy of the scene.
-     *
-     * @return {@link #half}, or null when a pre-pass cannot be done (the pass is left out)
-     */
-    private FrameBuffer groupPre(SpriteBatch b, int g) {
-        boolean first = true;
-        for (int k = 0; k < count; k++) {
-            if (grp[k] != g) continue;
-            box(k);
-            uniforms(k);
-            veilShader.setUniformf(veilLoc[GL], glSlide[k], glReach[k], glSplit[k], glDim[k]);
-            veilShader.setUniformf(veilLoc[BLUR], blur[k], 0f, 0f, 0f);
-            preKeep = !first;
-            boolean done = prePass(b, k, bx0, by0, bx1, by1, -1);
-            preKeep = false;
-            if (!done) return null;
-            first = false;
-        }
-        return half;
-    }
-
-    /** How many passes the showing veils take ({@link #grouped}); call after {@link #prepare}. */
-    public int passes() {
-        return count == 0 || curtain ? 0 : grouped();
-    }
-
-    /** How many veils or curtains show (after {@link #prepare}). */
+    /** How many curtains show (after {@link #prepare}). */
     public int showing() {
         return count;
     }
@@ -1644,91 +1185,38 @@ public final class VeilRenderer implements Disposable {
     }
 
     /**
-     * Draws the glitch mark of a finger a veil made invalid (Kelvin 17:01): a ring of {@code radius} world units
-     * (half a note's width) with a faint fill and a centre dot, torn by heavy distortion, while the picture under
-     * it bends and glitches too; the pattern changes 16 times a second (8 with "reduce flashing", which also keeps
-     * rows from dropping out). Flushes first.
-     *
-     * @param life    1 while the finger is down, fading to 0 after it lifts
-     * @param now     screen seconds (the mark moves while paused too)
-     * @param pointer the finger, for its own pattern
-     */
-    public void drawTouch(SpriteBatch b, float x, float y, float radius, float life, float now, int pointer) {
-        if (!(life > 0.003f) || !(radius > 0f)) return;
-        if (!touchProgram()) {
-            plainTouch(x, y, radius, life, now);
-            return;
-        }
-        b.flush();
-        frame(b);
-        if (!sc.active && !captureReady()) return;
-        float ux = Math.abs(pxX);
-        float uy = Math.abs(pxY);
-        if (!(ux > 0f) || !(uy > 0f)) return;
-        float rpx = radius * ux;
-        float k = rpx / MARK_TUNED_R;
-        float half = rpx + 90f * k;
-        float pad = half + 140f * k;
-        if (!copy(b, x - pad / ux, y - pad / uy, x + pad / ux, y + pad / uy, touchLoc)) return;
-        b.setShader(touchShader);
-        b.disableBlending();
-        setCapture(touchShader, touchLoc);
-        boolean reduce = GlitchText.reduceFlashing();
-        int step = (int) Math.floor(now * (reduce ? 8f : 16f));
-        int seed = GlitchCapture.seed(pointer, step, 0x5EED);
-        touchShader.setUniformf(touchLoc[T_PT], winX + x * pxX, winY + y * pxY, rpx, k);
-        touchShader.setUniformf(touchLoc[T_TL], now % 600f, Math.min(1f, life), ((seed >>> 1) % 9973) * 0.1f,
-            reduce ? 0f : 0.12f);
-        touchShader.setUniformf(touchLoc[T_OPQ], sc.active ? 1f : 0f);
-        float qx = x - half / ux, qy = y - half / uy, qw = 2f * half / ux, qh = 2f * half / uy;
-        boolean swap = sc.active;
-        if (swap) swapBegin(b, qx, qy, qx + qw, qy + qh);
-        b.draw(src, qx, qy, qw, qh);
-        b.flush();
-        if (swap) swapEnd(b);
-        b.enableBlending();
-        b.setShader(null);
-    }
-
-    /**
-     * Draws the costly part of veil k once for every 2 × 2 window pixels into {@link #half} (the area of the copy
-     * (x0, y0)–(x1, y1), world units, and a few pixels more): a veil's caustic pattern and how far the water bends the
-     * view (mode 4), a curtain whole (mode 5: the edge, the streaks and its picture blurred first by
-     * {@link #curtainBelow}). For a veil the full-resolution pass then reads it back through {@code u_pat} on texture
-     * unit 1, so the outline and the notes under the water stay sharp; a curtain is laid over the frame by
-     * {@link #layHalf} (Kelvin 2026-12-06: the frame rate dropped under veils and curtains). The buffers follow one
-     * another without going back to the screen in between (each return costs Mate 9 a wait). Leaves the veil shader
-     * bound.
+     * Draws curtain k whole once for every 2 × 2 window pixels into {@link #half} (the area of the copy
+     * (x0, y0)–(x1, y1), world units, and a few pixels more; mode 5: the edge, the streaks and its picture blurred
+     * first by {@link #curtainBelow}); it is then laid over the frame by {@link #layHalf} (Kelvin 2026-12-06: the frame
+     * rate dropped under veils and curtains). The buffers follow one another without going back to the screen in
+     * between (each return costs Mate 9 a wait). Leaves the veil shader bound.
      * <p>A stacked curtain ({@code stack} ≥ 0, the curtains stacked before it this frame) is drawn into {@link #acc}
      * instead, over the ones before it (premultiplied), and reads only {@link #base} and the stack, never the frame:
      * the stack is laid onto the frame once, after the last of them ({@link #layHalf}).
      *
-     * @param stack -1 for a veil or a curtain drawn on its own
+     * @param stack -1 for a curtain drawn on its own
      * @return false when a buffer cannot be made
      */
     private boolean prePass(SpriteBatch b, int k, float x0, float y0, float x1, float y1, int stack) {
         int hw = (vpW + 1) / 2, hh = (vpH + 1) / 2;
         try {
             half = buffer(half, hw, hh);
-            if (curtain) {
-                field = buffer(field, (vpW + 7) / 8, (vpH + 7) / 8);
-                eighth = buffer(eighth, (vpW + 7) / 8, (vpH + 7) / 8);
-                across = buffer(across, (vpW + 7) / 8, (vpH + 7) / 8);
-            }
+            field = buffer(field, (vpW + 7) / 8, (vpH + 7) / 8);
+            eighth = buffer(eighth, (vpW + 7) / 8, (vpH + 7) / 8);
+            across = buffer(across, (vpW + 7) / 8, (vpH + 7) / 8);
         } catch (RuntimeException e) {
             // logged once by buffer()
             return false;
         }
         boolean scissor = Gdx.gl.glIsEnabled(GL20.GL_SCISSOR_TEST);
         if (scissor) Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
-        if (curtain) curtainBelow(b, k, x0, y0, x1, y1, stack);
-        // a veil's pre-pass (mode 4) reads no texture: binding the frame would only make it wait for the frame
-        Texture read = curtain ? src : blank();
-        FrameBuffer into = preInto != null ? preInto : half;
+        curtainBelow(b, k, x0, y0, x1, y1, stack);
+        Texture read = src;
+        FrameBuffer into = half;
         if (stack < 0) {
             into.begin();
             // only the box is drawn and read: cleared first, the GPU does not bring the rest in
-            if (!preKeep) Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+            Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
         } else {
             acc.begin();
             if (stack == 0) clearToNothing();
@@ -1744,7 +1232,7 @@ public final class VeilRenderer implements Disposable {
             read = base.getColorBufferTexture();
         }
         veilShader.setUniformf(veilLoc[SM], vpX, vpY, vpW / (float) hw, vpH / (float) hh);
-        veilShader.setUniformf(veilLoc[ANIM], time, dist[k], curtain ? 5f : 4f, glSeed[k]);
+        veilShader.setUniformf(veilLoc[ANIM], time, dist[k], 5f, glSeed[k]);
         float mx = 4f / Math.abs(pxX), my = 4f / Math.abs(pxY);
         b.draw(read, x0 - mx, y0 - my, x1 - x0 + 2f * mx, y1 - y0 + 2f * my);
         b.flush();
@@ -1894,23 +1382,6 @@ public final class VeilRenderer implements Disposable {
     }
 
     /**
-     * With {@code on}, saves the viewport and scales it to {@link #LOW_RES}, as the scene will be (call around
-     * {@link #prePasses} while {@link #lowRes} is on, so the pre-passes line up with the scene); without, puts the
-     * saved one back.
-     */
-    public static void scaleViewport(boolean on) {
-        if (on) {
-            windowViewport.clear();
-            Gdx.gl.glGetIntegerv(GL20.GL_VIEWPORT, windowViewport);
-            Gdx.gl.glViewport(Math.round(windowViewport.get(0) * LOW_RES), Math.round(windowViewport.get(1) * LOW_RES),
-                Math.round(windowViewport.get(2) * LOW_RES), Math.round(windowViewport.get(3) * LOW_RES));
-        } else {
-            Gdx.gl.glViewport(windowViewport.get(0), windowViewport.get(1), windowViewport.get(2),
-                windowViewport.get(3));
-        }
-    }
-
-    /**
      * Draws into the frame again after a buffer of this class (the window, or a curtain's scene), viewport as given.
      */
     private static void backToFrame(int x, int y, int w, int h) {
@@ -2030,7 +1501,7 @@ public final class VeilRenderer implements Disposable {
         int ry0 = Math.max(vpY, (int) Math.floor(Math.min(ay, by)));
         int ry1 = Math.min(vpY + vpH, (int) Math.ceil(Math.max(ay, by)));
         if (rx1 <= rx0 || ry1 <= ry0) return false;
-        if (sc.active || sceneShown) {
+        if (sc.active) {
             // the frame is in the scene buffer already: read it there, nothing is copied
             src = sc.main.getColorBufferTexture();
             srcX = 0f;
@@ -2046,7 +1517,7 @@ public final class VeilRenderer implements Disposable {
             srcW = capW;
             srcH = capH;
         }
-        ShaderProgram s = loc == veilLoc ? veilShader : touchShader;
+        ShaderProgram s = veilShader;
         rectX0 = rx0 + 0.5f;
         rectY0 = ry0 + 0.5f;
         rectX1 = rx1 - 0.5f;
@@ -2060,7 +1531,7 @@ public final class VeilRenderer implements Disposable {
         s.setUniformf(loc[RECT], rectX0, rectY0, rectX1, rectY1);
     }
 
-    /** The uniforms of showing veil k (its shape and where it is). */
+    /** The uniforms of showing curtain k (its shape and where it is). */
     private void uniforms(int k) {
         Veil v = ref[k];
         ShaderProgram s = veilShader;
@@ -2092,14 +1563,6 @@ public final class VeilRenderer implements Disposable {
         return veilShader != null;
     }
 
-    private boolean touchProgram() {
-        if (touchShader == null && !touchFailed) {
-            touchShader = compile(TOUCH_FRAGMENT, TOUCH_UNIFORMS, touchLoc);
-            touchFailed = touchShader == null;
-        }
-        return touchShader != null;
-    }
-
     private static ShaderProgram compile(String fragment, String[] names, int[] loc) {
         ShaderProgram p = new ShaderProgram(VERTEX, fragment);
         if (!p.isCompiled()) {
@@ -2111,54 +1574,12 @@ public final class VeilRenderer implements Disposable {
         return p;
     }
 
-    /** Stand-in when the veil shader does not compile: a tinted disc or the outline, no refraction. */
-    private void plain() {
-        for (int k = 0; k < count; k++) {
-            Veil v = ref[k];
-            float a = alpha[k];
-            if (v.shape() == Veil.Shape.CIRCLE) {
-                float r = v.radius() * scale;
-                draw.disc(cx[k], cy[k], r, FILL, 0.55f * a);
-                draw.circle(cx[k], cy[k], r, 2.5f, EDGE, 0.8f * a);
-                continue;
-            }
-            int n = v.pointCount();
-            for (int i = 0; i < n; i++) {
-                int j = (i + 1) % n;
-                draw.line(px(k, v.pointX(i), v.pointY(i)), py(k, v.pointX(i), v.pointY(i)),
-                    px(k, v.pointX(j), v.pointY(j)), py(k, v.pointX(j), v.pointY(j)), 2.5f, EDGE, 0.8f * a);
-            }
-        }
-    }
-
-    private float px(int k, float lx, float ly) {
-        return cx[k] + (cos[k] * lx - sin[k] * ly) * Field.kx();
-    }
-
-    private float py(int k, float lx, float ly) {
-        return cy[k] + (sin[k] * lx + cos[k] * ly) * Field.ky();
-    }
-
-    /** Stand-in mark when its shader does not compile: a light-blue ring jittering 16 times a second. */
-    private void plainTouch(float x, float y, float radius, float life, float now) {
-        int step = (int) Math.floor(now * 16f);
-        float jx = ((step * 37) % 7 - 3) * 2f;
-        float jy = ((step * 53) % 7 - 3) * 2f;
-        draw.disc(x, y, radius, EDGE, 0.16f * life);
-        draw.circle(x + jx, y + jy, radius, 5f, EDGE, 0.85f * life);
-        draw.disc(x, y, radius * 0.12f, EDGE, 0.9f * life);
-    }
-
     @Override
     public void dispose() {
         if (capture != null) capture.dispose();
         capture = null;
         if (half != null) half.dispose();
         half = null;
-        for (int i = 0; i < PRE_MAX; i++) {
-            if (pre[i] != null) pre[i].dispose();
-            pre[i] = null;
-        }
         if (across != null) across.dispose();
         across = null;
         if (eighth != null) eighth.dispose();
@@ -2171,20 +1592,15 @@ public final class VeilRenderer implements Disposable {
         acc = null;
         base = null;
         blank = null;
-        // shared with the other renderer: whichever is disposed first frees them, the other finds them gone
         if (sc.main != null && drawingInto == sc.main) drawingInto = null;
         if (sc.main != null) sc.main.dispose();
-        if (sc.scratch != null) sc.scratch.dispose();
         sc.main = null;
-        sc.scratch = null;
         sc.active = false;
         if (blurShader != null) blurShader.dispose();
         blurShader = null;
         if (composeShader != null) composeShader.dispose();
         composeShader = null;
         if (veilShader != null) veilShader.dispose();
-        if (touchShader != null) touchShader.dispose();
         veilShader = null;
-        touchShader = null;
     }
 }

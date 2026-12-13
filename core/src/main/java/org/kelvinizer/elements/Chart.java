@@ -36,8 +36,8 @@ import java.util.List;
  *       also covers every beat before it. All beat / ms conversion goes through {@link #beatToMs},
  *       {@link #msToBeat} and {@link #msBetween} ({@link Note#judgementMs()}, {@link Note#endMs()},
  *       {@link #lastNoteEndBeat()} / {@link #lastNoteEndMs()}).</li>
- *   <li>{@link #veils()}: the veils (CHART_FORMAT_v4 §6.10), set once by the loader before the chart is
- *       shared.</li>
+ *   <li>{@link #curtains()}: the curtains (水帘, CHART_FORMAT §6.1), set once by the loader before the chart
+ *       is shared.</li>
  * </ul>
  *
  * <p>The arrays returned by the accessors are the chart's own (no copies, so reading them never
@@ -88,7 +88,6 @@ public final class Chart {
     private FileHandle chartFile;
     private FileHandle musicFile;
     private FileHandle jacketFile;
-    private Veil[] veils = NO_VEILS;
     private Veil[] curtains = NO_VEILS;
 
     /** Same as the full constructor with {@code offsetMs} 0 (beat 0 = song time 0 ms). */
@@ -664,26 +663,7 @@ public final class Chart {
         return count;
     }
 
-    // ------------------------------------------------------------------ veils
-
-    /** @return the veils (CHART_FORMAT_v4 §6.10) in file order; the chart's own array, callers must not modify it. */
-    public Veil[] veils() { return veils; }
-
-    /**
-     * Sets the veils: the loader does, before the chart is shared, and so may an editor that builds a chart.
-     * Null entries and veils without a usable shape ({@link Veil#isValid}) are left out.
-     */
-    public void setVeils(List<Veil> list) {
-        if (list == null || list.isEmpty()) {
-            veils = NO_VEILS;
-            return;
-        }
-        ArrayList<Veil> keep = new ArrayList<>(list.size());
-        for (Veil v : list) {
-            if (v != null && v.isValid()) keep.add(v);
-        }
-        veils = keep.isEmpty() ? NO_VEILS : keep.toArray(new Veil[0]);
-    }
+    // ------------------------------------------------------------------ curtains
 
     /** @return the curtains (水帘, CHART_FORMAT §6.1) in file order; the chart's own array, do not modify it. */
     public Veil[] curtains() { return curtains; }
@@ -744,12 +724,21 @@ public final class Chart {
     /** @return for each of {@link #vJudgeBeats()}, true for 垂判; the chart's own array, do not modify it. */
     public boolean[] vJudgeOn() { return vjOn; }
 
-    /** Sets the curtains, as {@link #setVeils} sets the veils; curtains only blur and never block a touch. */
+    /**
+     * Sets the curtains: the loader does, before the chart is shared, and so may an editor that builds a chart. Null
+     * entries and curtains without a usable shape ({@link Veil#isValid}) are left out. Curtains only blur and never
+     * block a touch.
+     */
     public void setCurtains(List<Veil> list) {
-        Veil[] keep = veils;
-        setVeils(list);
-        curtains = veils;
-        veils = keep;
+        if (list == null || list.isEmpty()) {
+            curtains = NO_VEILS;
+            return;
+        }
+        ArrayList<Veil> keep = new ArrayList<>(list.size());
+        for (Veil v : list) {
+            if (v != null && v.isValid()) keep.add(v);
+        }
+        curtains = keep.isEmpty() ? NO_VEILS : keep.toArray(new Veil[0]);
     }
 
     // ------------------------------------------------------------------ files
@@ -837,7 +826,7 @@ public final class Chart {
         public int glitchesFixed() { return glitchesFixed; }
         /** @return notes of a v1 chart whose {@code glitch} was ignored (v1 charts get no glitches). */
         public int glitchesIgnored() { return glitchesIgnored; }
-        /** @return notes whose {@code distortion} had to be sanitised (CHART_FORMAT_v4 §6.11; veils: veilsFixed). */
+        /** @return notes whose {@code distortion} had to be sanitised (CHART_FORMAT_v4 §6.11; curtains: veilsFixed). */
         public int distortionsFixed() { return distortionsFixed; }
         /** @return notes of a v1 chart whose {@code distortion} was ignored. */
         public int distortionsIgnored() { return distortionsIgnored; }
@@ -857,9 +846,9 @@ public final class Chart {
          *         as it went, a missing or bad coordinate 0)
          */
         public int pivotsFixed() { return pivotsFixed; }
-        /** @return veils whose values had to be sanitised (CHART_FORMAT_v4 §6.10). */
+        /** @return curtains whose values had to be sanitised. */
         public int veilsFixed() { return veilsFixed; }
-        /** @return veils dropped: not an object, or a polygon with fewer than 3 usable points. */
+        /** @return curtains dropped: not an object, or a polygon with fewer than 3 usable points. */
         public int veilsDropped() { return veilsDropped; }
 
         /** @return true when nothing was fixed or dropped. */
@@ -892,8 +881,8 @@ public final class Chart {
             append(sb, "HeightEvents of a v1 chart ignored", heightEventsIgnored);
             append(sb, "note(s) inside a LANE MINE's block window", laneMineConflicts);
             append(sb, "pivot(s) sanitised", pivotsFixed);
-            append(sb, "veil(s) sanitised", veilsFixed);
-            append(sb, "veil(s) dropped", veilsDropped);
+            append(sb, "curtain(s) sanitised", veilsFixed);
+            append(sb, "curtain(s) dropped", veilsDropped);
             for (String s : messages) sb.append("; ").append(s);
             return sb.toString();
         }

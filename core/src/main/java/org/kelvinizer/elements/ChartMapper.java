@@ -32,7 +32,9 @@ import java.util.regex.Pattern;
  * folder's {@code song.json}; any other file is an old chart (v1–v4) read by {@link LegacyChartFormat}, which moves it
  * into the current frame and lines. Both fill the same raw model, which {@link #build} turns into a {@link Chart}:
  * lanes (default, declared, inserted, deleted, filled for unlimited lanes), notes (sanitised; notes sharing a line,
- * lane and beat all stay since Kelvin 2026-11-02), the judgement lines and veils. The writer always writes v6.
+ * lane and beat all stay since Kelvin 2026-11-02), the judgement lines and curtains. The writer always writes v6.
+ * The removed keys {@code "veils"} (漩涡) and a note's {@code "tether"} and {@code "link"} (2026-12-12) are
+ * skipped when read and never written.
  * Thread-safe; {@code Main} calls it on the chart loader thread.
  *
  * <p>Parsing uses the Jackson streaming API (no reflection, so it is ProGuard-safe and fast). Unknown keys are skipped.
@@ -347,9 +349,6 @@ public final class ChartMapper {
                 movement, r.rotation, r.disappear, heights, trails, glitches, r.pivotX, r.pivotY, distortions,
                 r.waveSpeed, slides ? r.offsetX : 0f, slides ? r.offsetXEvents : null, orbit, r.fake);
             if (tide && binds.contains(r.bind)) note.bind(r.bind);
-            if (Note.tetherable(type) && r.tether > 0) note.tether(r.tether); // a tether chain (2026-12-10)
-            // a link group (2026-12-10)
-            if ((type == NoteType.TAP || type == NoteType.HOLD) && r.link > 0) note.link(r.link);
             if (span) {
                 note.span(Float.isNaN(r.x) || Float.isInfinite(r.x) ? 0f : r.x, r.width);
             }
@@ -381,8 +380,7 @@ public final class ChartMapper {
             raw.chartConstant, bpm, offsetMs, new ArrayList<>(lanes.values()), geometry, notes,
             tempo != null ? tempo[0] : null, tempo != null ? tempo[1] : null, laneLimit);
         chart.sourceFormat = report.sourceFormat;
-        if (raw.veils != null) chart.setVeils(veils(raw.veils, v1, false, report));
-        if (raw.curtains != null) chart.setCurtains(veils(raw.curtains, v1, true, report));
+        if (raw.curtains != null) chart.setCurtains(curtains(raw.curtains, v1, report));
         if (raw.vjudge != null && !v1) chart.setVJudge(raw.vjudge);
         report.laneMineConflicts = chart.laneMineConflicts(Params.LANE_MINE_LEAD_MS);
         chart.report = report;
@@ -392,18 +390,18 @@ public final class ChartMapper {
         return chart;
     }
 
-    /** @return the usable veils (or curtains) of a v2+ chart (counted with the veils in the report); none for v1. */
-    private static List<Veil> veils(List<RawVeil> raw, boolean v1, boolean curtains, Chart.LoadReport report) {
+    /** @return the usable curtains of a v2+ chart (counted in the report's curtain counts); none for v1. */
+    private static List<Veil> curtains(List<RawVeil> raw, boolean v1, Chart.LoadReport report) {
         List<Veil> out = new ArrayList<>(raw.size());
         if (v1) {
-            if (!raw.isEmpty()) report.messages.add(raw.size() + " veil(s) of a v1 chart ignored");
+            if (!raw.isEmpty()) report.messages.add(raw.size() + " curtain(s) of a v1 chart ignored");
             return out;
         }
         for (RawVeil r : raw) {
             Veil v = r.dropped ? null : Veil.of(r.shape, r.radius, r.points, r.x, r.y, r.rotation, r.opacity,
                 r.startTime, r.endTime, r.xEvents, r.yEvents, r.rotationEvents, r.opacityEvents, r.glitches,
                 r.distortions);
-            if (v != null && curtains) v = v.withBlur(r.blur, r.blurEvents);
+            if (v != null) v = v.withBlur(r.blur, r.blurEvents);
             if (v == null || !v.isValid()) {
                 report.veilsDropped++;
                 continue;
@@ -689,7 +687,6 @@ public final class ChartMapper {
         List<RawLane> lanes;
         final List<RawNote> notes = new ArrayList<>();
         RawLine line;
-        List<RawVeil> veils;
         List<RawVeil> curtains;
         /** {@code vjudge} switches as read: {beat, 1 (垂判) or 0 (无垂判)} in file order (null = absent). */
         List<float[]> vjudge;
@@ -782,10 +779,6 @@ public final class ChartMapper {
         int on;
         /** A TIDE's binding id (0 when not written). */
         int bind;
-        /** The note's tether chain id (0 when not written). */
-        int tether;
-        /** A DROP's or STREAM's link group id (0 when not written). */
-        int link;
         /** A TIDE drawn as a bar of its own length: the length (NaN when not written); its middle is {@link #x}. */
         float width = Float.NaN;
         List<Events> offsetXEvents;
@@ -836,7 +829,7 @@ public final class ChartMapper {
 
     /**
      * Reads a polygon's {@code points}: an array of {@code [x, y]} pairs or {@code {"x", "y"}} objects. Entries
-     * that are not two finite numbers are left out and mark the veil as fixed.
+     * that are not two finite numbers are left out and mark the curtain as fixed.
      */
     static float[] parseVeilPoints(JsonParser p, JsonToken v, RawVeil r) throws IOException {
         if (v != JsonToken.START_ARRAY) {

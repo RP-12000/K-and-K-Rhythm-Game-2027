@@ -51,17 +51,6 @@ public final class NoteShapes {
     static final float BODY_REF_K = Params.REF_H / 1080f;
 
     /**
-     * x part of {@link #centreShiftY}: the stretch across the travel is {@code kx}.
-     *
-     * @return world x shift of the leading-edge centre
-     */
-    public static float centreShiftX(float pos, float refH, float h, float rot) {
-        float e = centreEase(pos);
-        if (e == 0f) return 0f;
-        return -MathUtils.sinDeg(rot) * (refH * 0.5f * Field.kx() - h * 0.5f) * e;
-    }
-
-    /**
      * Shift of a lane note's or mine's leading edge (Kelvin 2026-10-13: a row of sky keys and a row of ground keys at
      * the same distance from their lines must line up at any note size and screen ratio). A chart distance is
      * measured to the near edge of the reference body ({@code refH} tall, note size 1.0, 16 : 9). Away from the

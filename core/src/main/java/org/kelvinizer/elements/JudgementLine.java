@@ -249,28 +249,6 @@ public final class JudgementLine {
     }
 
     /**
-     * @return how far {@code line} is lifted by its nodes at reference x at {@code beat} (up is +; 0 for a straight
-     *         line). On a break the left part's height is returned exactly at the node. Allocation-free; O(nodes).
-     */
-    public float offsetAt(Line line, float beat, float x) {
-        List<Node> ns = nodes(line);
-        int n = ns.size();
-        if (n == 0) return 0f;
-        float x0 = BODY_LEFT, y0 = 0f;
-        for (int i = 0; i < n; i++) {
-            Node k = ns.get(i);
-            if (x <= k.x) {
-                float y1 = k.yAt(beat);
-                return k.x <= x0 ? y1 : y0 + (y1 - y0) * (Math.max(x, x0) - x0) / (k.x - x0);
-            }
-            x0 = k.x;
-            y0 = k.y2At(beat);
-        }
-        if (x >= BODY_RIGHT || x0 >= BODY_RIGHT) return x0 >= BODY_RIGHT ? y0 : 0f;
-        return y0 + (0f - y0) * (x - x0) / (BODY_RIGHT - x0);
-    }
-
-    /**
      * One node of a line (2026-12-11), immutable: at reference x, it lifts the line by y (up is +, reference units,
      * animated by {@code yEvents}); with a second height y2 the line breaks here, the part to the right starting at y2.
      */

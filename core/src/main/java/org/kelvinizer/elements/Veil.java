@@ -7,22 +7,24 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 漩涡 VEIL：谱面里一块会动的遮挡区，圆形或多边形，不属于任何轨道。在它里面按下的手指抬起前什么都判定不了；它不改变音符的时间。
- * 位置、角度、透明度按事件变化，也可以有故障效果（只是画面）。不可变，{@link #of} 会修正非法值，从不抛异常。
+ * 水帘的形状：谱面里一块会动的区域，圆形或多边形，不属于任何轨道，只模糊它下面的画面，从不影响判定。位置、角度、透明度、模糊按事件
+ * 变化，也可以有故障效果（只是画面）。不可变，{@link #of} 会修正非法值，从不抛异常。（这个类原来也是漩涡 VEIL 的形状；漩涡在
+ * 2026-12-12 去掉了，类名没改。）
  *
- * <p>A veil (CHART_FORMAT_v4 §6.10, Kelvin 2026-10-23 16:16 / 16:17): a circle or a polygon placed freely in the
- * reference frame (not tied to a lane or a line) from {@link #startTime()} to {@link #endTime()}. A finger whose
- * touch-down lands inside a veil that is showing ({@link #blocksAt}) judges nothing until it lifts; notes under it
- * keep their timing. The centre moves ({@code xEvents}, {@code yEvents}), the shape turns about the centre
- * ({@code rotationEvents}, degrees counter-clockwise) and fades ({@code opacityEvents}, 0 = off); every channel
- * takes its base value outside its events, as everywhere in a chart (CHART_FORMAT_v4 §4). Glitch segments
- * ({@link NoteGlitch}, CHART_FORMAT_v4 §6.9) and distortion segments ({@link NoteDistortion}, §6.11; strength 1
- * outside them, Kelvin 16:57) change only how the veil looks, never what it blocks. No trails.
+ * <p>The shape of a curtain (水帘, CHART_FORMAT §6.1; {@link #withBlur}): a circle or a polygon placed freely in the
+ * reference frame (not tied to a lane or a line) from {@link #startTime()} to {@link #endTime()}, showing while
+ * {@link #blocksAt} is true. It only blurs what is under it and never changes what is judged. (The class was also the
+ * veil's, 漩涡, which blocked touches; veils were removed on 2026-12-12 and the class kept its name.) The centre moves
+ * ({@code xEvents}, {@code yEvents}), the shape turns about the centre ({@code rotationEvents}, degrees
+ * counter-clockwise) and fades ({@code opacityEvents}, 0 = off); every channel takes its base value outside its events,
+ * as everywhere in a chart (CHART_FORMAT_v4 §4). Glitch segments ({@link NoteGlitch}, CHART_FORMAT_v4 §6.9) and
+ * distortion segments ({@link NoteDistortion}, §6.11; strength 1 outside them, Kelvin 16:57) change only how it looks.
+ * No trails.
  *
  * <p>The shape is in reference units about the centre: a circle of {@link #radius()}, or a polygon of 3 to
  * {@link #MAX_POINTS} points ({@link #points()}, x right, y up, any order around the centre; the polygon may be
  * concave, a self-crossing outline counts by the even-odd rule). On screen the centre and the shape stretch with
- * the field ({@code x · kx}, {@code y · ky}, like every other chart event; gameplay {@code Veils}). Pure Java,
+ * the field ({@code x · kx}, {@code y · ky}, like every other chart event). Pure Java,
  * immutable and thread-safe.
  */
 public final class Veil {
@@ -157,7 +159,7 @@ public final class Veil {
     /**
      * This shape as a curtain (水帘, CHART_FORMAT §6.1): the same veil, blurring what is under it with
      * {@code blur} reference units (NaN or ±∞ → {@link #DEFAULT_BLUR}, clamped to 0..{@link #MAX_BLUR}) and
-     * {@code blurEvents} (null = none). A curtain never blocks touches; only the veils list is judged.
+     * {@code blurEvents} (null = none). A curtain never blocks touches.
      */
     public Veil withBlur(float blur, List<Events> blurEvents) {
         float b = finite(blur) ? Math.max(0f, Math.min(MAX_BLUR, blur)) : DEFAULT_BLUR;
@@ -273,7 +275,7 @@ public final class Veil {
         return a > 0f ? Math.min(1f, a) : 0f;
     }
 
-    /** @return true when the veil blocks touches at {@code beat}: it exists and its opacity is above 0. */
+    /** @return true when the shape shows at {@code beat}: it exists and its opacity is above 0. */
     public boolean blocksAt(float beat) {
         return opacityAt(beat) > 0f;
     }

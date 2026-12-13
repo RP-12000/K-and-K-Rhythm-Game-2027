@@ -27,8 +27,9 @@ import java.util.List;
  *       note; {@code level} copies vanish with the note;</li>
  *   <li><b>missed</b> (LOST, a mine that passed or was touched): copies follow the miss slide and
  *       the miss fade evaluated at {@code s} (the renderer applies the look);</li>
- *   <li><b>STREAM</b>: never a copy for {@code s ≥ judgement} (the head is pinned to the line after
- *       it; a copy would sit on the live hold);</li>
+ *   <li><b>STREAM</b>: never a copy for {@code s ≥ endBeat}; while it is held its copies show
+ *       where it has been dragged, and a STREAM that does not move coincides with itself, so its
+ *       copies leave in {@link TrailGeometry#sameAs};</li>
  *   <li><b>TIDE</b> in {@code level} mode: none (decision, see the requests file: a level copy keeps
  *       the current distance and the current window, so it would coincide with the live bar and
  *       only thicken it);</li>
@@ -111,14 +112,16 @@ public final class TrailPlan {
     }
 
     /**
-     * @return the exclusive upper bound of a copy's moment from the lifetime rules: the
-     *         judgement for a STREAM or a TIDE STREAM ({@link Note#isSustained}),
-     *         {@code min(hitBeat, judgement)} for a hit {@code path} trail, else +∞ (the
-     *         inclusive {@code to} is checked separately)
+     * @return the exclusive upper bound of a copy's moment from the lifetime rules: the end of a
+     *         STREAM or a TIDE STREAM ({@link Note#isSustained}), so a STREAM dragged along while
+     *         it is held trails the path it is dragged along; a STREAM that stands still coincides
+     *         with itself and its copies leave in {@link TrailGeometry#sameAs}.
+     *         {@code min(hitBeat, judgement)} for a hit {@code path} trail that is not sustained,
+     *         else +∞ (the inclusive {@code to} is checked separately)
      */
     public static float upperExclusive(Note n, int outcome, float hitBeat) {
         float hi = Float.POSITIVE_INFINITY;
-        if (n.isSustained()) hi = n.judgement();
+        if (n.isSustained()) return n.endBeat(); // held or finished: its own path bounds its copies
         if (outcome == HIT) {
             float h = Float.isNaN(hitBeat) ? n.judgement() : Math.min(hitBeat, n.judgement());
             hi = Math.min(hi, h);

@@ -17,7 +17,7 @@
 | `android/src/main/java/org/kelvinizer/android/` | Android 启动器（`AndroidLauncher`）。清单文件 `AndroidManifest.xml` 和图标目录 `res/` 在 `android/` 目录下 |
 | `assets/` | 资源：谱面和曲绘（`Charts/`）、教程（`Introduction/`）、地图数据（`maps/`）、字体（`fonts/`）、开源许可证全文（`licenses/`）、粒子（`ParticleEffects/`）、音效和结算音乐槽位（`Sounds/`、`Audio/`）、背景图。桌面运行时它也是工作目录 |
 | `docs/` | 文档 |
-| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.3.0）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
+| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.3.1）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
 
 构建要点：
 
@@ -86,8 +86,8 @@
 
 | 类 | 作用 |
 |---|---|
-| `Chart` | 一张可玩的谱面（v2 模型）：轨道、轨道模式（`laneLimit()`，0 = 无限轨）、判定线几何、按轨道和线预先建好的音符索引、漩涡（`veils()`）；内部类 `Chart.LoadReport` 记录加载时修正、丢弃的内容和 LANE MINE 冲突。 |
-| `ChartMapper` | 读写谱面的入口：有 `"format": 5` 的文件交给 `ChartFormatV5`，其他交给 `LegacyChartFormat`；两边都填同一个原始模型，再由 `build` 生成 `Chart`（轨道、音符清理、判定线、漩涡、加载报告，不干净时记一次日志）。`read(FileHandle)` 自动读同一文件夹的 `song.json`。写出一律是 v5：`toJson(chart)` 带 `"song"`（单独存放的谱面，能原样读回），`toJson(chart, false)` 不带（歌曲文件夹里的谱面）。 |
+| `Chart` | 一张可玩的谱面（v2 模型）：轨道、轨道模式（`laneLimit()`，0 = 无限轨）、判定线几何、按轨道和线预先建好的音符索引、水帘（`curtains()`）；内部类 `Chart.LoadReport` 记录加载时修正、丢弃的内容和 LANE MINE 冲突。 |
+| `ChartMapper` | 读写谱面的入口：有 `"format": 5` 的文件交给 `ChartFormatV5`，其他交给 `LegacyChartFormat`；两边都填同一个原始模型，再由 `build` 生成 `Chart`（轨道、音符清理、判定线、水帘、加载报告，不干净时记一次日志）。`read(FileHandle)` 自动读同一文件夹的 `song.json`。写出一律是 v5：`toJson(chart)` 带 `"song"`（单独存放的谱面，能原样读回），`toJson(chart, false)` 不带（歌曲文件夹里的谱面）。 |
 | `ChartFormatV5` | 谱面格式 v5（2026-10-27）的读写：默认值不写，键名统一，事件写成 `beats` / `values` / `ease`，一个音符一行。 |
 | `LegacyChartFormat` | 旧格式 v1–v4 的读取：把 v1 精确转换成 v2（20 条原始轨道 → 上下两条线各 ±1..±5），v1、v2 的 y 值乘 10/9 换到 1200 高的画面（`toFrame1200`），v1、v2、v3 的判定线以 600 为中心拉长 36/35 换到 1080 / 120（`toLines1080`）。只读不写。 |
 | `SongInfo` | 歌曲文件夹 `song.json` 里整首歌共用的值：歌名、曲师、画师、BPM、变速、offset；`mergeInto` 写回时保留文件里的其他键。 |
@@ -100,10 +100,10 @@
 | `Note` | 一个音符：类型、线、轨道、判定拍、时长、运动 / 旋转 / 透明 / 尾长事件、残影、故障和扭曲段（`distortions()`）；派生出 `isTideStream()`、`isLaneMine()`、`isTideMine()`、`isBlockMine()`、`hasTideBand()`、`isSync()`、`tailHeightAt(beat)` 等；旋转中心 `pivotX()` / `pivotY()`（2026-10-16，CHART_FORMAT_v4 §6.1.1）。LANE MINE 到线后固定在线上。运动事件原样使用，没有事件覆盖的拍子在画面外；只有完全没有运动事件的音符用默认接近（CHART_FORMAT_v4 §9）。 |
 | `NoteOrbit` | 键的公转中心（谱面的 `orbit` 键，2026-10-29）：参考画面里的一个绝对点，可以用事件移动，事件结束后停在终点；可选公转半径和公转角度，和移动冲突时由 `orbitConflict` 决定谁优先；`orbitRigid`（2026-11-02）让半径横竖按同一比例缩放，形状在手机上不变形。只改绘制，判定、打击效果和声音仍在轨道上。 |
 | `NoteTrail` | 一个音符的一段拖拽残影参数（谱面的 `trail` 键，可以写多段）：长度、密度、透明度、模式 PATH / LEVEL、起止拍。只影响画面。 |
-| `NoteDistortion` | 一段扭曲（谱面的 `distortion` 键，音符和漩涡都可以写多段，CHART_FORMAT_v4 §6.11）：起止拍、强度（0..4，可渐变）。0 不扭曲，1 是漩涡平常的晃动，2 是两倍；音符段外是 0（`NOTE_BASE`），漩涡段外是 1（`VEIL_BASE`）。只影响画面。 |
+| `NoteDistortion` | 一段扭曲（谱面的 `distortion` 键，音符和水帘都可以写多段，CHART_FORMAT_v4 §6.11）：起止拍、强度（0..4，可渐变）。0 不扭曲，1 是默认的水波晃动，2 是两倍；音符段外是 0（`NOTE_BASE`），水帘段外是 1（`VEIL_BASE`）。只影响画面。 |
 | `NoteGlitch` | 一个音符的一段故障效果（谱面的 `glitch` 键，可以写多段）：起止拍、强度（可渐变）、跳变速度、色散 / 错位 / 闪断的比重。只影响画面。 |
 | `NoteType` | 五种 JSON 类型 `tap` / `hold` / `mine` / `universal` / `tideMine` 及显示名：DROP 水滴、STREAM 水流、MINE 水雷、TIDE 浪花、TIDE MINE 浪花水雷，带时长的 LANE MINE 轨道水雷、TIDE STREAM 潮汐、TIDE STREAM MINE 潮汐水雷。`judged()`（水雷两种不判定）、`inLane()`（浪花两种没有轨道）。 |
-| `Veil` | 漩涡 VEIL（谱面顶层的 `veils`，CHART_FORMAT_v4 §6.10）：圆形或多边形（最多 16 个点）的遮挡区，中心、角度、透明度可以按事件变，存在的时间、故障和扭曲段。`blocksAt(beat)` 存在且透明度大于 0；`contains(lx, ly)` 按准确的轮廓判断（在漩涡自己的坐标里）。`Veil.of` 修正非法值，从不抛异常。纯 Java，不可变。 |
+| `Veil` | 水帘的形状（谱面顶层的 `curtains`，CHART_FORMAT §6；类名沿用 2026-12-12 去掉的漩涡 VEIL）：圆形或多边形（最多 16 个点），中心、角度、透明度、模糊可以按事件变，存在的时间、故障和扭曲段。`blocksAt(beat)` 存在且透明度大于 0（即正在显示）；`contains(lx, ly)` 按准确的轮廓判断（在自己的坐标里）。`Veil.of` 修正非法值，从不抛异常。纯 Java，不可变。 |
 
 ### 4.4 `library`：曲库
 
@@ -131,13 +131,13 @@
 | 类 | 作用 |
 |---|---|
 | `DeferredBatch` | 包内。先记录、再按贴图分组重放的 Batch：分散绘制的文字合并成每个字体页一次绘制调用。 |
-| `GlitchCapture` | 包内。音符故障和扭曲的录制 Batch：`NoteRenderer` 画正在故障或扭曲的音符时先录下它的四边形；扭曲时 `bend` 把它们切成约 24 单位的小格、按漩涡的晃动移动每个角，故障时再切成左右错开的横条、加上红蓝两层、偶尔变暗，画进图集批次（CHART_FORMAT_v4 §6.9、§6.11）。 |
+| `GlitchCapture` | 包内。音符故障和扭曲的录制 Batch：`NoteRenderer` 画正在故障或扭曲的音符时先录下它的四边形；扭曲时 `bend` 把它们切成约 24 单位的小格、按水波的晃动（`VeilRenderer.wobbleX/Y`）移动每个角，故障时再切成左右错开的横条、加上红蓝两层、偶尔变暗，画进图集批次（CHART_FORMAT_v4 §6.9、§6.11）。 |
 | `EdgeEntry` | 从屏幕边缘入场（DESIGN §5.4）：出生点在参考画面之外、出生时本体却会露进可见范围的音符（场地拉伸之后就是任何屏幕上转了角度、会露出一角的音符），在第一段运动之前按它的平均速度从屏幕边缘滑进来。按当前可见范围算出每个音符的入场拍，供 `NoteRenderer`、`TrailRenderer` 和开场留白（`GameplayScreen`）使用。距离用参考单位，可见范围按 `Field` 换回参考单位来算。纯 Java，只影响画面，不影响判定。 |
 | `FadeShader` | 包内。整体淡化：在 SpriteBatch 默认着色器上再乘一个透明度，夹在 `begin` 和 `end` 之间画的东西整体变淡（暂停后继续的倒数里谱面淡入用）。第一次用时编译，编不过就什么也不改。 |
 | `Field` | 场地拉伸：谱面按 1920 × 1200 写（按 1920 × 1080 写的旧谱面读取时换算，`ChartMapper.fromFrame1080`），游戏时参考画面的中心 (960, 600) 对准屏幕中心，x 乘 `kx = worldW / 1920`、y 乘 `ky = worldH / 1200`（16:10 屏幕正好是 1，16:9 是 0.9）。引擎拉伸判定线和轨道窗口，渲染把到线的距离和尾巴长度乘 `ky`，判定区是 ±480·`ky`（上下各约半屏；画面上的判定带是 ±120·`ky`，见 `Field.bandHalf`）。音符厚度、文字、波纹和四角 HUD 不拉伸。`GameplayScreen` 加载时和每帧按视口设置；默认 1（无头测试不受影响）。 |
 | `FeedbackLayer` | 包内。判定线附近的短暂反馈：“轨道上”显示的判定字（含碰到水雷的红色 LOST）、触摸接触环、ECHO 小箭头、水雷冲击环。 |
 | `FieldRenderer` | 包内。两条判定线和轨道区：线、刻度、全高的轨道分隔线、轨道发光、TIDE 命中时整条线的涌起（`swell`）、判定区提示（从线往外到 ±0.4 屏高的渐变，线上的不透明度 `ZONE_HINT_A` 0.07，再乘设置里判定区提示的 `zoneHintStrength()`：50% 是 1，100% 是 2，0 不画）。 |
-| `GameEngine` | 一局的模型：歌曲时间、触摸和按键输入、判定（TIDE 组、联合判定、hold 和 TIDE STREAM 的按住规则）、水雷和 LANE MINE（和同轨 note 撞在一起时 note 优先）、漩涡（在漩涡里按下的手指抬起前无效，`INPUT_VEILED`、`pointerVeiled`）、计分、事件流、暂停和恢复（`startCountIn` 让暂停中的音乐在倒数时静音地先放起来）、自动播放。纯 Java，不碰 GL，加载后不分配内存。 |
+| `GameEngine` | 一局的模型：歌曲时间、触摸和按键输入、判定（TIDE 组、联合判定、hold 和 TIDE STREAM 的按住规则）、水雷和 LANE MINE（和同轨 note 撞在一起时 note 优先）、计分、事件流、暂停和恢复（`startCountIn` 让暂停中的音乐在倒数时静音地先放起来）、自动播放。纯 Java，不碰 GL，加载后不分配内存。 |
 | `GameEvent` | 引擎事件流里的一条：HIT、HOLD_START、HOLD_END、LOST、MINE、EMPTY，加上标志（如 `FLAG_JOINT` 联合判定、`FLAG_LANE_MINE` 轨道水雷接触）。画面按它播放特效和文字。 |
 | `GameKeys` | 桌面键位：两排各 10 个键对应两条线的 ±1..±5 轨道，G/H、T/Y 对应插入的 0 号轨，空格只判定下线的 TIDE。 |
 | `GameplayHud` | 包内。游戏 HUD：四角（左上分数、右上暂停按钮、左下难度标签和歌名、右下剩余时间、顶边进度条）、中间的连击数和判定字、误差条。分数离屏幕左边固定 `SCORE_LEFT`（24）加额外边距，不按设备的安全边距；从顶边到上判定线默认位置这一段按 `SCORE_BAND_TOP` 0.3 / `SCORE_BAND_CAP` 0.4 / 0.3 分，分数的字高占 0.4，和暂停按钮的中线对齐。不显示准确率（计分照样算）。进度条厚度是屏幕高度的 1 %（`PROGRESS_SHARE`）；难度、歌名和时间在同一行，贴着安全底边，难度标签和分数一样离左边固定距离，三样都是 DESIGN §5.3 的 1.25 倍。自动游玩时连击数下面写 AUTOPLAY，代替 COMBO。开着「FC/AR 指示」（`Settings.fcArIndicator`）时分数按 `fcState` 变色：全共鸣淡蓝、FC 紫、断了白色。`setScoreOnly`（实时预览）时四角只剩分数，只离边 `Ui.MIN_MARGIN`。教程用的演示钩子：`demoPauseDoubleTap`、`demoJudgement`、`demoMineWord`。底部留带、在带里放实时计数的布局（`Ui.useBandHud`）在场地拉伸之后不会出现 |
@@ -146,19 +146,18 @@
 | `IntroductionGuidelines` | 教程的全部字幕（英文和中文），按语言和暂停方式构造（`IntroductionGuidelines(zh, pauseMode)`）。拍点和位置按 Kelvin 手写的谱面手工排，直接改，改完按 §6.4 检查。最后一潜之后的四句对白现在是空的占位（`PLACEHOLDER`），拍点和位置留着，写好新文案直接填；结尾是 K & K |
 | `IntroductionScreen` | 教程画面：在普通游玩之上显示字幕和演示（判定字、EARLY / LATE、暂停双击、水雷），以及 SKIP 按钮；结果标记为教程（不记录谱面成绩，只记下“看过教程”和第一次的贝壳）。结尾的 K & K 淡入后中间的连击数让开（`centreCover`）。 |
 | `NoteRenderer` | 包内。画所有音符：DROP、STREAM、MINE、LANE MINE 柱、TIDE（天空线珍珠串、地面线滚浪）、TIDE STREAM 水带、金色同步方块和发光，以及 sync 高亮边框（`setSyncHint`、`syncFrame` / `frameGlow`、`crestGlow`，粗细和强度是 `HL_*` 常量）。转过的 TIDE / TIDE STREAM 绕旋转中心画成无限长（`tideTurn` / `tideTurnEnd`，2026-10-16）。它的 `paint*` 方法也给残影和教程演示用。目押校准（`setHitPoint`）：`hitShift()` =（按键高的一半 20 − 设定值）× 按键缩放，`drawPos` 减掉它，所有音符沿自己的路一起挪；残影由 `TrailGeometry.setShift` 跟着挪。 |
-| `NoteShapes` | 音符外形的纯数字和规则：上下线重叠时的挖空、TIDE 的 T4 外形、sync 珍珠（`showsPearl`）、LANE MINE 柱、按键离线远时按中心定位（`centreShiftX/Y`，天地两排在任何音符大小和屏幕比例下对齐）、旋转中心（`pivotShiftX/Y`，CHART_FORMAT_v4 §6.1.1）和转过的 TIDE 能伸多远（`tideTurnReach`）。渲染器和残影按它画，测试直接检查它。 |
+| `NoteShapes` | 音符外形的纯数字和规则：上下线重叠时的挖空、TIDE 的 T4 外形、sync 珍珠（`showsPearl`）、LANE MINE 柱、按键离线远时按中心定位（`centreShiftY`，天地两排在任何音符大小和屏幕比例下对齐）、旋转中心（`pivotShiftX/Y`，CHART_FORMAT_v4 §6.1.1）和转过的 TIDE 能伸多远（`tideTurnReach`）。渲染器和残影按它画，测试直接检查它。 |
 | `PauseControl` | 右上角暂停按钮的位置（靠右，上下居中在屏幕顶边和天线之间；`edgeTop()`、`sky()` 也给 HUD 的分数用）、触摸区和输入规则（双击、按住 0.35 s、单击；哪些按下不算）。纯 Java。 |
 | `PauseMenu` | 包内。暂停菜单（方案 B）：暗幕和三个大按钮 RETRY / RESUME / QUIT。 |
 | `PreviewRun` | 「游戏界面」中间实时预览的那一局：自己持有一个 `GameEngine`（时钟用模拟的时间源 `SongClock.setTimeSource`）和 `FieldRenderer`、`NoteRenderer`、`FeedbackLayer`、`GameplayHud`（`setScoreOnly`：四角只剩分数），每局生成一张 12 组的谱（`GROUPS`，120 BPM 每拍一组，单、单、双循环四次，每组随机在上线或下线，双押车道至少隔一条），自己按每个音符（±50 ms 共鸣），第 5 组（`ECHO_GROUP`）早或晚 85–120 ms 打成回响，第 9 组（`LOST_GROUP`，双押）不打，所以分数每局淡蓝 → 紫 → 白；打完 0.7 s 换新谱。按当前玩家的设置每帧绘制，用世界坐标画一整个游戏画面，由 `screens/shell/LivePreview` 缩小、裁剪进框里。不接收点击。 |
 | `RunOverlay` | 包内。盖在 HUD 之上的时刻：3-2-1 倒计时（开场每步 1 s，在歌曲时钟开始前；恢复也是每步 1 s）、结束横幅（CLEAR / FULL COMBO / ALL RESONANCE）。开场的预备时间常量 `PREROLL_SEC` 也在这里。 |
 | `ScaledGlitch` | 包内。连击数、倒计时这类会缩放的数字的故障闪烁，固定格宽，数字变化时不抖动。 |
 | `TideWash` | 包内。TIDE 命中的潮水效果（光带浮起、退潮、变暗）和 TIDE STREAM 按住时的细光带。 |
-| `TouchMarks` | 包内。「显示触控」：游戏中每个按着的手指下面一个白色的圈（半径 `R` 64）和中间的小点，跟着手指；松开后圈放大三分之一、`FADE_SEC` 0.25 s 淡出。在漩涡里按下的手指不管开没开都画漩涡的 glitch 触点（直径和一个键一样宽，`VeilRenderer.drawTouch`），这根手指只画它。每帧从引擎的指针表读位置，画在音符和特效上面、四角 HUD 下面。教程里点到两个判定区外时另外闪一个淡点（`FeedbackLayer.stray`）。 |
+| `TouchMarks` | 包内。「显示触控」：游戏中每个按着的手指下面一个白色的圈（半径 `R` 64）和中间的小点，跟着手指；松开后圈放大三分之一、`FADE_SEC` 0.25 s 淡出。每帧从引擎的指针表读位置，画在音符和特效上面、四角 HUD 下面。教程里点到两个判定区外时另外闪一个淡点（`FeedbackLayer.stray`）。 |
 | `TrailGeometry` | 残影副本在某一时刻的位置和角度。纯 Java。`setShift` 让副本和活音符一样按目押校准挪。 |
 | `TrailPlan` | 残影的纯规则：哪些副本存在、多亮、超出预算时怎么稀疏。 |
 | `TrailRenderer` | 包内。画残影：在活音符之前画每个副本，最远的先画，用和活音符相同的画法。 |
-| `VeilRenderer` | 画漩涡和 glitch 触点（DESIGN §24.56）：把漩涡下面已经画好的画面复制到一张贴图，用一个着色器画出折射、同心圆或光网、平常的晃动和故障；判定线留在水面上，漩涡下的 HUD（连击数、判定字、误差条）在最显眼的那块漩涡里再画一次（`clipBegin` / `clipEnd`）。着色器编译不了时退回简单的圆或轮廓。`wobbleX/Y` 是晃动的公式，音符的扭曲也用它。公开，谱面编辑器的预览可以直接用。 |
-| `Veils` | 漩涡在屏幕上的位置：中心和形状都跟着场地拉伸（横向乘 `Field.kx()`、纵向乘 `Field.ky()`，和其他事件一样）；`contains` / `containsAny` 按准确的轮廓判断一个点在不在漩涡里，引擎和渲染共用。纯 Java，不分配内存。 |
+| `VeilRenderer` | 画水帘（CHART_FORMAT §6）：有水帘时整帧先画进和窗口一样大的缓冲（`sceneBegin` / `sceneEnd`），水帘从那里读，在半分辨率里做好模糊、软边和落下的水纹再贴上去。2026-12-12 起只画水帘（漩涡和 glitch 触点去掉了，着色器里漩涡的模式留着没用）。`wobbleX/Y` 是晃动的公式，音符的扭曲也用它。公开，谱面编辑器的预览可以直接用。 |
 
 ### 4.7 `fx`：打击特效
 
@@ -362,7 +361,7 @@
 |---|---|---|
 | **判定窗口** | `play/Judgement`（`TIER1_MS`、`TIER2_MS`、`PERFECT_MS`）；`Params.MINE_WINDOW_MS`（水雷 ±133.33 ms，只有按下才算；和同轨 tap / STREAM 头的窗口互相扣掉）、`Params.LANE_MINE_LEAD_MS`（轨道水雷到线才封锁）、`Params.RESONANCE_GUARD_MS`（轨道水雷让给的 note 打出共鸣以后同轨轨道水雷睡 150 ms）；`GameEngine`（`HOLD_LEAVE_MS`、`NEIGHBOUR_TOLERANCE`、`MINE_BOX`、`LANE_MINE_BOX`）；判定区高度 `Params.JUDGE_ZONE_HALF` | 规则见 ARCHITECTURE §5、§10、§13、§20，谱面作者看 `docs/CHART_FORMAT_v4.md` §6 |
 | **计分公式** | `play/ScoreKeeper.score()` / `baseScore()`；权重和满分在 `play/Judgement`；评级阈值在 `profile/Grades`，深度在 `profile/Depth`，贝壳在 `profile/Shells` | FULL COMBO / ALL RESONANCE：`ScoreKeeper.isFullCombo()` / `isAllResonance()`。旧存档的分数换算在 `ProfileStore` |
-| **音符的样子** | 数字和规则：`gameplay/NoteShapes`；绘制：`gameplay/NoteRenderer`；残影：`gameplay/TrailRenderer`；故障：`gameplay/GlitchCapture`（图样的数字在它的常量和 `emit` 里）；扭曲：`GlitchCapture.bend`，晃动的公式在 `gameplay/VeilRenderer.wobbleX/Y`；漩涡：`gameplay/VeilRenderer`（着色器的数字在它的字符串里）；颜色：`ui/Theme`；小图：`ui/Draw` 的图集 | sync 的规则（金珍珠和高亮边框共用）在 `NoteShapes.showsPearl`；sync 高亮边框的粗细、强度在 `NoteRenderer` 的 `HL_*` 常量，颜色是 `Theme.SYNC_HIGHLIGHT`、`SYNC_HIGHLIGHT_SKY`、`MINE_HIGHLIGHT`；透明度大于 1 的闪烁在 `Note.shownOpacity`；上下线重叠的两个常量 `SKY_HOLE_PAD`、`SKY_TIDE_STREAM_INSET`（改成 `*_FIRST` 就是第一版方案） |
+| **音符的样子** | 数字和规则：`gameplay/NoteShapes`；绘制：`gameplay/NoteRenderer`；残影：`gameplay/TrailRenderer`；故障：`gameplay/GlitchCapture`（图样的数字在它的常量和 `emit` 里）；扭曲：`GlitchCapture.bend`，晃动的公式在 `gameplay/VeilRenderer.wobbleX/Y`；水帘：`gameplay/VeilRenderer`（着色器的数字在它的字符串里）；颜色：`ui/Theme`；小图：`ui/Draw` 的图集 | sync 的规则（金珍珠和高亮边框共用）在 `NoteShapes.showsPearl`；sync 高亮边框的粗细、强度在 `NoteRenderer` 的 `HL_*` 常量，颜色是 `Theme.SYNC_HIGHLIGHT`、`SYNC_HIGHLIGHT_SKY`、`MINE_HIGHLIGHT`；透明度大于 1 的闪烁在 `Note.shownOpacity`；上下线重叠的两个常量 `SKY_HOLE_PAD`、`SKY_TIDE_STREAM_INSET`（改成 `*_FIRST` 就是第一版方案） |
 | **HUD 的位置和大小** | `gameplay/GameplayHud`（四角、连击、判定字、误差条）；暂停按钮的位置和触摸区：`gameplay/PauseControl`；安全边：`ui/Ui` | 布局数字见 DESIGN §5.2–§5.4 |
 | **暂停规则** | `gameplay/PauseControl`（双击 300 ms、按住 0.35 s、单击；`judges` 决定哪些按下不算）；输入顺序和按键（返回键、Esc、Pause）：`gameplay/GameplayScreen`；暂停菜单：`gameplay/PauseMenu`；默认方式：`profile/Settings.pauseMode`；引擎的暂停和恢复：`GameEngine.pause()` / `resume()` | 规则见 DESIGN §5.12 |
 | **教程的课程和字幕** | 谱面 `assets/Introduction/Shallow.json`（旧命名 `Surface.json`）是 Kelvin 手写的（2026-10-17）；字幕、拍点常量和暂停那一行的三种说法（`PAUSE_LABEL_EN` / `PAUSE_LABEL_ZH`）在 `gameplay/IntroductionGuidelines`，按谱面手工排，直接改。演示动画和 SKIP：`gameplay/IntroductionScreen`；字幕的样式和锚点：`gameplay/GuidingText`。改完检查字幕有没有挡住音符 | 课程表见 DESIGN §10.2，步骤见 §6.4 |

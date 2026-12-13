@@ -49,7 +49,7 @@ import org.kelvinizer.ui.Ui;
  *
  * <p><b>Distortion</b> (CHART_FORMAT_v4 §6.11, Kelvin 2026-10-23 16:57 / 17:01): while a note's distortion strength is
  * above 0 ({@link NoteDistortion#strengthAt}, 0 outside its segments) its sprites are recorded the same way and
- * {@link GlitchCapture#bend} moves them with the veils' water wobble about the note's head, so the waves ride with
+ * {@link GlitchCapture#bend} moves them with the water wobble about the note's head, so the waves ride with
  * the note (a turned TIDE bends in its own turned frame); then they tear as above or go to the batch as they are.
  * Its glows and a ground TIDE's line glow bend with it. Trails do not bend. Only a look: judgement never sees it.
  *
@@ -244,28 +244,6 @@ final class NoteRenderer {
 
     private Note[] notes = new Note[0];
     private int count;
-    /**
-     * Indices of the notes on a tether (2026-12-10: DRAGs and a chain's DROP / STREAM / TIDE start), in chart order.
-     */
-    private int[] tethered = new int[0];
-    private int tetherCount;
-    private final float[] tetherA = new float[2];
-    private final float[] tetherB = new float[2];
-    private final float[] tetherC = new float[2];
-    private final float[] tetherT = new float[2];
-    /**
-     * Link bars (2026-12-10): the pending keys of link groups this frame, their group, head centre, half width, sky.
-     */
-    private static final int LINK_MAX = 256;
-    private static final float LINK_W = 5f, LINK_A = 0.9f, LINK_GLOW = 16f, LINK_GLOW_A = 0.45f;
-    private final int[] linkGroup = new int[LINK_MAX];
-    private final float[] linkX = new float[LINK_MAX];
-    private final float[] linkY = new float[LINK_MAX];
-    private final float[] linkHalf = new float[LINK_MAX];
-    private final float[] linkHalfH = new float[LINK_MAX];
-    private final float[] linkA = new float[LINK_MAX];
-    private final boolean[] linkSky = new boolean[LINK_MAX];
-    private int links;
     private float[] suffixVis = new float[0];
     private float[] spawnPos = new float[0];
     /** The chart being drawn, for beat spans in ms (its tempo may change). */
@@ -462,10 +440,6 @@ final class NoteRenderer {
             Note n = notes[i];
             spawnPos[i] = n.positionAt(n.visibleFrom());
         }
-        tetherCount = 0;
-        for (int i = 0; i < count; i++) if (notes[i].tether() > 0) tetherCount++;
-        if (tethered.length < tetherCount) tethered = new int[tetherCount];
-        for (int i = 0, k = 0; i < count; i++) if (notes[i].tether() > 0) tethered[k++] = i;
         entry.begin(chart);
         entry.update(Ui.bottom(), Ui.top(), Ui.worldW(), noteSize);
         windowTable();
@@ -788,9 +762,12 @@ final class NoteRenderer {
                     if (stream && st != GameEngine.STATE_PENDING && tail <= 0f && beat > n.endBeat()) continue;
                     bandBody = stream && tail > 0f;
                     nq = (bar && stacked(e, i, beat) > 1 ? 2 : 1) // as drawTide: a stacked head twice at most
-                        * ((bar ? (up ? NoteShapes.t4Quads(pattern, true)
+                        * ((bar ? (up ? 1 + skyBeadCount(lay, n)
                         : NoteShapes.waveStrips(pattern, waveSpan(lay, n), lay.patternWidth())) : 0)
-                        + (bar && NoteShapes.showsPearl(n, st) ? NoteShapes.t4PearlQuads(pattern, up) : 0))
+                        + (bar && NoteShapes.showsPearl(n, st)
+                        ? (up ? skyBeadCount(lay, n) * (NoteShapes.PEARL_QUADS - 1)
+                        : NoteShapes.t4PearlQuads(pattern, false))
+                        : 0))
                         + (bandBody ? BAND_QUADS : 0);
                     if (nq == 0) continue;
                     far = Math.max(tideReach(), tail);
@@ -977,266 +954,8 @@ final class NoteRenderer {
      * each nearest note on top, and collects the additive glows. The batch colour is restored to
      * white.
      */
-    /** Tether colour (2026-12-10): pale yellow, of the DRAG's family. */
-    private static final Color TETHER = new Color(255 / 255f, 236 / 255f, 150 / 255f, 1f);
-    /** Tether core width, glow width and head size in the 1920 × 1200 frame. */
-    private static final float TETHER_W = 10f;
-    private static final float TETHER_GLOW_W = 34f;
-    private static final float TETHER_HEAD = 40f;
-
-    /**
-     * Draws the tethers (2026-12-10: 「用淡黄色的线连起来，有点类似于arcaea的蛇」), beneath the notes: a pale yellow line
-     * with a soft glow and a thin white core from each tethered DRAG to the next one of its chain, both where they are
-     * drawn now, while either of them is on screen (an end not out yet runs on along the way its note comes in). Once
-     * the first of the two is judged, the line keeps the slant it had then (2026-12-11: 「刚刚判定完的
-     * 按键和下一个即将判定的按键之间的tether角度会变化，看着有点怪」) and starts where it crosses the hit point's height,
-     * at a head marked by a small white glowing dot that slides along the judgement line to the next DRAG; the line is
-     * gone once the next DRAG is judged.
-     */
-    void drawTethers(GameEngine e) {
-        if (tetherCount == 0) return;
-        float beat = e.visualBeat();
-        float k = Field.shapeScale();
-        for (int t = 0; t < tetherCount; t++) {
-            int a = tethered[t];
-            int b = e.tetherNext(a);
-            if (b < 0 || e.noteState(b) != GameEngine.STATE_PENDING) continue;
-            Note na = notes[a];
-            Note nb = notes[b];
-            byte sa = e.noteState(a);
-            boolean holdA = na.type() == NoteType.HOLD;
-            boolean running = holdA && sa == GameEngine.STATE_HOLDING; // a STREAM start still held
-            boolean judged = sa != GameEngine.STATE_PENDING && !running;
-            // drawn while either end is on screen (2026-12-11): an end not out yet is held where it comes in
-            if (sa == GameEngine.STATE_PENDING && entry.drawFrom(a) > beat && entry.drawFrom(b) > beat) continue;
-            float bb = tetherAt(b, beat);
-            if (!tetherEnd(e, b, beat, 0f, false, tetherB)) continue;
-            float alpha = nb.shownOpacityAt(entry.look(b, bb));
-            float ax, ay;
-            if (judged) {
-                // the head slides from where the start was hit (a STREAM: where it ended) to the next DRAG
-                float from = holdA ? Math.min(na.endBeat(), nb.judgement()) : na.judgement();
-                if (!startPoint(e, na, from, tetherB[0], tetherA)) continue;
-                float dx0 = 0f, dy0 = 0f; // from the hit point to the next DRAG when the start was hit
-                if (tetherEnd(e, b, from, 0f, false, tetherC)) {
-                    dx0 = tetherC[0] - tetherA[0];
-                    dy0 = tetherC[1] - tetherA[1];
-                }
-                if (Math.abs(dy0) > 1f) {   // what is left of that gap, the line cut there with the same slant
-                    float r = (tetherB[1] - tetherA[1]) / dy0;
-                    r = r < 0f ? 0f : r > 1f ? 1f : r;
-                    ax = tetherB[0] - dx0 * r;
-                    ay = tetherB[1] - dy0 * r;
-                } else {                    // no height between them: slide by time, as before
-                    float span = nb.judgement() - from;
-                    float f = span > 0f ? (beat - from) / span : 1f;
-                    f = f < 0f ? 0f : f > 1f ? 1f : f;
-                    ax = tetherA[0] + (tetherB[0] - tetherA[0]) * f;
-                    ay = tetherA[1] + (tetherB[1] - tetherA[1]) * f;
-                }
-            } else {
-                float ab = tetherAt(a, beat);
-                if (!tetherEnd(e, a, beat, tetherB[0], true, tetherA)) continue;
-                ax = tetherA[0];
-                ay = tetherA[1];
-                if (!running) alpha = Math.min(alpha, na.shownOpacityAt(entry.look(a, ab)));
-            }
-            if (alpha <= MIN_ALPHA) continue;
-            float dx = tetherB[0] - ax;
-            float dy = tetherB[1] - ay;
-            float len = (float) Math.sqrt(dx * dx + dy * dy);
-            if (len > TETHER_MAX) { // an end far off screen: keep the direction, cut the length
-                float c = TETHER_MAX / len;
-                if (bb > beat) {
-                    tetherB[0] = ax + dx * c;
-                    tetherB[1] = ay + dy * c;
-                } else {
-                    ax = tetherB[0] - dx * c;
-                    ay = tetherB[1] - dy * c;
-                }
-                dx *= c;
-                dy *= c;
-                len = TETHER_MAX;
-            }
-            if (len > 0.5f) {
-                float cx = (ax + tetherB[0]) * 0.5f;
-                float cy = (ay + tetherB[1]) * 0.5f;
-                float deg = MathUtils.atan2(dy, dx) * MathUtils.radiansToDegrees;
-                draw.sprite(draw.glowV(), cx, cy, len, TETHER_GLOW_W * k, deg, TETHER, 0.45f * alpha);
-                draw.sprite(core, cx, cy, len, TETHER_W * k, deg, TETHER, 0.9f * alpha);
-                draw.sprite(core, cx, cy, len, 0.3f * TETHER_W * k, deg, Color.WHITE, 0.8f * alpha);
-            }
-            if (judged) {
-                draw.sprite(draw.softDot(), ax, ay, TETHER_HEAD * k, TETHER_HEAD * k, TETHER, 0.8f * alpha);
-                draw.sprite(draw.softDot(), ax, ay, 0.45f * TETHER_HEAD * k, 0.45f * TETHER_HEAD * k, Color.WHITE,
-                    alpha);
-            }
-        }
-    }
-
-    /**
-     * @return {@code beat}, or the first beat note i is drawn at while it is not out yet: where a tether end waits for
-     *         its note, at the edge it comes in from (2026-12-11: 「只要在屏幕内就画出来」)
-     */
-    private float tetherAt(int i, float beat) {
-        float f = entry.drawFrom(i);
-        return f > beat ? f : beat;
-    }
-
-    /** Beats between the two points a tether end not out yet is extended from. */
-    private static final float TETHER_STEP = 0.25f;
-    /** Longest tether drawn (world): enough to leave any screen. */
-    private static final float TETHER_MAX = 6000f;
-
-    /**
-     * Where a tether end is at {@code beat} (2026-12-11): note i's point ({@link #startPoint} for the start of a
-     * tether, else {@link #effectPoint}); while the note is not out yet, its path carried on backwards from where it
-     * comes in, at the speed it comes in with, so the line runs on straight past the screen's edge (「屏幕边缘折了」).
-     *
-     * @return false when the note has no point
-     */
-    private boolean tetherEnd(GameEngine e, int i, float beat, float toX, boolean start, float[] out) {
-        Note n = notes[i];
-        float f = entry.drawFrom(i);
-        if (!(f > beat)) return start ? startPoint(e, n, beat, toX, out) : effectPoint(e, n, beat, out);
-        if (!(start ? startPoint(e, n, f, toX, out) : effectPoint(e, n, f, out))) return false;
-        if (!(start ? startPoint(e, n, f + TETHER_STEP, toX, tetherT) : effectPoint(e, n, f + TETHER_STEP, tetherT))) {
-            return true;
-        }
-        float r = (f - beat) / TETHER_STEP;
-        float dx = (out[0] - tetherT[0]) * r, dy = (out[1] - tetherT[1]) * r;
-        float d = (float) Math.sqrt(dx * dx + dy * dy);
-        if (d > TETHER_MAX) {
-            dx *= TETHER_MAX / d;
-            dy *= TETHER_MAX / d;
-        }
-        out[0] += dx;
-        out[1] += dy;
-        return true;
-    }
-
-    /**
-     * Where a tether leaves its note at {@code beat} (2026-12-10): a DRAG or DROP from its hit point
-     * ({@link #effectPoint}); a STREAM from the end of its tail, so the line goes on from where the STREAM ends (the
-     * line, once it has ended); a TIDE from its bar, at the x of the next DRAG ({@code toX}) kept within the bar.
-     *
-     * @param out receives x, y
-     * @return false when the note is not drawn at {@code beat}
-     */
-    private boolean startPoint(GameEngine e, Note n, float beat, float toX, float[] out) {
-        if (n.type() == NoteType.UNIVERSAL) {
-            float pos = drawPos(n, beat);
-            if (Float.isNaN(pos)) return false;
-            LaneLayout lay = e.layout();
-            float lb = entry.look(n, beat);
-            float lineY = e.landY(n);
-            out[0] = MathUtils.clamp(toX, tideLeft(lay, n, lb), tideRight(lay, n, lb));
-            out[1] = n.isUpper() ? lineY - pos : lineY + pos;
-            return true;
-        }
-        if (n.type() != NoteType.HOLD) return effectPoint(e, n, beat, out);
-        if (!geometry(e, n, beat)) return effectPoint(e, n, n.judgement(), out);
-        float tail = beat >= n.endBeat() ? 0f : Math.max(0f, tailDraw(n, entry.look(n, beat)));
-        float d = tail > 0f ? tail : keyShift(n); // the top of the ribbon, or the hit point once it is used up
-        out[0] = sx - MathUtils.sinDeg(srot) * d;
-        out[1] = sy + MathUtils.cosDeg(srot) * d;
-        seaPoint(e, n, beat, out);
-        return true;
-    }
-
-    /** Collects a pending key of a link group (2026-12-10) for {@link #drawLinkBars}: its head centre and width. */
-    private void addLinkKey(int group, Note n, float cx, float cy, float w, float h, float a) {
-        if (links >= LINK_MAX) return;
-        if (tideTurned) { // drawn later, without the turned batch: turn it here (a key on a turned TIDE)
-            float tx = turnedX(cx, cy);
-            cy = turnedY(cx, cy);
-            cx = tx;
-        }
-        int k = links++;
-        linkGroup[k] = group;
-        linkX[k] = cx;
-        linkY[k] = cy;
-        linkHalf[k] = w * 0.5f;
-        linkHalfH[k] = h * 0.5f;
-        linkA[k] = a;
-        linkSky[k] = n.isUpper();
-    }
-
-    /**
-     * Draws the link bars (2026-12-10, the look of the sync links taken out in §8.44): each pending key of a link
-     * group is joined to the nearest key of its group to its right (keys stacked on one spot share one bar), a
-     * straight bar edge to edge with a soft glow, in the key colour of each end: a sky and a ground key are joined
-     * half in each colour.
-     */
-    private void drawLinkBars() {
-        for (int i = 0; i < links; i++) {
-            int j = -1;
-            boolean twin = false;
-            for (int k = 0; k < links; k++) {
-                if (k == i || linkGroup[k] != linkGroup[i]) continue;
-                if (linkX[k] == linkX[i]) {
-                    if (k < i) twin = true;
-                } else if (linkX[k] > linkX[i] && (j < 0 || linkX[k] < linkX[j])) {
-                    j = k;
-                }
-            }
-            if (j < 0 || twin) continue;
-            float dx = linkX[j] - linkX[i];
-            float dy = linkY[j] - linkY[i];
-            float len = (float) Math.sqrt(dx * dx + dy * dy);
-            float ux = dx / len;
-            float uy = dy / len;
-            // from the edge of one key to the edge of the other, along the line through their centres
-            float ri = edgeReach(linkHalf[i], linkHalfH[i], ux, uy);
-            float rj = edgeReach(linkHalf[j], linkHalfH[j], ux, uy);
-            if (len - ri - rj <= 1f) continue;
-            float ax = linkX[i] + ux * ri;
-            float ay = linkY[i] + uy * ri;
-            float bx = linkX[j] - ux * rj;
-            float by = linkY[j] - uy * rj;
-            float a = Math.min(linkA[i], linkA[j]);
-            Color ci = linkSky[i] ? Theme.SKY_NOTE : Theme.GROUND_NOTE;
-            Color cj = linkSky[j] ? Theme.SKY_NOTE : Theme.GROUND_NOTE;
-            if (linkSky[i] == linkSky[j]) {
-                linkBar(ax, ay, bx, by, ci, a);
-            } else {
-                float mx = (ax + bx) * 0.5f;
-                float my = (ay + by) * 0.5f;
-                linkBar(ax, ay, mx, my, ci, a);
-                linkBar(mx, my, bx, by, cj, a);
-            }
-        }
-    }
-
-    /** @return how far from a key's centre the direction (ux, uy) leaves its box of half sizes hw × hh */
-    private static float edgeReach(float hw, float hh, float ux, float uy) {
-        float ax = Math.abs(ux);
-        float ay = Math.abs(uy);
-        float tx = ax > 1e-4f ? hw / ax : Float.MAX_VALUE;
-        float ty = ay > 1e-4f ? hh / ay : Float.MAX_VALUE;
-        return Math.min(tx, ty);
-    }
-
-    /** One straight piece of a link bar from (ax, ay) to (bx, by) in colour c, with its glow. */
-    private void linkBar(float ax, float ay, float bx, float by, Color c, float a) {
-        float dx = bx - ax;
-        float dy = by - ay;
-        float len = (float) Math.sqrt(dx * dx + dy * dy);
-        if (len <= 0.01f) return;
-        float hw = LINK_W * Field.shapeScale() * 0.5f;
-        float nx = -dy / len * hw;
-        float ny = dx / len * hw;
-        flatQuad(ax - nx, ay - ny, bx - nx, by - ny, bx + nx, by + ny, ax + nx, ay + ny,
-            Color.toFloatBits(c.r, c.g, c.b, LINK_A * a));
-        int k = glows;
-        addGlow(G_FRAME, (ax + bx) * 0.5f, (ay + by) * 0.5f, len, 2f * hw,
-            MathUtils.atan2(dy, dx) * MathUtils.radiansToDegrees, c, LINK_GLOW_A * a);
-        if (glows > k) gpad[k] = LINK_GLOW;
-    }
-
     void draw(GameEngine e, float now) {
         glows = 0;
-        links = 0;
         glowHoles = 0;
         crests = 0;
         crestPts = 0;
@@ -1264,7 +983,6 @@ final class NoteRenderer {
             if (g) glitchEnd();
             tideTurnEnd();
         }
-        drawLinkBars();
         batch.setColor(Color.WHITE);
     }
 
@@ -1413,7 +1131,7 @@ final class NoteRenderer {
             if (!(tail > 0f)) continue;
             float pos = drawPos(i, n, beat);
             if (Float.isNaN(pos)) continue;
-            float rot = n.angleAt(lb) + 180f;
+            float rot = n.angleAt(lb) + 180f + e.tiltDeg(n); // a tilted ribbon knocks nothing out
             if (Math.abs(MathUtils.sinDeg(rot)) > NoteShapes.UPRIGHT_SIN) continue;
             float lineY = e.landY(n);
             if (n.shownOpacityAt(lb) * fadeIn(i, lineY, true) <= MIN_ALPHA) continue;
@@ -1537,10 +1255,6 @@ final class NoteRenderer {
             ring = packSync ? syncMarks(kp, gcx, gcy, w, h, rot, n.isUpper(), a) : RIM_REACH;
             if (!packSync) syncFrame(x, y, gcx, gcy, w, h, rot, n.isUpper(), a);
             if (ring <= 0f) ring = -1f;
-        }
-        if (st == GameEngine.STATE_PENDING && !drag) { // a key of a link group (2026-12-10): joined by a bar
-            int lg = e.linkGroup(i);
-            if (lg >= 0) addLinkKey(lg, n, gcx, gcy, w + 2f * Math.max(0f, ring), h + 2f * Math.max(0f, ring), a);
         }
         float pr = NoteShapes.headPearlRadius(NoteShapes.pearlRadius(noteSize), w);
         if (heldNow) {
@@ -2505,8 +2219,9 @@ final class NoteRenderer {
             float th = NoteShapes.T4_THREAD * u;
             batch.setColor(pc.r, pc.g, pc.b, NoteShapes.T4_THREAD_A * alpha);
             batch.draw(core, ax0, ty - th * 0.5f, ax1 - ax0, th);
-            int n = NoteShapes.beadCount(lanes);
-            float bs = beadStep(lay, x0, x1);
+            // a TIDE with its own length: as many pearls as keep a 960-long one's spacing (Kelvin 2026-12-12)
+            int n = skyBeads > 0 ? skyBeads : NoteShapes.beadCount(lanes);
+            float bs = skyBeads > 0 ? (x1 - x0) / n : beadStep(lay, x0, x1);
             beadRange(lay, x0, x1, bs, n);
             batch.setColor(pc.r, pc.g, pc.b, alpha);
             // the glows leave a gold pearl, and a drop's mint one in its halo, out: they keep their colour
@@ -2845,11 +2560,12 @@ final class NoteRenderer {
      * Turns the atlas batch for key n on a turned TIDE (Kelvin 2026-12-02: 「如果说我把一些按键绑定在了浪花上，浪花的旋转事件
      * 就消失了」): the key is drawn as on its sea upright, and the whole of it (where it lands, the way it comes, its
      * own angle) turns with the TIDE about the TIDE's pivot, as {@link #tideTurn} turns the TIDE itself. Its glows and
-     * sync link turn as they are collected.
+     * sync link turn as they are collected. {@link TrailRenderer} turns a key's afterimage copy the same way, with
+     * {@code beat} = the copy's moment.
      *
      * @return true when turned: {@link #tideTurnEnd} must follow (after the note's glitch replay)
      */
-    private boolean seaTurn(GameEngine e, Note n, float beat) {
+    boolean seaTurn(GameEngine e, Note n, float beat) {
         Note t = seaTide(n, beat);
         if (t == null) return false;
         beat = n.seaBeat(beat);
@@ -2857,6 +2573,14 @@ final class NoteRenderer {
         float lb = entry.look(t, beat);
         return tideTurn(seaDeg, t.pivotX(), t.pivotY(), seaEdge(e, t, beat), t.isUpper(), tideLeft(lay, t, lb),
             tideRight(lay, t, lb), t.spanned());
+    }
+
+    /**
+     * @return the angle (degrees) key n's 浪花 turns it by at {@code beat}, as {@link #seaTurn} draws it; 0 for a key
+     *         in a lane or on an upright 浪花
+     */
+    float seaAngle(Note n, float beat) {
+        return seaTide(n, beat) != null ? seaDeg : 0f;
     }
 
     /**
@@ -3002,6 +2726,7 @@ final class NoteRenderer {
         // its waves and pearls ride with the bar as it slides: still at a wave speed of 0 (Kelvin 2026-12-11: 「天线浪花
         // 判定线横移的时候，怎么感觉天线浪花在往下移动啊？地线当时感觉也在波动，尽管选择的波速是0」)
         waveShift = n.spanned() ? n.offsetXAt(lb) * Field.kx() : 0f;
+        skyBeads = up && n.spanned() ? skyBeadCount(lay, n) : 0;
         mineTint = mine;
         tideDrop = !mine; // a TIDE STREAM's head in the drop's colours too (Kelvin 2026-12-11)
         float count = stacked(e, i, beat);
@@ -3024,6 +2749,29 @@ final class NoteRenderer {
         mineTint = false;
         wavePhase = 0f;
         waveShift = 0f;
+        skyBeads = 0;
+    }
+
+    /** Pearls of the sky TIDE being drawn when it has its own length ({@link #skyBeadCount}), else 0. */
+    private int skyBeads;
+
+    /** Length (reference units) whose sky TIDE's pearl spacing every TIDE with its own length keeps. */
+    private static final float SKY_BEAD_REF = 960f;
+    /** Most pearls on one sky TIDE with its own length. */
+    private static final int MAX_SKY_BEADS = 256;
+
+    /**
+     * @return pearls on sky TIDE n: {@link NoteShapes#beadCount} across the window; with its own length
+     *         ({@link Note#spanned}) as many as keep the spacing of a {@link #SKY_BEAD_REF}-long one, so a short one is
+     *         not crowded and a long one not sparse (Kelvin 2026-12-12: 「有长度的天键浪花现在太挤了，密度改成960长度的天键浪花的密度」)
+     */
+    static int skyBeadCount(LaneLayout lay, Note n) {
+        int all = NoteShapes.beadCount(lay.patternLanes());
+        if (!n.spanned()) return all;
+        float s = beadStep(lay, 0f, SKY_BEAD_REF * Field.kx());
+        float len = n.spanWidth() * Field.kx();
+        if (!(s > 0f) || !(len > 0f)) return all;
+        return Math.max(1, Math.min(MAX_SKY_BEADS, Math.round(len / s)));
     }
 
     /** How far the TIDE being drawn has slid its bar (window x): its waves and pearls are laid out from there. */

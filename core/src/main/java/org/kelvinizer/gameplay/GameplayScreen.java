@@ -128,10 +128,8 @@ public class GameplayScreen extends KkScreen<Main> {
     private final FeedbackLayer feedback;
     /** The TIDE hit effect (DESIGN §19.2), block A. */
     private final TideWash tideWash;
-    /** SHOW TOUCHES: a ring under every finger (Kelvin 2026-10-18 19:52); a veiled finger's glitch mark. */
+    /** SHOW TOUCHES: a ring under every finger (Kelvin 2026-10-18 19:52). */
     private final TouchMarks marks;
-    /** The veils over the field and notes, and the glitch mark of a veiled finger (CHART_FORMAT_v4 §6.10). */
-    private final VeilRenderer veilFx;
     /** The curtains (水帘): blur everything beneath the pause menu, never judged (CHART_FORMAT §6.1). */
     private final VeilRenderer curtainFx;
     private final GameplayHud hud;
@@ -195,10 +193,7 @@ public class GameplayScreen extends KkScreen<Main> {
         feedback = new FeedbackLayer(game.draw());
         tideWash = new TideWash(game.draw(), field);
         marks = new TouchMarks(game.draw());
-        veilFx = new VeilRenderer(game.draw());
-        curtainFx = new VeilRenderer(game.draw(), true);
-        // one scene buffer pair for both: the veils and the curtains draw into the same frame
-        veilFx.shareScene(curtainFx);
+        curtainFx = new VeilRenderer(game.draw());
         // the curtains are drawn after everything else that reads the frame: they show the scene on the window
         curtainFx.lastReader(true);
         hud = new GameplayHud(game.fonts(), game.draw(), game.glitch(), feedback);
@@ -280,7 +275,7 @@ public class GameplayScreen extends KkScreen<Main> {
         constText = song != null ? song.constantText(diff) : chart.chartConstant();
         if (constText == null) constText = "";
         field.begin(chart);
-        // the veil / curtain shaders and buffers, the font pages and the art are made in prepareStep, a piece a
+        // the curtain shaders and buffers, the font pages and the art are made in prepareStep, a piece a
         // frame, still under the cover: made in the first drawn frame they stalled it long enough to let the song
         // clock run past the first note
         // the note size sets how far a turned body reaches, so which notes slide in (DESIGN §5.4)
@@ -310,11 +305,11 @@ public class GameplayScreen extends KkScreen<Main> {
 
     /**
      * The heavy part of loading a run, one piece a frame, so the loading cover keeps moving (Kelvin 2026-12-06: the
-     * first time into a song the cover stood still for 1 to 4 s): the veil and curtain shaders and buffers, the
-     * HUD's and the pause menu's font pages, the backdrop art, then a hidden rehearsal of the chart's veils and
-     * curtains ({@link #rehearse}), so the first frames that really show them make nothing new and wait for nothing
-     * in the driver. Main calls it once a frame, before the window is cleared, after {@link #begin} and before it
-     * shows the screen, until it returns true.
+     * first time into a song the cover stood still for 1 to 4 s): the curtain shaders and buffers, the HUD's and the
+     * pause menu's font pages, the backdrop art, then a hidden rehearsal of the chart's curtains ({@link #rehearse}),
+     * so the first frames that really show them make nothing new and wait for nothing in the driver. Main calls it once
+     * a frame, before the window is cleared, after {@link #begin} and before it shows the screen, until it returns
+     * true.
      *
      * @return true when the run is ready to show
      */
@@ -323,23 +318,16 @@ public class GameplayScreen extends KkScreen<Main> {
         int step = prep++;
         switch (step) {
             case 0:
-                // the veil and curtain shaders, one a frame, then their buffers
-                if (veilFx.prewarmStep(prepSub++)) prep = 0;
+                // the curtain shaders, one a frame, then their buffers
+                if (curtainFx.prewarmStep(prepSub++)) prep = 0;
                 else prepSub = 0;
                 return false;
-            case 1:
-                if (curtainFx.prewarmStep(prepSub++)) prep = 1;
-                else prepSub = 0;
-                return false;
-            case 2: menu.prewarm(); return false;
-            case 3: overlay.begin(autoplay, !tutorial()); return false;
-            case 4: rehearse(true, true, false); return false;
-            case 5: rehearse(false, true, true); return false;
-            case 6: rehearse(false, true, false); return false;
-            case 7: rehearse(true, false, false); return false;
-            case 8:
+            case 1: menu.prewarm(); return false;
+            case 2: overlay.begin(autoplay, !tutorial()); return false;
+            case 3: rehearse(); return false;
+            case 4:
                 // the HUD's font pages, one a frame
-                if (!hud.warmStep()) prep = 8;
+                if (!hud.warmStep()) prep = 4;
                 return false;
             default:
                 // the backdrop art, decoded meanwhile on its own thread: waited for here at most a second more
@@ -423,62 +411,32 @@ public class GameplayScreen extends KkScreen<Main> {
     }
 
     /**
-     * Draws the chart's first showing curtains and veils once, in the order and the combination a real frame does,
-     * straight onto the window, which Main clears afterwards (the loading cover is drawn over that frame anyway):
-     * a GPU driver finishes a shader, a buffer or a blend state the first time it really draws with it, and on Mate 9
-     * that took one frame up to 70 ms after the music had started.
-     *
-     * @param curtains draw the curtains
-     * @param veils    draw the veils
-     * @param mark     draw a veiled finger's glitch mark too
+     * Draws the chart's first showing curtains once, as a real frame does, straight onto the window, which Main clears
+     * afterwards (the loading cover is drawn over that frame anyway): a GPU driver finishes a shader, a buffer or a
+     * blend state the first time it really draws with it, and on Mate 9 that took one frame up to 70 ms after the
+     * music had started.
      */
-    private void rehearse(boolean curtains, boolean veils, boolean mark) {
+    private void rehearse() {
         if (Gdx.gl == null || chart == null) return;
-        float cb = curtains ? firstShown(engine.curtains()) : Float.NaN;
-        float vb = veils ? firstShown(engine.veils()) : Float.NaN;
-        boolean curtained = !Float.isNaN(cb) && curtainFx.prepare(engine.curtains(), cb, 0f, 1f);
-        boolean veiled = !Float.isNaN(vb) && veilFx.prepare(engine.veils(), vb, 0f, 1f);
-        if (!curtained && !veiled) {
+        float cb = firstShown(engine.curtains());
+        if (Float.isNaN(cb) || !curtainFx.prepare(engine.curtains(), cb, 0f, 1f)) {
             curtainFx.prepare(null, 0f, 0f, 0f);
-            veilFx.prepare(null, 0f, 0f, 0f);
             return;
         }
-        boolean glitchMarks = mark && veiled;
         // a screen not shown yet has never been sized
         Ui.applyViewport(viewport, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         viewport.apply();
         batch.setProjectionMatrix(camera.combined);
         batch.begin();
-        LaneLayout lay = engine.layout();
-        float ly = engine.lineY(Line.LOWER), lh = field.strokeHalf(Line.LOWER, 0f);
-        float uy = engine.lineY(Line.UPPER), uh = field.strokeHalf(Line.UPPER, 0f);
-        if (veiled) veilFx.prePasses(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
         curtainFx.sceneBegin(batch);
-        veilFx.lastReader(!curtained && !glitchMarks);
-        boolean boxed = clipToBox();
-        if (veiled) {
-            if (veilFx.clipBegin(batch, false)) veilFx.clipEnd(batch);
-            veilFx.draw(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
-            if (veilFx.clipBegin(batch, true)) veilFx.clipEnd(batch);
-        }
-        if (boxed) {
-            batch.flush();
-            ScissorStack.popScissors();
-        }
-        if (glitchMarks) {
-            veilFx.drawTouch(batch, Ui.worldW() * 0.5f, Ui.worldH() * 0.5f, glitchMarkRadius(), 1f, 0f, 0);
-        }
-        if (curtained) {
-            curtainFx.draw(batch);
-            if (curtainFx.clipBegin(batch, true)) curtainFx.clipEnd(batch);
-        }
+        curtainFx.draw(batch);
+        if (curtainFx.clipBegin(batch, true)) curtainFx.clipEnd(batch);
         curtainFx.sceneEnd(batch);
         batch.end();
         curtainFx.prepare(null, 0f, 0f, 0f);
-        veilFx.prepare(null, 0f, 0f, 0f);
     }
 
-    /** @return the first beat, on a quarter-beat grid, at which one of {@code veils} shows, or NaN for none. */
+    /** @return the first beat, on a quarter-beat grid, at which one of {@code veils} (curtains) shows, or NaN. */
     private static float firstShown(org.kelvinizer.elements.Veil[] veils) {
         if (veils == null) return Float.NaN;
         float best = Float.NaN;
@@ -686,7 +644,6 @@ public class GameplayScreen extends KkScreen<Main> {
     public void dispose() {
         engine.clock().dispose();
         fade.dispose();
-        veilFx.dispose();
         curtainFx.dispose();
         dropArtJob();
         disposeSongArt();
@@ -766,26 +723,13 @@ public class GameplayScreen extends KkScreen<Main> {
         // the chart fades back in through the resume countdown (Kelvin 2026-10-21 15:40)
         float fadeA = countdown >= 0f ? countFade(countdown) : 1f;
         boolean curtained = curtainFx.prepare(engine.curtains(), engine.visualBeat(), runTime, fadeA);
-        boolean veiled = veilFx.prepare(engine.veils(), engine.visualBeat(), runTime, fadeA);
         batch.begin();
-        // under a curtain, a veil or a glitch mark the frame is drawn off screen, where they read it, and shown once at
-        // the end (Kelvin 2026-12-06: copying the window made Mate 9 drop frames; any number of them copies nothing)
-        boolean glitchMarks = marks.anyGlitch(time);
-        // curtains and veils together, veils in 3 passes or more, or 12 curtains or more: the scene at 85 %, stretched
-        // onto the window; the HUD after the curtains is drawn on the window itself (Kelvin 2026-12-12: Mate 9 fell
-        // to 46 frames a second under 3 curtains and 2 veils, to 31 under 20 small veils)
-        VeilRenderer.lowRes = curtained && veiled || veilFx.passes() >= 3 || curtainFx.showing() >= 12;
-        if (veiled) {
-            // the veils' pre-passes read nothing of the frame: done before it, so they do not break into it
-            LaneLayout lay = engine.layout();
-            if (VeilRenderer.lowRes) VeilRenderer.scaleViewport(true);
-            veilFx.prePasses(batch, engine.lineY(Line.LOWER), field.strokeHalf(Line.LOWER, runTime),
-                engine.lineY(Line.UPPER), field.strokeHalf(Line.UPPER, runTime), lay.windowLeft(), lay.windowRight());
-            if (VeilRenderer.lowRes) VeilRenderer.scaleViewport(false);
-        }
-        if (curtained || veiled || glitchMarks) curtainFx.sceneBegin(batch);
-        // with no curtain or glitch mark after them, the veils are the last to read the frame
-        veilFx.lastReader(!curtained && !glitchMarks);
+        // under a curtain the frame is drawn off screen, where it reads it, and shown once at the end (Kelvin
+        // 2026-12-06: copying the window made Mate 9 drop frames; any number of them copies nothing)
+        // 12 curtains or more: the scene at 85 %, stretched onto the window; the HUD after the curtains is drawn on
+        // the window itself (Kelvin 2026-12-12, Mate 9)
+        VeilRenderer.lowRes = curtainFx.showing() >= 12;
+        if (curtained) curtainFx.sceneBegin(batch);
         game.backdrop().render(batch, viewport, runDelta);
         boolean boxed = clipToBox();
         // culling + approach state first: a TIDE approach brightens the zone hint of block A
@@ -804,30 +748,20 @@ public class GameplayScreen extends KkScreen<Main> {
         field.drawUnder(engine, zoneStrength(), MathUtils.clamp(introT / 0.35f, 0f, 1f));
         tideWash.draw(engine);  // above the lane field, beneath notes, judgement word and HUD
         if (faded) fade.end(batch);
-        // the veils cover the field and the notes (block B); the HUD beneath the notes stays above the most
-        // prominent one: drawn outside it here, inside it again after the veils (CHART_FORMAT_v4 §6.10)
-        boolean clipped = veiled && veilFx.clipBegin(batch, false);
         hud.drawUnder(batch, introT, runTime, !menuOpen);
         // ---- HUD-under text (recorded, then one draw call per font page)
         text.start(batch);
         hud.setCentreCover(centreCover());
         hud.drawUnderText(text, engine, runTime, !menuOpen && countdown < 0f);
         feedback.drawText(text, game.fonts(), runTime);
-        if (clipped) {
-            text.replayKeep();
-            veilFx.clipEnd(batch);
-        } else {
-            text.replay();
-        }
+        text.replay();
         // ---- normal block B
         faded = fadeA < 1f && fade.begin(batch, fadeA);
         field.drawLines(engine, runTime, introT);
         notes.drawBands(engine, runTime); // TIDE STREAM bands beneath trails, lane notes and mines
         trails.draw(engine);   // afterimages beneath every live note (ARCHITECTURE §17)
-        notes.drawTethers(engine); // the lines joining tethered DRAGs, beneath the notes (2026-12-10)
         notes.draw(engine, runTime);
         if (faded) fade.end(batch);
-        if (veiled) drawVeils(clipped);
         overlay.drawBannerScrim(engine.judgeMs(), engine.endMs());
         // ---- additive block (one blend switch)
         int src = batch.getBlendSrcFunc();
@@ -850,7 +784,7 @@ public class GameplayScreen extends KkScreen<Main> {
             batch.flush();
             ScissorStack.popScissors();
         }
-        marks.draw(batch, veilFx, time, showTouches, glitchMarkRadius()); // over the notes and effects, under the HUD
+        marks.draw(time, showTouches); // over the notes and effects, under the HUD
         // ---- HUD-over
         drawExtras(delta);
         if (countdown >= 0f) overlay.drawResumeCountdown(batch, countdown, time);
@@ -900,34 +834,6 @@ public class GameplayScreen extends KkScreen<Main> {
         }
         batch.flush();
         return ScissorStack.pushScissors(boxScissor);
-    }
-
-    /**
-     * Draws the veils over block B, leaving the judgement line strokes crisp, then the HUD beneath the notes
-     * inside the veil it was kept out of ({@code clipped}).
-     */
-    private void drawVeils(boolean clipped) {
-        LaneLayout lay = engine.layout();
-        float ly = engine.lineY(Line.LOWER), lh = field.strokeHalf(Line.LOWER, runTime);
-        float uy = engine.lineY(Line.UPPER), uh = field.strokeHalf(Line.UPPER, runTime);
-        veilFx.draw(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
-        if (!clipped || !veilFx.clipBegin(batch, true)) return;
-        hud.drawUnder(batch, introT, runTime, !menuOpen);
-        text.replay();
-        veilFx.clipEnd(batch);
-    }
-
-    /** @return radius of a veiled finger's glitch mark: half a note's width in the average lane (Kelvin 16:55). */
-    private float glitchMarkRadius() {
-        LaneLayout lay = engine.layout();
-        float sum = 0f;
-        int n = 0;
-        for (int i = 0; i < lay.count(); i++) {
-            if (!lay.active(i)) continue;
-            sum += lay.width(i);
-            n++;
-        }
-        return n > 0 ? 0.5f * notes.headWidth(sum / n) : 64f;
     }
 
     /** Hook for subclasses: per-frame update before drawing (screen delta). */
@@ -1019,9 +925,16 @@ public class GameplayScreen extends KkScreen<Main> {
             }
             boolean sky = line == Line.UPPER; // explicit: lines may cross y = 540 (no guessing from y)
             boolean universal = ev.has(GameEvent.FLAG_UNIVERSAL);
+            // a key's hit or LOST effect: where the key is drawn at its own beat, with its own movement, turn and
+            // TIDE, not on its lane's line (Kelvin 2026-12-12); not drawn then (hidden, inactive lane): as before
+            if (line != null && ev.note >= 0 && !universal && (ev.type == GameEvent.HIT || ev.type == GameEvent.LOST)) {
+                Note n = chart.notes()[ev.note];
+                if (notes.effectPoint(engine, n, n.judgement(), seaPt)) {
+                    ex = seaPt[0];
+                    ly = seaPt[1];
+                }
+            }
             boolean auto = ev.has(GameEvent.FLAG_AUTO);
-            // a link member: its text and early / late come with the group
-            boolean linked = ev.has(GameEvent.FLAG_LINK);
             switch (ev.type) {
                 case GameEvent.HIT: {
                     float x = universal ? ev.touchX : ex;
@@ -1029,19 +942,12 @@ public class GameplayScreen extends KkScreen<Main> {
                     hitFeedback(line, ly, x, universal, high);
                     if (universal) washHit(line, ev, runTime);
                     else contact(line, ly, true, auto); // TIDE: no contact ring at the finger either (§19.2)
-                    if (!linked) hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
+                    hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
                     if (auto && autoHitMs == null) game.audio().playHit(ev.judgement);
                     // a DRAG sounds as it is judged, unless its sound was timed when it was caught early
                     else if (!auto && ev.has(GameEvent.FLAG_DRAG) && !dragSound[ev.note]) playHitAt(ev.timeMs);
                     break;
                 }
-                case GameEvent.JUDGE: // a link group's one judgement text and early / late (its worst member)
-                    if (line != null && ev.judgement != Judgement.LOST
-                        && settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
-                        feedback.chevron(ex, line, ly, ev.dtMs > 0f, runTime);
-                    }
-                    hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
-                    break;
                 case GameEvent.CATCH:
                     // a DRAG caught early is a RESONANCE at its time: time its hit sound now, as autoplay's are
                     if (game.audio() != null && game.audio().timesHits()) {
@@ -1059,7 +965,7 @@ public class GameplayScreen extends KkScreen<Main> {
                     if (!ev.has(GameEvent.FLAG_REGRAB)) {
                         fx.head(bx, by, ev.judgement, 1f, sky); // the head's own splash (LOST heads: nothing)
                         hitFeedback(line, ly, ex, false, high);
-                        if (!linked) hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
+                        hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
                     }
                     contact(line, ly, true, auto);
                     if (auto && autoHitMs == null) game.audio().playHit(ev.judgement);
@@ -1085,7 +991,7 @@ public class GameplayScreen extends KkScreen<Main> {
                     } else {
                         fx.lost(ex, line == Line.UPPER ? ly - 120f : ly + 120f, 1f);
                         field.flash(line, ev.lane, false, runTime); // a TIDE STREAM (lane −1) flashes the window
-                        if (!linked) hud.judgement(Judgement.LOST, 0f, ex, line, ly, runTime);
+                        hud.judgement(Judgement.LOST, 0f, ex, line, ly, runTime);
                         // a broken TIDE STREAM drains the tide level (unless another one keeps it up)
                         if (ev.has(GameEvent.FLAG_TIDE_STREAM) && !engine.tideRunning(line)) {
                             tideWash.drain(line, runTime);
@@ -1097,7 +1003,7 @@ public class GameplayScreen extends KkScreen<Main> {
                     fx.lost(ex, line == Line.UPPER ? ly - 120f : ly + 120f, 1f);
                     if (universal) field.flashWindow(line, false, runTime);
                     else field.flash(line, ev.lane, false, runTime);
-                    if (!linked) hud.judgement(Judgement.LOST, 0f, ex, line, ly, runTime);
+                    hud.judgement(Judgement.LOST, 0f, ex, line, ly, runTime);
                     break;
                 case GameEvent.MINE:
                     if (Gdx.graphics.getFrameId() != mineSoundFrame) {
@@ -1147,7 +1053,7 @@ public class GameplayScreen extends KkScreen<Main> {
         if (line == null || universal) return; // TIDE: the tide wash swells the whole line instead (DESIGN §19.2)
         if (high) field.ripple(line, x, 4f, runTime);
         else field.bead(line, x, runTime);
-        if (!ev.has(GameEvent.FLAG_LINK) && settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
+        if (settings.showsEarlyLate(ev.judgement, ev.dtMs)) {
             feedback.chevron(x, line, ly, ev.dtMs > 0f, runTime);
         }
     }
@@ -1261,7 +1167,7 @@ public class GameplayScreen extends KkScreen<Main> {
             return true;
         }
         int r = engine.touchDown(pointer, x, y, ns);
-        marks.down(pointer, x, y, r == GameEngine.INPUT_VEILED, time);
+        marks.down(pointer, x, y);
         if (r == GameEngine.INPUT_JUDGED) {
             // a press that judged a DRAG alone (no grade of its own) leaves the sound to the DRAG's HIT
             if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement(), ns);
@@ -1269,11 +1175,11 @@ public class GameplayScreen extends KkScreen<Main> {
         } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
             game.audio().playHit(null);
         }
-        // a touch that did nothing in gameplay (outside both zones, an empty zone, inside a veil, or not running)
+        // a touch that did nothing in gameplay (outside both zones, an empty zone, or not running)
         // may belong to a subclass control first (the tutorial's SKIP pill); a touch the pause control would not
         // count (it judged, re-grabbed, touched a mine or covers a running TIDE STREAM) never reaches it
-        if ((r == GameEngine.INPUT_STRAY || r == GameEngine.INPUT_IGNORED || r == GameEngine.INPUT_EMPTY
-            || r == GameEngine.INPUT_VEILED) && !PauseControl.judges(engine, r, y)) {
+        if ((r == GameEngine.INPUT_STRAY || r == GameEngine.INPUT_IGNORED || r == GameEngine.INPUT_EMPTY)
+            && !PauseControl.judges(engine, r, y)) {
             if (extraTouchDown(x, y, pointer)) return true;
         }
         // the touch already reached gameplay; now the pause control may count it
@@ -1313,8 +1219,8 @@ public class GameplayScreen extends KkScreen<Main> {
 
     /**
      * Hook: a touch that did nothing in gameplay ({@code INPUT_STRAY} outside both zones, {@code INPUT_EMPTY} in
-     * a zone with nothing to judge, no mine touched and no running TIDE STREAM covered, {@code INPUT_VEILED}
-     * inside a veil, {@code INPUT_IGNORED} while the run is not running), before the pause control sees it; return
+     * a zone with nothing to judge, no mine touched and no running TIDE STREAM covered, {@code INPUT_IGNORED} while
+     * the run is not running), before the pause control sees it; return
      * true to consume it (the pause control then neither counts nor cancels it).
      */
     protected boolean extraTouchDown(float x, float y, int pointer) {

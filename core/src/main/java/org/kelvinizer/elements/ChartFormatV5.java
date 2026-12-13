@@ -118,7 +118,7 @@ public final class ChartFormatV5 {
                 case "laneCount": c.hasLaneCount = true; c.laneCount = intValue(p, v); break;
                 case "lanes": c.lanes = parseLanes(p, v); break;
                 case "lines": c.line = parseLines(p, v); break;
-                case "veils": c.veils = parseVeils(p, v); break;
+                // "veils" (漩涡, removed 2026-12-12) is skipped by the default case
                 case "curtains": c.curtains = parseVeils(p, v); break;
                 case "notes": parseNotes(p, v, c.notes); break;
                 case "vjudge": c.vjudge = parseVJudge(p, v); break;
@@ -399,16 +399,7 @@ public final class ChartFormatV5 {
                         n.bind = bind == NO_INT || bind < 1 ? 0 : (int) bind;
                         break;
                     }
-                    case "link": { // a link group of DROPs / STREAMs (2026-12-10)
-                        long link = intValue(p, fv);
-                        n.link = link == NO_INT || link < 1 || link > Integer.MAX_VALUE ? 0 : (int) link;
-                        break;
-                    }
-                    case "tether": {
-                        long tether = intValue(p, fv);
-                        n.tether = tether == NO_INT || tether < 1 || tether > Integer.MAX_VALUE ? 0 : (int) tether;
-                        break;
-                    }
+                    // "link" and "tether" (removed 2026-12-12) are skipped by the default case
                     case "offsetXEvents": n.offsetXEvents = parseEvents(p, fv, null); break;
                     case "positionEvents": n.movement = parseEvents(p, fv, Events.TYPE.Movement); break;
                     case "rotationEvents": n.rotation = parseEvents(p, fv, Events.TYPE.Rotation); break;
@@ -435,7 +426,7 @@ public final class ChartFormatV5 {
         }
     }
 
-    /** Reads {@code veils}: an array of objects; anything else in it becomes a dropped entry. */
+    /** Reads {@code curtains}: an array of objects; anything else in it becomes a dropped entry. */
     private static List<RawVeil> parseVeils(JsonParser p, JsonToken v) throws IOException {
         List<RawVeil> out = new ArrayList<>();
         if (v != JsonToken.START_ARRAY) {
@@ -461,7 +452,7 @@ public final class ChartFormatV5 {
         return out;
     }
 
-    /** Reads one veil object (the parser is on its START_OBJECT); marks values that need sanitising. */
+    /** Reads one curtain object (the parser is on its START_OBJECT); marks values that need sanitising. */
     private static RawVeil parseVeil(JsonParser p) throws IOException {
         RawVeil r = new RawVeil();
         while (p.nextToken() == JsonToken.FIELD_NAME) {
@@ -636,14 +627,9 @@ public final class ChartFormatV5 {
             g.writeEndArray();
         }
         writeLines(g, chart.lineEvents(), extra);
-        if (chart.veils().length > 0) {
-            g.writeArrayFieldStart("veils");
-            for (Veil v : chart.veils()) writeVeil(g, v, false, extra);
-            g.writeEndArray();
-        }
         if (chart.curtains().length > 0) {
             g.writeArrayFieldStart("curtains");
-            for (Veil v : chart.curtains()) writeVeil(g, v, true, extra);
+            for (Veil v : chart.curtains()) writeCurtain(g, v, extra);
             g.writeEndArray();
         }
         float[] vjBeats = chart.vJudgeBeats();
@@ -776,8 +762,6 @@ public final class ChartFormatV5 {
             numField(g, "width", n.spanWidth());
         }
         if (n.bindId() > 0) g.writeNumberField("bind", n.bindId());
-        if (n.tether() > 0) g.writeNumberField("tether", n.tether());
-        if (n.link() > 0) g.writeNumberField("link", n.link());
         numField(g, "beat", n.judgement());
         if (n.duration() != 0f) numField(g, "duration", n.duration());
         if (n.height() != 0f) numField(g, "height", n.height());
@@ -840,8 +824,8 @@ public final class ChartFormatV5 {
         return keys == null || keys.isEmpty() || keys.size() == 1 && Boolean.TRUE.equals(keys.get("rel"));
     }
 
-    /** Writes a veil or a curtain (times only when bounded, event lists only when not empty). */
-    private static void writeVeil(JsonGenerator g, Veil v, boolean curtain, EditorData extra) throws IOException {
+    /** Writes a curtain (times only when bounded, event lists only when not empty). */
+    private static void writeCurtain(JsonGenerator g, Veil v, EditorData extra) throws IOException {
         g.writeStartObject();
         g.writeStringField("shape", v.shape().json);
         if (v.shape() == Veil.Shape.CIRCLE) {
@@ -866,8 +850,8 @@ public final class ChartFormatV5 {
         writeEvents(g, "yEvents", v.yEvents(), extra);
         writeEvents(g, "rotationEvents", v.rotationEvents(), extra);
         writeEvents(g, "opacityEvents", v.opacityEvents(), extra);
-        if (curtain && v.blur() != Veil.DEFAULT_BLUR) numField(g, "blur", v.blur());
-        if (curtain) writeEvents(g, "blurEvents", v.blurEvents(), extra);
+        if (v.blur() != Veil.DEFAULT_BLUR) numField(g, "blur", v.blur());
+        writeEvents(g, "blurEvents", v.blurEvents(), extra);
         writeGlitches(g, v.glitches());
         writeDistortions(g, v.distortions());
         g.writeEndObject();
@@ -993,7 +977,7 @@ public final class ChartFormatV5 {
 
     /**
      * Layout of a written chart: one top-level key per line, one entry per line in the top-level arrays (a note, a
-     * lane or a veil per line), everything deeper on that line.
+     * lane or a curtain per line), everything deeper on that line.
      */
     static final class Layout implements PrettyPrinter {
         private int depth;

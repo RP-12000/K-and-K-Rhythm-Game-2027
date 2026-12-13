@@ -136,13 +136,6 @@ public final class Note {
     private int boundTo;
     /** A TIDE's binding id ({@link #bind(int)}); 0 for a note that carries no bound keys. */
     private int bindId;
-    /**
-     * The tether chain id ({@link #tether(int)}): a DRAG, or the DROP / STREAM / TIDE that starts a chain; 0 when on
-     * none.
-     */
-    private int tetherId;
-    /** A DROP's or STREAM's link group id ({@link #link(int)}), 0 for none. */
-    private int linkId;
     /** A TIDE drawn as a bar of its own length ({@link #span}): its middle and length (0 allowed). */
     private float spanX, spanWidth;
     /** True once {@link #span} gave this TIDE a length; false for one across the window. */
@@ -580,54 +573,6 @@ public final class Note {
 
     /** @return a TIDE's binding id ({@link #bind(int)}), 0 for a note that carries no bound keys. */
     public int bindId() { return bindId; }
-
-    /**
-     * Puts a DRAG on a tether (2026-12-10: 「加一种“tether”，这个是连接drag使用的，被连上的drag不能够换手」): every DRAG
-     * with the same id is one chain, in time order, drawn joined by a pale yellow line, and the whole chain must be
-     * taken by one finger. A chain has no lane limit: it may go from one line to the other and onto any sea. Since the
-     * same day 「tether的起点可以是蓝键，长条或者浪花，drag」: the first note of a chain may also be a DROP, a STREAM or a
-     * TIDE; the engine keeps only DRAGs after it. Only before the note joins a chart, and only for those four types.
-     *
-     * @param id 1 or more
-     * @return this note
-     */
-    public Note tether(int id) {
-        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
-        if (!tetherable(type)) throw new IllegalArgumentException("not a tether type: " + this);
-        if (id < 1) throw new IllegalArgumentException("tether id " + id);
-        tetherId = id;
-        return this;
-    }
-
-    /** @return true for the types a tether may hold: a DRAG anywhere, a DROP, STREAM or TIDE as a chain's start. */
-    public static boolean tetherable(NoteType t) {
-        return t == NoteType.DRAG || t == NoteType.TAP || t == NoteType.HOLD || t == NoteType.UNIVERSAL;
-    }
-
-    /** @return the note's tether chain id ({@link #tether(int)}), 0 for a note on no tether. */
-    public int tether() { return tetherId; }
-
-    /**
-     * Puts a DROP or STREAM in a link group (2026-12-10: 「多押蓝键/长条之间的link，绑定判定，按照最差的那个判定来」): the
-     * notes with the same id at the same beat are judged together, every one with the worst head judgement among them,
-     * and a STREAM of the group let go early takes the members still running with it. Only before the note joins a
-     * chart, and only for a DROP or STREAM.
-     *
-     * @param id 1 or more
-     * @return this note
-     */
-    public Note link(int id) {
-        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
-        if (type != NoteType.TAP && type != NoteType.HOLD) {
-            throw new IllegalArgumentException("not a link type: " + this);
-        }
-        if (id < 1) throw new IllegalArgumentException("link id " + id);
-        linkId = id;
-        return this;
-    }
-
-    /** @return the note's link group id ({@link #link(int)}), 0 for none. */
-    public int link() { return linkId; }
 
     /** Width of a key on a sea, reference units: a lane of the default eight. */
     public static final float FREE_WIDTH = 240f;

@@ -2545,3 +2545,133 @@ Kelvin 2026-12-12：「整理一遍游戏代码」。
 * 删掉没人用的：`Note.displayName` / `displayNameZh`；`JudgementLine.withNodes`（折点已经不编了）；`GameEngine` 的 `dragCaughtMs`、`pendingEvents`、`droppedEvents`、`noteDtMs`、`tideHeld`；`GameplayScreen.resumeCountdown`；`GameKeys.slotFor`；`EdgeEntry.firstEntryBeat` / `enteringCount`；`PauseControl.armedPointer`；`SongClock.isMusicStarted`；`TransitionLayer.isCovered`；`Backdrop.setAutoFallback`；`Depth.tierProgress`；`MapCamera.targetZoom`；`SettingsScreen.selectedTab`；`CornerHud.capsuleCenterY`；`StatsBlock.earlyLateWidth`；`NoteRenderer.HOLED_GLOW_QUADS`；`NoteShapes` 里轨道水雷斜纹的旧常量和函数（`STRIPE_PERIOD`、`STRIPE_WIDTH`、`STRIPE_A`、`LANE_MINE_FILL_A`、`STUD_STEP`、`LANE_MINE_CAP`、`stripeAxisPeriod`、`stripeAxisWidth`、`stripeOffset`）。现在的斜纹是 `NoteRenderer` 自己算的。
 * 没删的：文档里写明给测试用、给编辑器用或者特意留着的，都没动。包括 `MapScreen.selectedSong` / `isDescending` / `songHudPosition`、`ResultScreen.isChoreographyDone`、`SongClock.setReseekOnResume`、`PlayResult.Builder.resonanceEarlyLate`、`RecordOutcome.Builder.unlockList`、水花的 `describe` / `colourOf` / `describeDrop`、`ChartFormatV5.centredLanes`、`Ui.freeBandBottom`、`PauseControl.pausesAtOnce`、`TrailPlan.lastCopy`。
 * 超过 120 字的 55 行都折了行：注释接到下一行，代码在运算符处断开，行尾注释挪到上一行。`NoteRenderer` 去掉一个没用的 import；两处注释里的「Anna」改成 Kelvin。
+
+### 8.72 无垂判箭头改成向内位移淡出；去掉 tether、link 和漩涡（2026-12-12，Kelvin）
+
+Kelvin 2026-12-12：「无垂判的效果不好。改成两个箭头向内轻微位移然后淡出，然后现在太靠中间了，且箭头太高了，稍微平一点。除此之外，把tether，link和漩涡都去掉。」
+
+**垂判切换的箭头**（`VJudgeArrows`）
+
+* 位置：两个箭头离中心更远了（参考坐标，中心 y = 600，离开中心的距离）：远端 `FAR` 270 → 430，近端 `NEAR` 120 → 345。两个箭头都在 ±480 的天线、地线以内，碰不到上下两边的 HUD。
+* 形状：箭头沿指向的方向压扁，高度 150 → 85（约 57%），宽度不变（`HALF_W` 300），线宽和光晕不变。
+* 切到无垂判（朝里的箭头）：还是提前 1 秒（`LEAD_MS`）出现，0.2 秒弹出。到切换的那一刻，两个箭头一起向中心移 36 个参考单位（`IN_SHIFT`，三次方 ease-out，先快后慢），共 0.5 秒（`IN_OUT_MS`）；前 30%（`IN_HOLD`）不透明，之后线性淡出。以前是以每秒 600 单位一直向中间收拢、0.35 秒淡出（`IN_SPEED` 去掉了）。
+* 切到垂判（朝外的箭头）：用新的位置和形状，动画不变（每秒 900 单位向外飞，0.35 秒淡出）。
+
+**去掉连线 tether、绑定多押 link 和漩涡（`veils`）**
+
+* 游戏：
+  * 连线：串的判定（主人、换手迷失、抬手迷失）和画法（淡黄色的线、起点滑动的光点）都去掉了。去掉的有 `Note.tether`、`tetherable`，`GameEngine` 里的 tether 串，`NoteRenderer.drawTethers`。
+  * 绑定多押：一组按最差判定计分、判定文字整组只显示一次、连接条，都去掉了。去掉的有 `Note.link`，`GameEngine` 的 link 组，`GameEvent.JUDGE`、`FLAG_LINK`，`NoteRenderer` 的连接条。这些键现在都各判各的，判定文字各显示各的。
+  * 漩涡：去掉了 `Chart.veils()`、在漩涡里按下的手指无效（`INPUT_VEILED`、`pointerVeiled`）、glitch 触点（`TouchMarks`、`VeilRenderer.drawTouch`），还有漩涡的绘制。HUD 也不再在漩涡里画第二遍（`DeferredBatch.replayKeep`）。
+  * `VeilRenderer` 现在只画水帘，构造改成 `new VeilRenderer(draw)`。8.70 的降分辨率现在只看水帘：屏幕上有 12 个以上水帘时降到 85%。
+  * 水帘 `curtains` 本身不变，形状类 `Veil` 保留，现在只给水帘用。
+  * 今天早上 06:3x 提到的「斜长条」tether 判定，游戏和制谱器的代码里都没找到，所以没有要删的。
+* 旧谱怎么读：
+  * `veils`：整块丢掉，不报错。漩涡本来就不带音符，只是挡手指。所以被它盖住的音符照常显示、照常能打，音符总数和满分都不变。
+  * 音符上的 `tether`、`link`：忽略。这些键变回普通的 drag 和多押。
+  * v5/v6/3.0（`ChartFormatV5`）和 v1–v4（`LegacyChartFormat`）都是这样：用默认分支跳过这几个键，不再写出。
+  * 加载报告里的 `veilsFixed`、`veilsDropped` 现在只统计水帘。
+* 用到这几个键的谱面（谱面文件没改）：
+  * `Charts/Dash from my eyes/Medium.json`：1 块漩涡（圆形，半径 500，第 23.5–31.5 拍）。
+  * `Charts/My Soul/Deep.json`：98 个 `tether`、10 个 `link`。
+  * 制谱器文件夹里的 `android/seed` 和 `dist/stage-3.0` 下面也有这两首的同样两份。
+* 制谱器：
+  * 去掉了漩涡工具（原来的 9 键）和「漩涡」页签（页签编号变成 谱面 0、音符 1、场地 2、水帘 3、事件 4）。
+  * 去掉了 T 键、属性栏的「link」「tether」按钮、音符区里的连线、检查里的「判定区被漩涡盖住」。
+  * 不再存 `veils`、`tether`、`link`。打开旧谱时这些也会丢掉，再存盘就没有了。
+  * 水帘工具（0 键）和水帘页照旧。
+  * `AutoTest`、`NextTest` 里漩涡、tether、link 的检查，改成水帘的检查或者去掉了。
+* 文档：`CHART_FORMAT.md` 去掉了 §5.5、§5.6 和漩涡一节，水帘改成 §6，新加 §9 列出去掉的键。`CHART_FORMAT_v4.md` §6.10、DESIGN §24.56、ARCHITECTURE §22 都标了「已去掉」。DEVELOPER 和 README 也改了。
+* 没删的文件：`gameplay/Veils.java` 现在没有代码在用，可以删。
+* 测试：
+  * 游戏 `:core:compileJava`、`:lwjgl3:compileJava` 编译通过，制谱器编译通过。
+  * 用一个放在临时文件夹的小程序读了三份谱：Dash from my eyes Medium（有漩涡）、My Soul Deep（有 tether、link）、一份手写的 v4 旧谱（三个键都有）。
+    * 都能读，写回去不再有这三个键，再读回来音符数不变。
+    * 自动播放打完全曲，全部共鸣：Medium 735/735，Deep 1479/1479，v4 那份 4/4。
+
+### 8.73 倾斜判定线上的长条跟着线一起斜（2026-12-12，Kelvin）
+
+Kelvin 2026-12-12：「判定线倾斜的时候长条依旧是竖直的，不知道浪花是不是也有这个问题。」
+
+* 原因：8.45 母线倾斜时只让 tap、drag、水雷跟着线斜，hold（水流）整个（头和长条身）留着竖直，记在 8.45 的「还没做」里。
+* 改法：`GameEngine.tiltDeg` 不再把 hold 排除在外。hold 的头和 tap 一样跟线一起斜，长条身沿线的法线方向（垂直于倾斜的线）往外伸，按住时从落点往回缩也是沿这个方向。打击效果出在斜过的键上（`effectPoint` 本来就按键的角度算）。键仍沿轨道竖直落下、落点和判定都不变。
+* 天空长条在地面长条上挖洞（DESIGN §21.7）只在两条都竖直时做：`NoteRenderer.collectSkyRibbons` 算角度时也加上倾斜，斜着的天空长条不挖洞（和转过的长条一样），斜着的地面长条本来就不被挖。
+* 浪花：绑在浪花上的长条没有这个问题，浪花转的时候整个键（头和长条身）一起转（8.14 起）。`tiltDeg` 对浪花上的键照旧是 0。
+* 不倾斜的谱完全不受影响（`tiltDeg` 返回 0，角度和以前一样）。拖尾、轨道水雷照旧不斜。
+
+### 8.74 打击特效出在键判定那一拍实际画出的位置；有长度天线浪花的珍珠密度；预览里有长度浪花的冲刷（2026-12-12，Kelvin）
+
+Kelvin 2026-12-12：「一个按键的打击特效的位置出现在它判定拍时所在的位置而不是始终在轨道上。比如说devouring loop deep 76拍的黄键，有一个74~77拍的事件，那么打击特效就在第76拍的位置」
+
+* 以前：水滴、涟漪等键的打击特效（水花、波纹、判定文字、迷失的叉）固定画在键所在轨道和判定线的交点上（转过的浪花上的键除外）。键自己有位置/横移/旋转事件时，判定那一刻键其实不在线上，特效却出在线上。
+* 现在：`GameplayScreen.consumeEvents` 对键的 HIT 和 LOST 用 `NoteRenderer.effectPoint(…, n.judgement(), …)` 取点，也就是这个键在**它自己的判定拍**被画出的位置：带上它的 positionEvents（离线的距离）、横移、旋转、母线倾斜、绑浪花时浪花的位置和转向。早按、晚按都用判定拍的位置，不用按下那一刻的位置。
+* 例子：Devouring Loop Deep 第 76 拍的涟漪，positionEvents 74~77 拍 1080 → 0，第 76 拍时离判定线 360，打击特效就出在离线 360 的地方。
+* 没有事件的键：判定拍正好在线上，和以前一样。
+* 不变的：水流的头和长条本来就用 `effectPoint`（8.x 起跟着底部走）；浪花（判定线）的冲刷、水雷的效果照旧；键在判定拍不画出（隐藏、轨道宽度为 0）时照旧出在线上。
+* 制谱器预览（`CharterPreview.feedLive`，制谱器文件夹里）照样改了。
+
+**有长度的天线浪花：珍珠按 960 长度那种的间距排**
+
+Kelvin 2026-12-12：「有长度的天键浪花现在太挤了，密度改成960长度的天键浪花的密度」
+
+* 以前：一根天线浪花不管多长都画同样多颗珍珠（`NoteShapes.beadCount`），所以越短越挤、越长越稀。
+* 现在：有长度的（写了 `width`）天线浪花，珍珠颗数 = 长度 ÷ 960 长那种的珍珠间距（四舍五入，至少 1 颗、最多 256 颗），间距处处和 960 长的一样（`NoteRenderer.skyBeadCount`、`SKY_BEAD_REF`）。批次的四边形预算也按这个数算。
+* 不变：没写长度、横贯窗口的浪花；地线浪花的波浪；拖尾里的浪花复制。
+
+**制谱器预览里有长度浪花的打击效果**
+
+* 原因：8.69 只改了游戏（`GameplayScreen.washHit`，冲刷只在浪花自己的长度下面），制谱器预览 `CharterPreview` 还是整个窗口冲刷。
+* 改法：`CharterPreview` 加同样的 `washHit`（有长度、没转的浪花传 x0/x1），和游戏一致。
+
+**制谱器底下的预览（不是实机页时）**
+
+Kelvin 2026-12-12：「底下的预览也修改一下」
+
+* 制谱器平时的预览（不开实机 HUD 时，`CharterPreview.feed`）打中键时只画判定线上的一个小光点（`FieldRenderer.bead`），一直在线上。
+* 现在光点也出在键判定拍实际画出的位置：`CharterPreview.bead` 用 `effectPoint(…, n.judgement(), …)`，`FieldRenderer` 新加 `bead(line, x, dy, now)`，`dy` = 离线的世界 y（`beadY`）。原来的 `bead(line, x, now)` = `dy` 0，游戏里的调用不变。
+* 浪花的冲刷照 8.69 只冲浪花自己那一段（上面已改）；有长度天线浪花的珍珠密度、实机页的打击特效都用游戏同一份 `NoteRenderer`，制谱器重新编译后就跟着变。
+
+**测试**：在云端用 javac 把游戏全部源码、加上制谱器的 `CharterPreview` 编译通过（gdx 1.14.1、gdx-freetype、jackson-core、shapedrawer 2.5.0）。没有实机看。
+
+### 8.75 每条轨道判定线高度只在真的抬起时才改画法（2026-12-12，Kelvin）
+
+* 问题：谱面里任何一条轨道写了 `upper`/`lower` 高度事件，整首歌两条判定线都改走折线画法、没有波纹，哪怕那一拍所有轨道都是 0、或者只写了地线。
+* 原因：`GameEngine.NodeLine.lanes` 用 `Lane.hasLift()` 判断，它不分天线地线、也不看当前拍。
+* 改法：`lanes` 改成看这一拍、这条线上有没有可见轨道抬起至少半个像素（`liftAt(line, beat)`）；都没有就照普通画法画，波纹照常。抬起的那几拍画法不变。
+
+### 8.76 按住时还在动的长条也拉残影（2026-12-12，Kelvin）
+
+Kelvin 2026-12-12 17:57：「长条按住的时候如果移动，也可以画残影，改代码」
+
+* 以前：`TrailPlan.upperExclusive` 把有长度的键（STREAM、浪花上的 STREAM）的残影副本截在它自己的判定拍，所以长条只有在落下来的那一段有残影，按住之后一张也没有。当初这么写是因为判定之后头就钉在判定线上，副本会压在活着的长条上。
+* 现在：有长度的键的上界改成它自己的结束拍，按住期间被事件（位置、旋转、绑的浪花）拖着走的长条，副本就画出它一路走过的地方；完成之后残影照样沿这条路淡出。
+* 不动的长条不受影响：副本和本体重合，渲染器本来就用 `TrailGeometry.sameAs` 把它们去掉。实测一根写了残影、判定后不动的长条，改前改后逐像素一样（71.5 / 72.5 / 74 拍）。
+* 只影响写了 `trails` 的有长度的键；现有谱面里没有一个长条写过 `trails`。
+
+### 8.77 绑在转动浪花上的键，残影跟着浪花转（2026-12-12，Kelvin）
+
+Kelvin 2026-12-12 18:29：「这个残影到底怎么回事？你的十字示意里面就是正确的」
+
+* 问题：键绑在一个转着的浪花上时，键本身跟着浪花转，残影副本却按「浪花没转」的样子画，摆在它的轨道上竖着。Devouring Loop Deep 96 拍两根斜着的长条中间多出一根竖条，就是它们的残影。
+* 原因：`TrailRenderer` 画键的副本时没有像活着的键那样套 `NoteRenderer.seaTurn`。
+* 改法：每个副本按它那一刻浪花的角度转（`seaTurn(e, n, s)`，`s` = 副本的时刻），所以转着的浪花上的键身后是一扇残影，和活着的键一样不做出屏裁剪；判断「副本和本体重合、不画」时也要浪花角度一样（新 `NoteRenderer.seaAngle`）。顺手让副本用活着的键同样的视觉判定点偏移（`keyShift`，天键绑地线浪花时不一样）。
+* 不受影响：不在浪花上、或浪花没转的键，副本画法不变。实测给 36~44 拍 20 个普通键加残影，改前改后逐像素一样（38 / 40 拍）。
+
+### 8.78 判定线节点都没抬起时照普通画法（2026-12-13，Kelvin）
+
+Kelvin 2026-12-13 00:42：「判线斜着跟着长条往上飞，228~232慢慢落回来」（Devouring Loop Deep 224~232，用地线节点让两根长条底下那一段线斜着跟长条飞）
+
+* 问题：谱面只要写了 `lines.lowerNodes` / `upperNodes`，整首歌那条线都走折线画法、没有波纹，哪怕节点只在几拍里有事件、其余时间全是 0。
+* 改法：`GameEngine.NodeLine.update` 算完这一拍的节点后，如果每个节点左右两边都抬不到半个像素，就当直线（`n = 0`），照普通画法画，波纹照常；和 8.75 对每条轨道高度的处理一样。
+* 节点真的抬起的那几拍画法不变；判定位置本来就一样（偏移 0）。
+
+### 8.79 整理代码，版本 0.3.1（2026-12-13，Kelvin）
+
+Kelvin 2026-12-13：「然后就叫制谱器和游戏整理一下代码，准备发布0.3.1版本和3.1的制谱器」。
+
+* 游戏版本 0.3.0 → **0.3.1**：`Params.VERSION`、`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 3 → 4），README、ARCHITECTURE、DEVELOPER 里的版本号同改。谱面文件版本还是 3.0，存档版本不变。制谱器同时升到 3.1（在制谱器那边改）。
+* 只改写法，玩法和画面都不变。除了删掉的部分，编译出来的字节码和整理前一样（每个类用 `javap -c -p` 比过）；制谱器用整理后的游戏代码照样能编译。
+* 删掉没人用的（游戏和制谱器都没用到）：`JudgementLine.offsetAt`（折点已经不编了，§8.71 删 `withNodes` 时留下的）；`NoteShapes.centreShiftX`（只有 `centreShiftY` 在用，DEVELOPER 的类表同改）；`VeilRenderer.scissorBox`；`FieldRenderer.strokeHalf`。
+* 超过 120 字的 5 行注释折了行：`Veil`、`GameEngine`、`GameplayScreen`、`GlitchCapture`、`VeilRenderer` 各一处。
+* 删掉 `gameplay/Veils.java`（§8.72 去掉漩涡以后没有代码在用；Kelvin 2026-12-13：「删吧」）。`Veil` 类本身还在，水帘用它。
+* 没动：§8.71 列出的特意留着的方法照旧留着。

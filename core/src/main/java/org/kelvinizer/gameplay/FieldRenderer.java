@@ -101,6 +101,8 @@ final class FieldRenderer {
     private final int[] ripNext = new int[Line.COUNT];
     private final float[][] beadX = new float[Line.COUNT][MAX_BEADS];
     private final float[][] beadT = new float[Line.COUNT][MAX_BEADS];
+    /** World y of each bead from its line (0: on the line). */
+    private final float[][] beadY = new float[Line.COUNT][MAX_BEADS];
     private final int[] beadNext = new int[Line.COUNT];
     private final float[] winFlashT = new float[Line.COUNT];
     private final boolean[] winFlashMine = new boolean[Line.COUNT];
@@ -223,10 +225,19 @@ final class FieldRenderer {
 
     /** Starts a hit bead at x (Low / Off quality). */
     void bead(Line line, float x, float now) {
+        bead(line, x, 0f, now);
+    }
+
+    /**
+     * Starts a hit bead at x, {@code dy} world units off its line: where a key with its own movement was when judged
+     * (the editor's preview, Kelvin 2026-12-12).
+     */
+    void bead(Line line, float x, float dy, float now) {
         int l = line.ordinal();
         int k = beadNext[l];
         beadNext[l] = (k + 1) % MAX_BEADS;
         beadX[l][k] = x;
+        beadY[l][k] = dy;
         beadT[l][k] = now;
     }
 
@@ -252,23 +263,6 @@ final class FieldRenderer {
         if (t < SWELL_RISE_SEC) return Anim.POW2_OUT.apply(t / SWELL_RISE_SEC);
         float k = 1f - (t - SWELL_RISE_SEC) / (SWELL_SEC - SWELL_RISE_SEC);
         return k * k;
-    }
-
-    /**
-     * @return half the height of the band around {@code line}'s y that its core covers at {@code now} (world units):
-     *         the 2-unit half stroke, a TIDE swell's lift and thickening, the reach of its running ripples and one
-     *         unit of edge; a veil leaves this band as it is, so the line stays crisp above the water
-     *         (CHART_FORMAT_v4 §6.10)
-     */
-    float strokeHalf(Line line, float now) {
-        int l = line.ordinal();
-        float sw = swellEnvelope(l, now);
-        float reach = 0f;
-        for (int k = 0; k < MAX_RIPPLES; k++) {
-            float t = now - ripT[l][k];
-            if (t >= 0f && t < RIPPLE_SEC) reach += Math.abs(ripA[l][k]) * (1f - t / RIPPLE_SEC);
-        }
-        return 2f + (SWELL_LIFT + 0.5f * SWELL_THICKEN) * sw + reach + 1f;
     }
 
     /** Flashes the line segment under a lane: LOST (#FF5C7A @ .40, 200 ms) or mine (@ .45, 220 ms). */
@@ -690,8 +684,8 @@ final class FieldRenderer {
             if (t < 0f || t >= BEAD_SEC) continue;
             float p = Anim.POW2_OUT.apply(t / BEAD_SEC);
             float bx = beadX[li][k];
-            draw.sprite(draw.softDot(), bx, ny(e, line, bx, false), 40f + 240f * p, 40f * (1f - 0.4f * p),
-                nDeg(e, line, bx), c, 0.8f * (1f - t / BEAD_SEC));
+            draw.sprite(draw.softDot(), bx, ny(e, line, bx, false) + beadY[li][k], 40f + 240f * p,
+                40f * (1f - 0.4f * p), nDeg(e, line, bx), c, 0.8f * (1f - t / BEAD_SEC));
         }
     }
 
@@ -865,8 +859,8 @@ final class FieldRenderer {
                 float t = now - beadT[li][k];
                 if (t < 0f || t >= BEAD_SEC) continue;
                 float p = Anim.POW2_OUT.apply(t / BEAD_SEC);
-                draw.sprite(draw.softDot(), tx(beadX[li][k]), y, 40f + 240f * p, 40f * (1f - 0.4f * p), c,
-                    0.8f * (1f - t / BEAD_SEC));
+                draw.sprite(draw.softDot(), tx(beadX[li][k]), y + beadY[li][k], 40f + 240f * p,
+                    40f * (1f - 0.4f * p), c, 0.8f * (1f - t / BEAD_SEC));
             }
             if (tilted) tiltEnd();
         }

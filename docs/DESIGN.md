@@ -3132,6 +3132,8 @@ Asked at 15:03: 「对于tide stream，如果有多个tide stream叠在一起，
 - **Tutorial:** unchanged. Its TIDE STREAMs never overlap on one line, so 「这半屏一直有手指按着就行，可以换手指」 still holds.
 
 ### 24.56 Veils (漩涡 VEIL) and distortion (Kelvin 2026-10-23 15:58–17:01)
+> **Veils removed 2026-12-12** (Kelvin: 「把tether，link和漩涡都去掉」, CHANGES §8.72): charts' `veils` are skipped on load, nothing blocks a finger any more and the glitch mark is gone. Curtains (水帘) keep the shape, stretch and water look below; note distortion is unchanged (strength 1 is still the wobble approved here). The rest of this section is the record of how veils worked.
+
 Asked at 15:58 for 「一个遮挡判定区间的功能」. Shaped over five mock-ups (16:09–16:47): 「光网可以，圆形的那种也保留。颜色稍微深一点，按键经过时distorted。」, 「水幕本身如果时圆形就用圆形，多边形就光网，然后不一定要限制在某些轨道内，这些是自由的。以及能支持类似的移动，旋转和透明度，glitch（不需要残影）」, 「水幕碰到不断连击，但是如果在水幕内按住了，则需要抬起手才能消除无效判定效果」, 「圆形要concentric的圆，一圈一圈的」, 「平常状态下自动有distroted 效果，但整体轮廓可见，判定区间还是那种多边形和圆形」, 「不用清晰标出真正挡住的范围」, 「distortion更多一点」. The glitch mark: 16:47, 16:55 「太大了，缩一倍」「直径跟按键宽度一样」. The distortion parameter: 16:57 「那个水幕加一个distortion参数，这个参数也同步加到所有的按键里面」. Both approved at 17:01.
 
 - **Rule:** a finger whose touch-down lands inside a showing veil judges nothing until it lifts, also after it slides out; the touch itself breaks no combo. Notes keep their timing. Details: ARCHITECTURE §22, CHART_FORMAT_v4 §6.10.

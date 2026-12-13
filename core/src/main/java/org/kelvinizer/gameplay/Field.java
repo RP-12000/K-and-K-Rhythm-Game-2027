@@ -143,8 +143,8 @@ public final class Field {
     }
 
     /**
-     * @return the uniform scale {@code √(kx·ky)} the note glitch and distortion cut their cells with; veils and
-     *         curtains stretch with {@link #kx()} / {@link #ky()} themselves (2026-11-04)
+     * @return the uniform scale {@code √(kx·ky)} the note glitch and distortion cut their cells with; curtains
+     *         stretch with {@link #kx()} / {@link #ky()} themselves (2026-11-04)
      */
     public static float shapeScale() {
         return (float) Math.sqrt(kx * ky);
