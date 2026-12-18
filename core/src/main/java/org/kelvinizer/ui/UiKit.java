@@ -41,6 +41,7 @@ public final class UiKit implements KkServices, Disposable {
     private final OrthographicCamera overlayCamera = new OrthographicCamera();
     private final ExtendViewport overlayViewport = new ExtendViewport(Ui.REF_W, Ui.REF_H, overlayCamera);
     private boolean showFps;
+    private float hitLatencyMs = -1f;
 
     /** Creates every service (GL thread). */
     public UiKit() {
@@ -119,6 +120,11 @@ public final class UiKit implements KkServices, Disposable {
     }
 
     /** True while the FPS readout is on. */
+    /** Sets the hit sound latency shown above the frame rate (ms; negative hides it). */
+    public void setHitLatencyMs(float ms) {
+        hitLatencyMs = ms;
+    }
+
     public boolean showFps() {
         return showFps;
     }
@@ -150,8 +156,16 @@ public final class UiKit implements KkServices, Disposable {
     private void drawFps(SpriteBatch b) {
         float x = Ui.safeRight() - 8f, y = Ui.safeBottom() + 4f;
         float w = fonts.draw(b, Fonts.Role.UI_LABEL, 16f, "FPS", x, y, Align.right, Theme.INK2, 0.8f);
-        fonts.drawDigits(b, Fonts.Role.NUMBER, 20f, Gdx.graphics.getFramesPerSecond(), 1, false, x - w - 10f, y,
+        float wf = fonts.drawDigits(b, Fonts.Role.NUMBER, 20f, Gdx.graphics.getFramesPerSecond(), 1, false,
+            x - w - 10f, y, Align.right, Theme.INK1, null, 0.9f);
+        if (hitLatencyMs < 0f) return;
+        // the hit sound's latency on the platform output, left of the frame rate on the same row (a row above
+        // covered buttons and the song time): 「HIT 38 MS  60 FPS」 (Kelvin 2026-12-18)
+        float hx = x - w - 10f - wf - 24f;
+        float w2 = fonts.draw(b, Fonts.Role.UI_LABEL, 16f, "MS", hx, y, Align.right, Theme.INK2, 0.8f);
+        float w3 = fonts.drawDigits(b, Fonts.Role.NUMBER, 20f, Math.round(hitLatencyMs), 1, false, hx - w2 - 10f, y,
             Align.right, Theme.INK1, null, 0.9f);
+        fonts.draw(b, Fonts.Role.UI_LABEL, 16f, "HIT", hx - w2 - w3 - 20f, y, Align.right, Theme.INK2, 0.8f);
     }
 
     @Override

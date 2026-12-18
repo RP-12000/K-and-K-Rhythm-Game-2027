@@ -162,8 +162,12 @@ final class NoteRenderer {
     /** Texel stroke of {@code chip_stroke2_9p} drawn at corner radius 1 (2 texels of its 12-texel corner). */
     private static final float RIM_STROKE = 2f / 12f;
     private static final float APPROACH_MS = 250f;
-    /** Fade-in time (ms) of a note that appears on screen, counted from its first event. */
-    private static final float FADE_IN_MS = 150f;
+    /**
+     * Fade-in time (ms) of a note that appears on screen, counted from its first event: 150 → 40 (Kelvin 2026-12-17:
+     * 「给的反应时间太少了…按键出现的时候并不是立刻出现的而是经过了一个淡入的过程」), a few frames, so it shows at once
+     * without a hard pop.
+     */
+    private static final float FADE_IN_MS = 40f;
     /** Longest hold tail drawn (world units): more than any visible world height plus the line offset. */
     static final float MAX_TAIL_DRAW = 4000f;
     /** TIDE head and band inset from the window ends. */
@@ -328,6 +332,9 @@ final class NoteRenderer {
     private float seaDeg;
     /** Scratch pivot of {@link #seaPoint}. */
     private final float[] seaPiv = new float[2];
+    /** Scratch of {@link #tideFrame}. */
+    private final float[] tfMid = new float[2];
+    private final float[] tfPiv = new float[2];
     private int crests;
     private int crestPts;
     /** First hole of each glow in {@link #hlx} / {@link #hly} / {@link #hla}. */
@@ -1043,7 +1050,7 @@ final class NoteRenderer {
     }
 
     /**
-     * Fade-in factor over the first 150 ms after the note's first event when its spawn point is on
+     * Fade-in factor over the first {@link #FADE_IN_MS} ms after the note's first event when its spawn point is on
      * screen; 1 for a note that slides in from the screen edge.
      */
     private float fadeIn(int i, float lineY, boolean up) {
@@ -1054,7 +1061,7 @@ final class NoteRenderer {
     /**
      * Fade-in factor (DESIGN §5.4) for a note spawning at raw distance {@code sp} (reference units)
      * from a line at {@code lineY}, {@code sinceMs} after its first event: 1 unless the spawn point is
-     * on screen; else over 150 ms. Time, not travel, so a note that hovers where it appears, or moves
+     * on screen; else over {@link #FADE_IN_MS} ms. Time, not travel, so a note that hovers where it appears, or moves
      * away from its line, still shows.
      */
     static float fadeInFrom(float sp, float sinceMs, float lineY, boolean up) {
@@ -1460,8 +1467,8 @@ final class NoteRenderer {
     /**
      * Paints a DRAG (Kelvin 2026-11-27: 「浅紫色的drag」, the look of the mock-up, 10:33 「按照效果图的样子做」) in its
      * local frame, the box of a DROP: a pill {@link #DRAG_BAR} of the height across the middle, light purple and
-     * paler on its far half, and a small white square diamond {@link #DRAG_DIAMOND} of the height across with a
-     * purple rim. Normal blend; leaves the batch colour changed and the local frame set to {@code rot}.
+     * paler on its far half, and a pearl bubble {@link #DRAG_DIAMOND} of the height across in the middle (a white
+     * sheen and highlight toward the upper left of the screen) with a rim of {@link Theme#DRAG_DEEP}. Normal blend; leaves the batch colour changed and the local frame set to {@code rot}.
      *
      * @param x     leading-edge centre x
      * @param y     leading-edge centre y
@@ -1479,7 +1486,7 @@ final class NoteRenderer {
     /**
      * {@link #paintDrag(float, float, float, float, float, Color, float)} of a DRAG on the sky line ({@code up}) or the
      * ground line: with a texture pack's {@code drag} look it is drawn from the pack's images instead
-     * ({@link #paintSkinned}); the diamond is {@link Theme#DRAG_DIAMOND}.
+     * ({@link #paintSkinned}); the pearl's sheen is {@link Theme#DRAG_DIAMOND}.
      */
     int paintDrag(boolean up, float x, float y, float w, float h, float rot, Color c, float alpha) {
         frame(rot);
@@ -1493,43 +1500,32 @@ final class NoteRenderer {
         dragPale.set(c.r + (1f - c.r) * DRAG_PALE, c.g + (1f - c.g) * DRAG_PALE, c.b + (1f - c.b) * DRAG_PALE, 1f);
         float ph = 0.5f * bh;
         rotChip(x, y, -0.5f * w + 2f, by + bh - ph - 1f, w - 4f, ph, 0.5f * ph, dragPale, 0.9f * alpha);
+        // the pearl bubble in the middle (Kelvin 2026-12-13: 「把drag中间的材质从菱形换成圆形气泡」, look C)
         float hh = 0.5f * h;
-        float d = 0.5f * DRAG_DIAMOND * h;
+        float r = 0.5f * DRAG_DIAMOND * h;
         float rim = Math.max(2f, 0.07f * h);
-        Color rc = Theme.DRAG_DEEP;
-        float rimBits = Color.toFloatBits(rc.r, rc.g, rc.b, alpha);
-        diamond(x, y, hh, d + rim, d + rim, rimBits, rimBits, rimBits);
-        Color dc = Theme.DRAG_DIAMOND;
-        float white = Color.toFloatBits(dc.r, dc.g, dc.b, alpha);
-        diamond(x, y, hh, d, d, white, white, white);
+        Theme.mix(Theme.DRAG_DIAMOND, Theme.DRAG_DEEP, DRAG_PEARL_GOLD, dragPearl);
+        pearl(x - fsin * hh, y + fcos * hh, r + rim, rim / (r + rim), dragPearl, Theme.DRAG_DEEP,
+            Theme.DRAG_DIAMOND, alpha);
         return DRAG_QUADS;
     }
+
+    private final Color dragPearl = new Color();
+    /** How far a DRAG pearl's body is mixed from {@link Theme#DRAG_DIAMOND} toward its rim colour. */
+    static final float DRAG_PEARL_GOLD = 0.45f;
 
     private final Color dragPale = new Color();
     /** Height of a DRAG's pill as a share of the box height (14 of 30 in the mock-up). */
     static final float DRAG_BAR = 0.47f;
-    /** A DRAG's diamond, tip to tip, as a share of the box height (26 of 30). */
+    /** A DRAG's pearl (inside its rim), across, as a share of the box height (26 of 30, the old diamond's size). */
     static final float DRAG_DIAMOND = 0.87f;
     /** How far a DRAG's far half is mixed toward white. */
     static final float DRAG_PALE = 0.62f;
-    /** Quads of one {@link #paintDrag}: two nine-slice pills and two diamonds. */
-    static final int DRAG_QUADS = 20;
+    /** Quads of one {@link #paintDrag}: two nine-slice pills and a four-sprite pearl. */
+    static final int DRAG_QUADS = 22;
     /** A DRAG's glow (additive): how far it reaches beyond the pill, and its α at the pill's edge. */
     static final float DRAG_GLOW_PAD = 26f;
     static final float DRAG_GLOW_A = 0.75f;
-
-    /**
-     * One diamond in the current local frame, centred {@code cy} from the leading edge: half width {@code hw}, half
-     * height {@code hh}; colour {@code near} at the tip facing the line, {@code mid} at the sides, {@code far} at the
-     * far tip (one vertex quad).
-     */
-    private void diamond(float ox, float oy, float cy, float hw, float hh, float near, float mid, float far) {
-        int k = vert(0, ox, oy, 0f, cy - hh, near, coreU, coreV);
-        k = vert(k, ox, oy, -hw, cy, mid, coreU, coreV);
-        k = vert(k, ox, oy, 0f, cy + hh, far, coreU, coreV);
-        vert(k, ox, oy, hw, cy, mid, coreU, coreV);
-        batch.draw(core.getTexture(), verts, 0, 20);
-    }
 
     /** Sets the local frame (rotation in degrees) of the next {@code local*} calls. */
     private void frame(float rot) {
@@ -2618,6 +2614,39 @@ final class NoteRenderer {
         float dy = xy[1] - seaPiv[1];
         xy[0] = seaPiv[0] + c * dx - s / r * dy;
         xy[1] = seaPiv[1] + r * s * dx + c * dy;
+        return true;
+    }
+
+    /**
+     * Where a turned TIDE lies at {@code beat}, for its hit effect along itself ({@link TideWash#slant}; Kelvin
+     * 2026-12-17: 「打击特效应该是斜着的，平行于隐藏的判定线」): out = {x, y of the middle of its bar's centre line as
+     * {@link #tideTurn} draws it, its turn in degrees, half its length (world)}.
+     *
+     * @return false (out unchanged) for an upright TIDE
+     */
+    boolean tideFrame(GameEngine e, Note n, float beat, float[] out) {
+        LaneLayout lay = e.layout();
+        float lb = entry.look(n, beat);
+        float deg = n.angleAt(lb);
+        if (!NoteShapes.turned(deg)) return false;
+        float x0 = tideLeft(lay, n, lb);
+        float x1 = tideRight(lay, n, lb);
+        boolean up = n.isUpper();
+        float y = seaEdge(e, n, beat);
+        boolean span = n.spanned();
+        tidePivot(0f, 0f, y, up, x0, x1, span, tfMid); // the middle of the bar's centre line, upright
+        tidePivot(n.pivotX(), n.pivotY(), y, up, x0, x1, span, tfPiv);
+        float c = MathUtils.cosDeg(deg);
+        float s = MathUtils.sinDeg(deg);
+        float r = Field.ky() / Field.kx();
+        float dx = tfMid[0] - tfPiv[0];
+        float dy = tfMid[1] - tfPiv[1];
+        out[0] = tfPiv[0] + c * dx - s / r * dy;
+        out[1] = tfPiv[1] + r * s * dx + c * dy;
+        out[2] = deg;
+        // a TIDE without a length is drawn as if endless: wash across the window as it crosses it
+        out[3] = span ? 0.5f * (x1 - x0)
+            : 0.5f * (lay.windowRight() - lay.windowLeft()) / Math.max(Math.abs(c), NoteShapes.TIDE_TURN_MIN_COS);
         return true;
     }
 

@@ -90,6 +90,8 @@ public final class HitFx implements Disposable {
     private boolean autoDropped;
     private float probeWarmup = AUTO_DROP_WARMUP_SEC, probeTime;
     private int probeFrames;
+    /** Slow windows in a row (two are needed to drop, so one hitch or a short busy passage does not). */
+    private int probeSlow;
 
     /**
      * Binds the splash to the shared atlas of {@code draw} and loads the LOST mark into its warmed pools. A missing
@@ -137,8 +139,8 @@ public final class HitFx implements Disposable {
 
     /**
      * Callback run once, on the GL thread inside {@link #update}, when High quality drops to Low
-     * because play averaged under {@value #AUTO_DROP_FPS} fps over {@value #AUTO_DROP_WINDOW_SEC}
-     * s. The owner persists it (device {@code particleQuality = LOW},
+     * because play averaged under {@value #AUTO_DROP_FPS} fps in two {@value #AUTO_DROP_WINDOW_SEC}
+     * s windows in a row. The owner persists it (device {@code particleQuality = LOW},
      * {@code particlesAutoDropped = true}); it must not re-layout or switch screens mid-song.
      */
     public void setOnAutoDrop(Runnable callback) {
@@ -321,6 +323,7 @@ public final class HitFx implements Disposable {
         probeWarmup = AUTO_DROP_WARMUP_SEC;
         probeTime = 0f;
         probeFrames = 0;
+        probeSlow = 0;
     }
 
     // ------------------------------------------------------------------ diagnostics
@@ -394,7 +397,11 @@ public final class HitFx implements Disposable {
         float fps = probeFrames / probeTime;
         probeTime = 0f;
         probeFrames = 0;
-        if (fps >= AUTO_DROP_FPS) return;
+        if (fps >= AUTO_DROP_FPS) {
+            probeSlow = 0;
+            return;
+        }
+        if (++probeSlow < 2) return;
         autoDropped = true;
         quality = QUALITY_LOW;
         splash.setLow(true);

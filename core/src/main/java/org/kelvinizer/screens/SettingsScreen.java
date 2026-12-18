@@ -240,6 +240,21 @@ public class SettingsScreen extends ShellScreen {
                 openScreen(game.calibration(), CalibrationScreen.TITLE);
             }
         });
+        // hit sounds on the beat: the chart runs ahead by the hit sound's latency (Kelvin 2026-12-18)
+        p.add(new ToggleRow(game, Lang.of("ALIGN HIT SOUNDS", "打击音对齐音乐"),
+            Lang.of("NOTES ARRIVE EARLY SO HIT SOUNDS LAND ON THE BEAT", "按键提前到线，打击音和音乐一起响"), true,
+            new ToggleRow.Value() {
+                @Override
+                public boolean get() {
+                    return d().hitAlign;
+                }
+
+                @Override
+                public void set(boolean on) {
+                    d().hitAlign = on;
+                    deviceChanged();
+                }
+            }));
         p.add(new ChoiceRow(game, Lang.of("AUDIO PRESET", "音频预设"),
             Lang.of("TAP TO SWITCH THE PRESET", "点击切换预设项目"), true,
             Lang.list("SPEAKER", "扬声器", "WIRED", "有线耳机", "BT", "蓝牙"), new ChoiceRow.Value() {

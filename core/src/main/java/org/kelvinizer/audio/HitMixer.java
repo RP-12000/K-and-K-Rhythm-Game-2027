@@ -59,6 +59,7 @@ public class HitMixer implements HitOutput {
     private long tsNanos;
     private boolean haveTimestamp;
     private float[] acc = new float[0];
+    private volatile float latencyMs = -1f;
 
     // song: the game thread's requests
     private PcmBuffer song;
@@ -85,6 +86,26 @@ public class HitMixer implements HitOutput {
     public HitMixer(int rate) {
         this.rate = rate;
         fadeFrames = Math.max(1L, Math.round(FADE_MS * rate / 1000.0));
+    }
+
+    /**
+     * Output thread: records how long a sound asked for now takes to be heard (ms), from the frames queued ahead of
+     * the device; smoothed. Shown next to the frame rate (Kelvin 2026-12-18).
+     */
+    protected void noteLatency(float ms) {
+        if (!(ms >= 0f) || ms > 2000f) return;
+        float old = latencyMs;
+        latencyMs = old < 0f ? ms : old + (ms - old) * 0.05f;
+    }
+
+    /** @return the measured hit sound latency in ms (see {@link #noteLatency}), or −1 before it is known */
+    public float latencyMs() {
+        return latencyMs;
+    }
+
+    /** @return true once a {@link #setTimestamp timestamp} was given */
+    protected synchronized boolean hasTimestamp() {
+        return haveTimestamp;
     }
 
     /** @return the output sample rate in Hz */
@@ -140,7 +161,7 @@ public class HitMixer implements HitOutput {
     }
 
     /** @return the stream frame heard at {@code nanos}, by the last {@link #setTimestamp timestamp} */
-    long frameAt(long nanos) {
+    protected synchronized long frameAt(long nanos) {
         return tsFrame + Math.round((nanos - tsNanos) * (double) rate / 1e9);
     }
 

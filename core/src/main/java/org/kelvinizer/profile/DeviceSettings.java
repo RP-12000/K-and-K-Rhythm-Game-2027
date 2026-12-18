@@ -66,6 +66,12 @@ public class DeviceSettings {
     public int edgePadding = 0;
     /** Show the FPS counter. */
     public boolean showFps = false;
+    /**
+     * Align hit sounds with the music (Kelvin 2026-12-18): in gameplay the chart runs the measured hit sound
+     * latency ahead of the heard music, so a press on a note's line sounds on its beat (as Phira does by timing
+     * on the music handed to the output). Only where that latency is measured (Android's own output).
+     */
+    public boolean hitAlign = true;
     /** Particles were automatically dropped to Low (announced once). */
     public boolean particlesAutoDropped = false;
     /** Backdrop was automatically dropped to Low (announced once). */

@@ -1382,6 +1382,16 @@ public final class VeilRenderer implements Disposable {
     }
 
     /**
+     * Has every pass go back to {@code f} after a buffer of this class instead of the window (null: the window again),
+     * for a frame drawn into the caller's own buffer, such as the Charter's video export; without it the rest of that
+     * frame went to the window and the export lost all but the curtains (Kelvin 2026-12-13). Not while a scene is
+     * begun ({@link #sceneBegin}), which sets this itself.
+     */
+    public static void drawInto(FrameBuffer f) {
+        drawingInto = f;
+    }
+
+    /**
      * Draws into the frame again after a buffer of this class (the window, or a curtain's scene), viewport as given.
      */
     private static void backToFrame(int x, int y, int w, int h) {

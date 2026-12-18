@@ -231,6 +231,11 @@ public final class GameEngine {
     public static final float LANE_MINE_BOX = 0.80f;
     /** A hold breaks when its pointer stays off the lane/zone longer than this (ms). */
     public static final float HOLD_LEAVE_MS = 100f;
+    /**
+     * A TIDE STREAM breaks only when no finger covers it for longer than this (ms): looser than a lane hold, so a
+     * short lift or hand swap keeps it (Kelvin 2026-12-17: 「潮汐的判定稍微松一点，可以短暂松手而不断」).
+     */
+    public static final float TIDE_STREAM_LEAVE_MS = 200f;
     /** Releasing a hold this close to its end (ms) still completes it. */
     public static final float HOLD_RELEASE_GRACE_MS = Params.HOLD_RELEASE_GRACE_MS;
     /**
@@ -419,6 +424,8 @@ public final class GameEngine {
     private int bestLane;
     private float bestLineDist;
     private Judgement lastJudgement;
+    /** Δt (ms) of {@link #lastJudgement}: judge time − the note's time, negative = early. */
+    private float lastJudgementDt;
     private int lastInputLane = -1;
     private Line lastInputLine;
     private boolean lastInputMine;
@@ -980,10 +987,11 @@ public final class GameEngine {
     private boolean stepHold(int k, int i, boolean on, double t) {
         double end = notes[i].endMs();
         float off = holdOffSince[i];
+        float leave = notes[i].isTideStream() ? TIDE_STREAM_LEAVE_MS : HOLD_LEAVE_MS;
         // Leaving inside the release grace is treated like a release there: it completes.
-        if (!Float.isNaN(off) && off < end - HOLD_RELEASE_GRACE_MS && off + HOLD_LEAVE_MS < end
-            && t > off + HOLD_LEAVE_MS) {
-            breakHold(k, i, off + HOLD_LEAVE_MS);
+        if (!Float.isNaN(off) && off < end - HOLD_RELEASE_GRACE_MS && off + leave < end
+            && t > off + leave) {
+            breakHold(k, i, off + leave);
             return true;
         }
         if (on) {
@@ -1543,6 +1551,7 @@ public final class GameEngine {
         Judgement j = Judgement.ofDelta(Math.abs(d));
         if (j == null) j = Judgement.ECHO; // |dt| ≤ TIER2 by construction; float rounding guard
         lastJudgement = j;
+        lastJudgementDt = d;
         float ly = noteY(n, evBeat, inputLayout, evLowerY, evUpperY);
         if (n.type() == NoteType.UNIVERSAL) {
             lastInputLane = -1;
@@ -2882,6 +2891,11 @@ public final class GameEngine {
     /** @return the grade judged by the last touchDown / keyDown, or null. */
     public Judgement lastInputJudgement() {
         return lastJudgement;
+    }
+
+    /** @return Δt in ms of {@link #lastInputJudgement()} (judge time − the note's time; negative = early). */
+    public float lastInputDtMs() {
+        return lastJudgementDt;
     }
 
     /** @return lane resolved by the last touchDown / keyDown (judged lane incl. neighbour), or −1. */

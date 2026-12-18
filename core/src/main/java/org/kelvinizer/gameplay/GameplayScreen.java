@@ -104,6 +104,10 @@ public class GameplayScreen extends KkScreen<Main> {
     protected boolean autoplay;
     /** Song times (ms, ascending) autoplay sounds a hit at, when the output can time them; else null. */
     private double[] autoHitMs;
+    /** The chart runs this far (ms) ahead of the heard music so hit sounds land on the beat (0: off). */
+    private float hitAlignMs;
+    /** Largest {@link #hitAlignMs} used (ms): a larger measurement is taken as wrong. */
+    private static final float MAX_HIT_ALIGN_MS = 250f;
     /** The next of {@link #autoHitMs} to hand to the output. */
     private int autoHitNext;
     /** Per note: a DRAG caught early whose hit sound is already timed (so its HIT plays none). */
@@ -152,6 +156,8 @@ public class GameplayScreen extends KkScreen<Main> {
     private final float[] basePt = new float[2];
     /** Scratch point of a key on a turned TIDE ({@link NoteRenderer#seaPoint}). */
     private final float[] seaPt = new float[2];
+    /** Scratch of {@link #washUnder}: a turned TIDE's frame ({@link NoteRenderer#tideFrame}). */
+    private final float[] tideFr = new float[4];
     private final Rectangle boxArea = new Rectangle();
     private final Rectangle boxScissor = new Rectangle();
     /** The faint dot where a touch hits no zone: the tutorial's (players' SHOW TOUCHES draws {@link #marks}). */
@@ -582,8 +588,12 @@ public class GameplayScreen extends KkScreen<Main> {
 
     private void applyOffsets() {
         DeviceSettings d = game.profiles() != null ? game.profiles().device() : null;
+        // hit sounds on the beat (Kelvin 2026-12-18): the chart runs the hit sound's latency ahead of the heard
+        // music, so a press on the line sounds with its beat; 0 where it is not measured or switched off
+        float lat = game.audio() != null ? game.audio().hitLatencyMs() : -1f;
+        hitAlignMs = d != null && d.hitAlign && lat > 0f ? Math.min(lat, MAX_HIT_ALIGN_MS) : 0f;
         // no visual offset since 2026-10-18 (Kelvin: it overlapped the audio offset)
-        engine.setOffsets(d != null ? d.audioOffsetMs() : 0f, 0f);
+        engine.setOffsets((d != null ? d.audioOffsetMs() : 0f) - hitAlignMs, 0f);
         engine.clock().setStartLeadMs(d != null ? d.musicStartLatencyMs : 0f);
     }
 
@@ -1036,17 +1046,36 @@ public class GameplayScreen extends KkScreen<Main> {
      * the window.
      */
     private void washHit(Line line, GameEvent ev, float now) {
-        float x0 = Float.NaN, x1 = Float.NaN;
-        if (ev.note >= 0) {
-            Note n = chart.notes()[ev.note];
-            float lb = engine.visualBeat();
-            if (n.spanned() && !NoteShapes.turned(n.angleAt(lb))) {
-                LaneLayout lay = engine.layout();
-                x0 = NoteRenderer.tideLeft(lay, n, lb);
-                x1 = NoteRenderer.tideRight(lay, n, lb);
-            }
+        boolean res = ev.judgement == Judgement.RESONANCE;
+        if (ev.note < 0) {
+            tideWash.hit(line, res, now);
+            return;
         }
-        tideWash.hit(line, ev.judgement == Judgement.RESONANCE, now, x0, x1);
+        // the event names its group's first TIDE: every TIDE of the group washes under itself (Kelvin 2026-12-13)
+        Note n = chart.notes()[ev.note];
+        Note[] group = line != null ? chart.universals(line) : null;
+        int from = n.groupStart(), to = from + n.groupSize();
+        if (group == null || from < 0 || to > group.length) {
+            washUnder(line, n, res, now);
+            return;
+        }
+        for (int i = from; i < to; i++) washUnder(line, group[i], res, now);
+    }
+
+    /** One TIDE's part of the tide wash: under its length, or the whole window. */
+    private void washUnder(Line line, Note n, boolean res, float now) {
+        float x0 = Float.NaN, x1 = Float.NaN;
+        float lb = engine.visualBeat();
+        if (notes.tideFrame(engine, n, lb, tideFr)) { // a turned TIDE washes along itself (Kelvin 2026-12-17)
+            tideWash.slant(line, res, now, tideFr[0], tideFr[1], tideFr[2], tideFr[3]);
+            return;
+        }
+        if (n.spanned()) {
+            LaneLayout lay = engine.layout();
+            x0 = NoteRenderer.tideLeft(lay, n, lb);
+            x1 = NoteRenderer.tideRight(lay, n, lb);
+        }
+        tideWash.hit(line, res, now, x0, x1);
     }
 
     private void hitFeedback(Line line, float ly, float x, boolean universal, boolean high) {
@@ -1158,6 +1187,24 @@ public class GameplayScreen extends KkScreen<Main> {
         return t;
     }
 
+    /**
+     * When the hit sound of the press at {@code ns} that judged a note should be heard: at once, early or late, so
+     * an early press sounds early (Kelvin 2026-12-18 「我如果提早打，打击音效并没有提早出现」; an early press waited
+     * for its note's time from 8.92 until 8.94). With {@link #hitAlignMs} the chart runs ahead by the output's latency,
+     * so "at once" is heard with the music where the press was.
+     */
+    private long hitNanos(long ns) {
+        return ns;
+    }
+
+    /**
+     * How much later than the chart's own time a hit sound is to be heard: the chart runs {@link #hitAlignMs} ahead
+     * of the heard music, so a sound timed on chart time is pushed back by it to land with the music's beat.
+     */
+    private long alignNanos() {
+        return (long) (hitAlignMs * 1e6);
+    }
+
     @Override
     protected boolean onTouchDown(float x, float y, int pointer, int button) {
         long ns = eventNanos();
@@ -1170,7 +1217,7 @@ public class GameplayScreen extends KkScreen<Main> {
         marks.down(pointer, x, y);
         if (r == GameEngine.INPUT_JUDGED) {
             // a press that judged a DRAG alone (no grade of its own) leaves the sound to the DRAG's HIT
-            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement(), ns);
+            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement(), hitNanos(ns));
             if (settings.haptics == Settings.HAPTICS_ALL) Haptics.light();
         } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
             game.audio().playHit(null);
@@ -1250,9 +1297,10 @@ public class GameplayScreen extends KkScreen<Main> {
             startCountdown();
             return true;
         }
-        int r = engine.keyDown(keycode, eventNanos());
+        long ns = eventNanos();
+        int r = engine.keyDown(keycode, ns);
         if (r == GameEngine.INPUT_JUDGED) {
-            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement());
+            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement(), hitNanos(ns));
         } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
             game.audio().playHit(null);
         }
@@ -1338,7 +1386,8 @@ public class GameplayScreen extends KkScreen<Main> {
         long now = clock.nanoTime();
         double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
         while (autoHitNext < autoHitMs.length && autoHitMs[autoHitNext] <= t + AUTO_HIT_AHEAD_MS) {
-            game.audio().playHit(Judgement.RESONANCE, now + (long) ((autoHitMs[autoHitNext++] - t) * 1e6));
+            game.audio().playHit(Judgement.RESONANCE,
+                now + alignNanos() + (long) ((autoHitMs[autoHitNext++] - t) * 1e6));
         }
     }
 
@@ -1351,7 +1400,7 @@ public class GameplayScreen extends KkScreen<Main> {
         SongClock clock = engine.clock();
         long now = clock.nanoTime();
         double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
-        game.audio().playHit(Judgement.RESONANCE, ms <= t ? now : now + (long) ((ms - t) * 1e6));
+        game.audio().playHit(Judgement.RESONANCE, now + alignNanos() + (ms <= t ? 0L : (long) ((ms - t) * 1e6)));
     }
 
     /**

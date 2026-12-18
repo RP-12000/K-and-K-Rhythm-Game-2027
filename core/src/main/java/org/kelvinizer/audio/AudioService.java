@@ -395,6 +395,11 @@ public final class AudioService implements Disposable {
         play(s, id, atNanos);
     }
 
+    /** @return how long a hit sound takes to be heard on the platform output (ms), or −1 (none, or not measured) */
+    public float hitLatencyMs() {
+        return hitOut instanceof HitMixer ? ((HitMixer) hitOut).latencyMs() : -1f;
+    }
+
     /** Drops timed hit sounds that have not started (the run paused). */
     public void cancelTimedHits() {
         if (hitOut != null) hitOut.cancelPending();

@@ -85,10 +85,10 @@ final class TideWash {
     /** Fade-in of the band and water at the line (not in the design; keeps the band from popping on). */
     static final float BAND_IN_SEC = 0.04f;
     /** Band profile exp(−(d/σ)²) (world units). */
-    static final float BAND_SIGMA = 30f;
+    static final float BAND_SIGMA = 42f; // 30 → 42, 2026-12-17 「浪花的打击特效再明显一点，现在太淡了」
     static final float DISSOLVE_WIDEN = 2.2f;
-    static final float BAND_A = 0.30f;
-    static final float WATER_A = 0.15f;
+    static final float BAND_A = 0.50f; // 0.30 → 0.60 (2026-12-17) → 0.50 (2026-12-18 「光带亮度调到0.5」)
+    static final float WATER_A = 0.30f; // 0.15 → 0.30 (2026-12-17)
     /** Water α at the line, as a share of {@link #WATER_A} (1 at the band). */
     static final float WATER_LINE_K = 0.35f;
     /** Soft top edge of the lifted water (world units). */
@@ -99,9 +99,9 @@ final class TideWash {
     /** Half height of the soft step between the veil's hit half and far half (world units). */
     static final float VEIL_STEP = 40f;
     /** Reach of a RESONANCE hit (fraction of the gap between the lines). */
-    static final float REACH_RESONANCE = 0.45f;
+    static final float REACH_RESONANCE = 0.55f; // 0.45 → 0.55 (2026-12-17)
     /** Reach of an ECHO hit. */
-    static final float REACH_ECHO = 0.30f;
+    static final float REACH_ECHO = 0.36f; // 0.30 → 0.36 (2026-12-17)
     /**
      * α factor of an ECHO rise/recede and its line swell: the approved mock-up draws ECHO "lower and
      * fainter" (its caption: 浮得低一些、淡一些); measured on {@code v4_tide_drop.mp4}, its ECHO
@@ -176,9 +176,29 @@ final class TideWash {
     private final float[] effReach = new float[Line.COUNT];
     private final boolean[] effVeil = new boolean[Line.COUNT];
     private final boolean[] effEcho = new boolean[Line.COUNT];
-    /** Window x the hit spans: a TIDE with a length washes only under itself; NaN = the whole window. */
-    private final float[] effX0 = new float[Line.COUNT];
-    private final float[] effX1 = new float[Line.COUNT];
+    /** How many separate parts of the window one line's hit can wash (TIDEs of one beat with gaps between). */
+    static final int MAX_PARTS = 8;
+    /**
+     * Window x of each part the hit spans ({@link #effParts} of them): a TIDE with a length washes only under itself;
+     * no part = the whole window.
+     */
+    private final float[][] effX0 = new float[Line.COUNT][MAX_PARTS];
+    private final float[][] effX1 = new float[Line.COUNT][MAX_PARTS];
+    private final int[] effParts = new int[Line.COUNT];
+    /** Most turned TIDEs washing along themselves at once ({@link #slant}). */
+    static final int MAX_SLANTS = 8;
+    // slanted hits (struct of arrays): start time, middle of the TIDE's line, its turn, half its length
+    private final float[] slT = new float[MAX_SLANTS];
+    private final float[] slX = new float[MAX_SLANTS];
+    private final float[] slY = new float[MAX_SLANTS];
+    private final float[] slDeg = new float[MAX_SLANTS];
+    private final float[] slHalf = new float[MAX_SLANTS];
+    private final float[] slReach = new float[MAX_SLANTS];
+    private final boolean[] slEcho = new boolean[MAX_SLANTS];
+    private final int[] slLine = new int[MAX_SLANTS];
+    /** While a slanted hit is drawn, {@link #quad} turns its local (along, away) frame onto the TIDE. */
+    private boolean turn;
+    private float turnX, turnY, turnC, turnS, turnR = 1f;
     // tide level and drain per line
     private final float[] level = new float[Line.COUNT];
     private final float[] drainT = new float[Line.COUNT];
@@ -240,14 +260,14 @@ final class TideWash {
             effReach[l] = 0f;
             effVeil[l] = false;
             effEcho[l] = false;
-            effX0[l] = Float.NaN;
-            effX1[l] = Float.NaN;
+            effParts[l] = 0;
             level[l] = 0f;
             drainT[l] = -100f;
             drainH[l] = 0f;
             drainA[l] = 0f;
         }
         for (int s = 0; s < MAX_EMITTERS; s++) emActive[s] = false;
+        for (int k = 0; k < MAX_SLANTS; k++) slT[k] = -100f;
     }
 
     /**
@@ -290,7 +310,8 @@ final class TideWash {
     /**
      * {@link #hit(Line, boolean, float)} under window x {@code x0}..{@code x1} only: a TIDE with a length washes the
      * part it spans (Kelvin 2026-12-11: 「没有一整个屏幕长的浪花，被击打时打击特效宽度只占它所在长度的那一部分」); NaN = the
-     * whole window. Two hits of a line in one frame wash both parts.
+     * whole window. Two hits of a line in one frame wash both parts, each under its own TIDE (Kelvin 2026-12-13:
+     * the left one of two TIDEs on one beat lost its wash).
      */
     void hit(Line line, boolean resonance, float now, float x0, float x1) {
         if (start(line, resonance ? REACH_RESONANCE : REACH_ECHO, true, !resonance, now, x0, x1)
@@ -300,6 +321,42 @@ final class TideWash {
                 field.swell(line, colour(line, !resonance), (reduce ? 0.5f : 1f) * (resonance ? 1f : ECHO_K), now);
             }
         }
+    }
+
+    /**
+     * A turned TIDE judged on {@code line}: the rise, dissolve and recede of {@link #hit} along the TIDE itself,
+     * parallel to it, instead of along the line (Kelvin 2026-12-17: 「这些浪花是斜着撞向一个透明的判定线的，所以此时的打击特效应该是
+     * 斜着的，平行于隐藏的判定线」). No veil and no line swell: neither lies along a turned TIDE.
+     *
+     * @param x    world x of the middle of the TIDE's line as drawn
+     * @param y    world y of it
+     * @param deg  the TIDE's turn (degrees, as {@link NoteRenderer#tideTurn})
+     * @param half half the TIDE's length (world) along itself
+     */
+    void slant(Line line, boolean resonance, float now, float x, float y, float deg, float half) {
+        if (line == null || !(half > 4f)) return;
+        triggers++;
+        float reach = resonance ? REACH_RESONANCE : REACH_ECHO;
+        int slot = 0;
+        for (int k = 0; k < MAX_SLANTS; k++) {
+            if (slT[k] == now && slLine[k] == line.ordinal() && Math.abs(slX[k] - x) < 1f && Math.abs(slY[k] - y) < 1f
+                && slDeg[k] == deg) { // the same TIDE twice in one frame: one wash, the larger reach
+                if (reach > slReach[k]) {
+                    slReach[k] = reach;
+                    slEcho[k] = !resonance;
+                }
+                return;
+            }
+            if (slT[k] < slT[slot]) slot = k; // a free slot (−100) or the oldest
+        }
+        slT[slot] = now;
+        slX[slot] = x;
+        slY[slot] = y;
+        slDeg[slot] = deg;
+        slHalf[slot] = half;
+        slReach[slot] = reach;
+        slEcho[slot] = !resonance;
+        slLine[slot] = line.ordinal();
     }
 
     /** A TIDE STREAM of {@code line} completed: one rise/recede at 30 % in its head's colour, no veil. */
@@ -318,13 +375,8 @@ final class TideWash {
         triggers++;
         if (effT[l] == t) { // one effect per line per frame: keep the larger reach, over both parts
             effVeil[l] |= veil;
-            if (Float.isNaN(x0) || Float.isNaN(effX0[l])) {
-                effX0[l] = Float.NaN;
-                effX1[l] = Float.NaN;
-            } else {
-                effX0[l] = Math.min(effX0[l], x0);
-                effX1[l] = Math.max(effX1[l], x1);
-            }
+            if (Float.isNaN(x0) || effParts[l] == 0) effParts[l] = 0;
+            else addPart(l, x0, x1);
             if (reach <= effReach[l]) return false;
             effReach[l] = reach;
             effEcho[l] = echo;
@@ -334,9 +386,25 @@ final class TideWash {
         effReach[l] = reach;
         effVeil[l] = veil;
         effEcho[l] = echo;
-        effX0[l] = x0;
-        effX1[l] = x1;
+        effParts[l] = 0;
+        if (!Float.isNaN(x0)) addPart(l, x0, x1);
         return true;
+    }
+
+    /** Adds x0..x1 to line l's hit: into a part it overlaps, else as a new part (the last widens when full). */
+    private void addPart(int l, float x0, float x1) {
+        float[] a = effX0[l], b = effX1[l];
+        int k = 0;
+        while (k < effParts[l] && (x0 > b[k] || x1 < a[k])) k++;
+        if (k == MAX_PARTS) k--;
+        if (k < effParts[l]) {
+            a[k] = Math.min(a[k], x0);
+            b[k] = Math.max(b[k], x1);
+        } else {
+            a[k] = x0;
+            b[k] = x1;
+            effParts[l]++;
+        }
     }
 
     /** A TIDE STREAM of {@code line} broke: its level drains back to the line over 150 ms. */
@@ -446,6 +514,9 @@ final class TideWash {
         for (int l = 0; l < Line.COUNT; l++) {
             if (effActive(l) || level[l] > 0f || drainActive(l)) return false;
         }
+        for (int k = 0; k < MAX_SLANTS; k++) {
+            if (slantActive(k)) return false;
+        }
         for (int s = 0; s < MAX_EMITTERS; s++) {
             if (emActive[s]) return false;
         }
@@ -454,6 +525,11 @@ final class TideWash {
 
     private boolean effActive(int l) {
         float t = now - effT[l];
+        return t >= 0f && t < END_SEC;
+    }
+
+    private boolean slantActive(int k) {
+        float t = now - slT[k];
         return t >= 0f && t < END_SEC;
     }
 
@@ -476,6 +552,9 @@ final class TideWash {
         }
         for (int s = 0; s < MAX_EMITTERS; s++) {
             if (emActive[s] && !duplicate(s)) n += BAND_QUADS * (int) Math.max(0L, bandLast(s) - bandFirst(s) + 1);
+        }
+        for (int k = 0; k < MAX_SLANTS; k++) {
+            if (slantActive(k)) n += WATER_QUADS + BAND_QUADS;
         }
         return n;
     }
@@ -571,7 +650,7 @@ final class TideWash {
                 if (emActive[s] && emLine[s] == l && !duplicate(s)) streamBands(s, ly, dir, gap, am, lh, la);
             }
             // the hit: lifted water, then the band, under the TIDE's own length when it has one
-            if (!effActive(l) || !hitColumns(l, x0, x1)) continue;
+            if (!effActive(l)) continue;
             float t = now - effT[l];
             float reach = reduce ? Math.min(effReach[l], REACH_REDUCED) : effReach[l];
             float peak = reach * gap;
@@ -588,21 +667,26 @@ final class TideWash {
                 wa = WATER_A * (1f - p);
             }
             float ek = effEcho[l] ? ECHO_K : 1f;
-            hitWater(ly, dir, top, wa * am * ek, c);
-            if (t < DISSOLVE_TO_SEC) {
-                float centre = peak * Anim.POW2_OUT.apply(Math.min(1f, t / RISE_SEC));
-                float sigma = BAND_SIGMA;
-                float a = BAND_A * in;
-                if (t > DISSOLVE_FROM_SEC) {
-                    float p = (t - DISSOLVE_FROM_SEC) / (DISSOLVE_TO_SEC - DISSOLVE_FROM_SEC);
-                    if (widen) sigma *= 1f + (DISSOLVE_WIDEN - 1f) * p;
-                    a *= 1f - p;
-                }
+            float centre = peak * Anim.POW2_OUT.apply(Math.min(1f, t / RISE_SEC));
+            float sigma = BAND_SIGMA;
+            float a = BAND_A * in;
+            if (t > DISSOLVE_FROM_SEC && t < DISSOLVE_TO_SEC) {
+                float p = (t - DISSOLVE_FROM_SEC) / (DISSOLVE_TO_SEC - DISSOLVE_FROM_SEC);
+                if (widen) sigma *= 1f + (DISSOLVE_WIDEN - 1f) * p;
+                a *= 1f - p;
+            }
+            for (int k = 0, parts = Math.max(1, effParts[l]); k < parts; k++) {
+                if (!hitColumns(l, k, x0, x1)) continue;
+                hitWater(ly, dir, top, wa * am * ek, c);
                 // over the lifted water: see over()
-                band(ly + dir * centre, sigma, over(a * am * ek, waterAt(centre, top, wa * am * ek)), c);
+                if (t < DISSOLVE_TO_SEC) {
+                    band(ly + dir * centre, sigma, over(a * am * ek, waterAt(centre, top, wa * am * ek)), c);
+                }
             }
             columns(x0, x1);
         }
+        drawSlants(e, am, widen);
+        columns(x0, x1);
         if (reduce) return;
         // veils last, so a veil also dims the other line's band beneath it
         for (int l = 0; l < Line.COUNT; l++) {
@@ -610,9 +694,56 @@ final class TideWash {
             if (v <= 0.002f) continue;
             Line line = Line.of(l);
             boolean hitVeil = effActive(l) && effVeil[l] && !drainActive(l);
-            if (hitVeil && !hitColumns(l, x0, x1)) continue;
-            veil(e.lineY(line), line == Line.UPPER ? -1f : 1f, gap(e, line), v);
+            for (int k = 0, parts = hitVeil ? Math.max(1, effParts[l]) : 1; k < parts; k++) {
+                if (hitVeil && !hitColumns(l, k, x0, x1)) continue;
+                veil(e.lineY(line), line == Line.UPPER ? -1f : 1f, gap(e, line), v);
+            }
             columns(x0, x1);
+        }
+    }
+
+    /**
+     * The slanted hits ({@link #slant}): the same lifted water and band as a line's hit, in the TIDE's own frame
+     * (along it, away from it on the side its line's hit rises to), over its length.
+     */
+    private void drawSlants(GameEngine e, float am, boolean widen) {
+        for (int k = 0; k < MAX_SLANTS; k++) {
+            if (!slantActive(k) || !columns(-slHalf[k], slHalf[k])) continue;
+            Line line = Line.of(slLine[k]);
+            float t = now - slT[k];
+            float reach = reduce ? Math.min(slReach[k], REACH_REDUCED) : slReach[k];
+            float peak = reach * gap(e, line);
+            float dir = line == Line.UPPER ? -1f : 1f;
+            Color c = drawColour(line, slEcho[k]);
+            float in = Math.min(1f, t / BAND_IN_SEC);
+            float top;
+            float wa;
+            if (t < RECEDE_FROM_SEC) {
+                top = peak * Anim.POW2_OUT.apply(t / RISE_SEC);
+                wa = WATER_A * in;
+            } else {
+                float p = (t - RECEDE_FROM_SEC) / (END_SEC - RECEDE_FROM_SEC);
+                top = peak * (1f - Anim.POW2_IN.apply(p));
+                wa = WATER_A * (1f - p);
+            }
+            float ek = slEcho[k] ? ECHO_K : 1f;
+            float centre = peak * Anim.POW2_OUT.apply(Math.min(1f, t / RISE_SEC));
+            float sigma = BAND_SIGMA;
+            float a = BAND_A * in;
+            if (t > DISSOLVE_FROM_SEC && t < DISSOLVE_TO_SEC) {
+                float p = (t - DISSOLVE_FROM_SEC) / (DISSOLVE_TO_SEC - DISSOLVE_FROM_SEC);
+                if (widen) sigma *= 1f + (DISSOLVE_WIDEN - 1f) * p;
+                a *= 1f - p;
+            }
+            turn = true;
+            turnX = slX[k];
+            turnY = slY[k];
+            turnC = MathUtils.cosDeg(slDeg[k]);
+            turnS = MathUtils.sinDeg(slDeg[k]);
+            turnR = Field.ky() / Field.kx(); // through the field's stretch, as NoteRenderer.tideTurn
+            hitWater(0f, dir, top, wa * am * ek, c);
+            if (t < DISSOLVE_TO_SEC) band(dir * centre, sigma, over(a * am * ek, waterAt(centre, top, wa * am * ek)), c);
+            turn = false;
         }
     }
 
@@ -628,10 +759,13 @@ final class TideWash {
         return true;
     }
 
-    /** Sets the columns for line l's hit: its part of the window {@code x0}..{@code x1}; false when nothing shows. */
-    private boolean hitColumns(int l, float x0, float x1) {
-        if (Float.isNaN(effX0[l])) return true;
-        return columns(Math.max(x0, effX0[l]), Math.min(x1, effX1[l]));
+    /**
+     * Sets the columns for part k of line l's hit: its part of the window {@code x0}..{@code x1} (the whole window
+     * when the hit has no parts); false when nothing shows.
+     */
+    private boolean hitColumns(int l, int k, float x0, float x1) {
+        if (effParts[l] == 0) return columns(x0, x1);
+        return columns(Math.max(x0, effX0[l][k]), Math.min(x1, effX1[l][k]));
     }
 
     /** Veil α of line {@code l} now: the hit's (not a completion's) and a drain's, the larger. */
@@ -761,6 +895,13 @@ final class TideWash {
     private void quad(float x1, float y1, float c1, float x2, float y2, float c2, float x3, float y3, float c3,
                       float x4, float y4, float c4, float u, float vNear, float vFar) {
         float[] v = q;
+        if (turn) { // a slanted hit: local (along, away) onto the TIDE, S·R·S⁻¹ as NoteRenderer.tideTurn
+            float a;
+            a = x1; x1 = turnX + turnC * a - turnS / turnR * y1; y1 = turnY + turnR * turnS * a + turnC * y1;
+            a = x2; x2 = turnX + turnC * a - turnS / turnR * y2; y2 = turnY + turnR * turnS * a + turnC * y2;
+            a = x3; x3 = turnX + turnC * a - turnS / turnR * y3; y3 = turnY + turnR * turnS * a + turnC * y3;
+            a = x4; x4 = turnX + turnC * a - turnS / turnR * y4; y4 = turnY + turnR * turnS * a + turnC * y4;
+        }
         v[0] = x1; v[1] = y1; v[2] = c1; v[3] = u; v[4] = vNear;
         v[5] = x2; v[6] = y2; v[7] = c2; v[8] = u; v[9] = vFar;
         v[10] = x3; v[11] = y3; v[12] = c3; v[13] = u; v[14] = vFar;

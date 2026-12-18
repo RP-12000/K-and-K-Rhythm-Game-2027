@@ -14,12 +14,13 @@ import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.viewport.Viewport;
 
 /**
- * 所有画面共用的程序海水背景：着色器画出海水渐变、光柱和焦散，
- * 再叠上气泡、海雪、发光微粒、声呐波纹和偶尔的故障横条，颜色随深度变化。
+ * 所有画面共用的程序海水背景：着色器画出海水渐变、光柱和柔和光斑（2026-12-17 起代替焦散细纹），
+ * 再叠上气泡、海雪、发光微粒、菜单里的虚化光点、声呐波纹和偶尔的故障横条，颜色随深度变化。
  * 由 Main 持有，切换画面时海水连续不断；帧太慢时自动降到不用着色器的低画质（LOW）。
  *
  * <p>The shared procedural ocean background (DESIGN §2): one fragment-shader pass (no FBO) with
- * an optional CAUSTICS variant, a LOW path without shaders, an optional image hook and jacket
+ * an optional CAUSTICS variant (soft breathing light dapples since 2026-12-17, no longer filaments), menu bokeh,
+ * a LOW path without shaders, an optional image hook and jacket
  * wash, pooled particulates (bubbles / marine snow / L6 pixels on three parallax planes),
  * bio-motes, the {@link SonarField}, and ambient tear bars. Owned by Main and shared by every
  * screen so the water is continuous across screens.
@@ -56,6 +57,34 @@ public final class Backdrop implements Disposable {
     private static final float CAUSTIC_MAX_DEPTH = 300f;
     /** Shaft noise x per world unit and the resting slant per unit of (1 − v) (DESIGN §2.4). */
     private static final float SHAFT_SCALE = 0.0011f, SHAFT_SLANT = 0.35f;
+    /**
+     * Menu bokeh (Kelvin 2026-12-17, option B 「柔光斑 + 光点景深」): soft out-of-focus dots in the sky-key cyan and
+     * ground-key blue on three planes (far, mid, near): count, diameter, peak alpha, drift speed (units / s) and
+     * parallax per plane.
+     */
+    private static final int MAX_BOKEH = 44;
+    private static final int[] BOKEH_FROM = {0, 24, 36};
+    private static final float[] BOKEH_SIZE = {14f, 34f, 76f};
+    private static final float[] BOKEH_A = {0.30f, 0.17f, 0.085f};
+    private static final float[] BOKEH_SPEED = {6f, 12f, 22f};
+    /** A glint streaks across the menu once every this many seconds, for {@link #GLINT_SEC}. */
+    private static final float GLINT_PERIOD = 7.5f, GLINT_SEC = 0.9f;
+    /**
+     * Menu style (Kelvin 2026-12-18 「背景试一下方案C」): true = option C, long soft current ribbons flowing left to
+     * right (no dapples, bokeh or glint); false = option B (2026-12-17), dapples + bokeh + glint.
+     */
+    private static final boolean CURRENTS = true;
+    /** Current ribbons: height (share of the view from the top), alpha, wave rate, phase; width in 480-wide units. */
+    private static final float[] CUR_Y = {0.22f, 0.37f, 0.52f, 0.67f, 0.82f};
+    private static final float[] CUR_A = {0.05f, 0.08f, 0.05f, 0.08f, 0.05f};
+    private static final float[] CUR_W = {18f, 28f, 38f, 18f, 28f};
+    /** The three passes of a ribbon (wide haze, body, bright core): width and alpha factors. */
+    private static final float[] CUR_PASS_W = {2.2f, 1.3f, 0.45f}, CUR_PASS_A = {0.35f, 0.6f, 1f};
+    /** Points along a ribbon (one quad between neighbours). */
+    private static final int CUR_POINTS = 97;
+    private final float[] curX = new float[CUR_POINTS], curY = new float[CUR_POINTS];
+    private final float[] curNx = new float[CUR_POINTS], curNy = new float[CUR_POINTS];
+    private final float[] curQuad = new float[20];
 
     private final Draw draw;
     private final SonarField sonar;
@@ -115,6 +144,10 @@ public final class Backdrop implements Disposable {
     private final float[] mVy = new float[MAX_MOTES], mFade = new float[MAX_MOTES], mPulse = new float[MAX_MOTES];
     private float moteDim = 1f;
 
+    // bokeh ------------------------------------------------------------------------------------
+    private final float[] bX = new float[MAX_BOKEH], bY = new float[MAX_BOKEH], bPhase = new float[MAX_BOKEH];
+    private final float[] bScale = new float[MAX_BOKEH], bFade = new float[MAX_BOKEH];
+
     // tear bars --------------------------------------------------------------------------------
     private float nextTear = 3f, tearStart = -10f, tearDur;
     private int tearSeed;
@@ -144,6 +177,7 @@ public final class Backdrop implements Disposable {
         compileShaders();
         seedParticles();
         seedMotes();
+        seedBokeh();
         DepthPalette.params(0f, params);
     }
 
@@ -391,6 +425,7 @@ public final class Backdrop implements Disposable {
         virtY += virtVy * delta;
         updateParticles(delta);
         updateMotes(delta);
+        updateBokeh(delta);
         updateTears();
     }
 
@@ -457,6 +492,23 @@ public final class Backdrop implements Disposable {
         }
     }
 
+    private static int bokehPlane(int i) {
+        return i >= BOKEH_FROM[2] ? 2 : (i >= BOKEH_FROM[1] ? 1 : 0);
+    }
+
+    private void updateBokeh(float dt) {
+        boolean on = mode == Mode.MENU;
+        boolean half = detail() == Detail.LOW;
+        float m = reduceMotion ? 0f : motion();
+        float bw = boxW(), bh = boxH();
+        for (int i = 0; i < MAX_BOKEH; i++) {
+            bFade[i] = Anim.damp(bFade[i], on && (!half || i % 4 < 2) ? 1f : 0f, 0.6f, dt);
+            float v = BOKEH_SPEED[bokehPlane(i)] * m * dt;
+            bX[i] = wrap(bX[i] + v / bw, 1f);
+            bY[i] = wrap(bY[i] + 0.6f * v / bh, 1f);
+        }
+    }
+
     private void scatterAll() {
         float cx = vx0 + vw * 0.5f, cy = vy0 + vh * 0.5f;
         for (int i = 0; i < MAX_MOTES; i++) {
@@ -509,7 +561,9 @@ public final class Backdrop implements Disposable {
             resetProbe();
         }
         update(delta);
-        runProbe();
+        // only where HIGH is actually drawn: play draws the plain field, and its loading and heavy charts must not
+        // lower the menu background (Kelvin 2026-12-18: it stayed LOW on every phone, Pixel 7 included)
+        if (mode != Mode.GAMEPLAY) runProbe();
 
         boolean began = false;
         if (!batch.isDrawing()) {
@@ -540,6 +594,8 @@ public final class Backdrop implements Disposable {
         if (!play) {
             drawParticles(batch);
             drawMotes(batch);
+            if (CURRENTS) drawCurrents(batch);
+            else drawBokeh(batch);
         }
         sonar.draw(batch);
         if (!play) drawTears(batch);
@@ -556,7 +612,8 @@ public final class Backdrop implements Disposable {
     }
 
     private void drawShader(Batch batch) {
-        boolean caustics = causticsAllowed && mode == Mode.MENU && depth < CAUSTIC_MAX_DEPTH && params.caustic > 0.001f;
+        boolean caustics = !CURRENTS && causticsAllowed && mode == Mode.MENU && depth < CAUSTIC_MAX_DEPTH
+            && params.caustic > 0.001f;
         boolean img = image != null && imageAlpha > 0.001f;
         boolean wsh = wash != null && washAlpha > 0.001f;
         folded = imageShaderOk && (img || wsh);
@@ -584,8 +641,8 @@ public final class Backdrop implements Disposable {
         sp.setUniformf(loc[9], 1f / 128f, 1f / 128f);
         float t = time * (0.35f + 0.65f * m);
         sp.setUniformf(loc[10], frac(t * 0.012f));
-        sp.setUniformf(loc[11], frac(t * 0.020f), frac(t * 0.010f));
-        sp.setUniformf(loc[12], frac(t * 0.015f), frac(t * 0.012f));
+        sp.setUniformf(loc[11], frac(t * 0.004f), frac(t * 0.002f));
+        sp.setUniformf(loc[12], frac(t * 0.003f), frac(t * 0.0025f));
         sp.setUniformf(loc[13], (parX + virtX) * pm % 10000f, (parY + virtY) * pm % 10000f);
         if (caustics) sp.setUniformf(loc[14], params.caustic);
         sp.setUniformf(loc[15], shaftSlant());
@@ -829,6 +886,99 @@ public final class Backdrop implements Disposable {
         batch.setColor(Color.WHITE);
     }
 
+    /**
+     * Menu option C: five long soft ribbons, each a sum of two slow sine waves drifting right, alternating the
+     * ground-key blue and the sky-key cyan, in three passes (haze, body, core). Each pass is one continuous strip
+     * of quads sharing their edges, with the glow's profile across the ribbon (2026-12-18: the first version drew
+     * separate rotated quads, which showed as segments with thin bright seams). Laid out in a 480-wide design
+     * frame scaled to the view.
+     */
+    private void drawCurrents(Batch batch) {
+        float k = vw / 480f;
+        float t = reduceMotion ? 0f : time * motion();
+        TextureRegion glow = draw.glowV();
+        Texture tex = glow.getTexture();
+        // u held at the middle of the region (no falloff along the ribbon); v runs across it
+        float u = (glow.getU() + glow.getU2()) * 0.5f, v0 = glow.getV(), v1 = glow.getV2();
+        int n = CUR_POINTS;
+        for (int r = 0; r < CUR_Y.length; r++) {
+            float f = 1f + 0.3f * r, p = r * 1.9f;
+            float base = vy0 + vh * (1f - CUR_Y[r]);
+            // centre line and unit normal at each point, shared by neighbouring quads so the strip has no seams
+            for (int i = 0; i < n; i++) {
+                float x = -20f + 520f * i / (n - 1);
+                curX[i] = vx0 + x * k;
+                curY[i] = base + currentY(x, f, p, t) * k;
+            }
+            for (int i = 0; i < n; i++) {
+                int a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+                float dx = curX[b] - curX[a], dy = curY[b] - curY[a];
+                float len = (float) Math.sqrt(dx * dx + dy * dy);
+                curNx[i] = -dy / len;
+                curNy[i] = dx / len;
+            }
+            Color c = (r & 1) == 0 ? Theme.GROUND_SIG : Theme.SKY_SIG;
+            for (int pass = 0; pass < 3; pass++) {
+                float h = CUR_W[r] * CUR_PASS_W[pass] * k * 0.5f;
+                float col = Color.toFloatBits(c.r, c.g, c.b, CUR_A[r] * CUR_PASS_A[pass]);
+                for (int i = 0; i + 1 < n; i++) {
+                    quad(curX[i] - curNx[i] * h, curY[i] - curNy[i] * h, curX[i + 1] - curNx[i + 1] * h,
+                        curY[i + 1] - curNy[i + 1] * h, curX[i + 1] + curNx[i + 1] * h, curY[i + 1] + curNy[i + 1] * h,
+                        curX[i] + curNx[i] * h, curY[i] + curNy[i] * h, col, u, v0, v1);
+                    batch.draw(tex, curQuad, 0, 20);
+                }
+            }
+        }
+    }
+
+    /** Fills {@link #curQuad} with one strip quad: corners 0, 1 on the v0 side, 2, 3 on the v1 side. */
+    private void quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+                      float col, float u, float v0, float v1) {
+        float[] q = curQuad;
+        q[0] = x0; q[1] = y0; q[2] = col; q[3] = u; q[4] = v0;
+        q[5] = x1; q[6] = y1; q[7] = col; q[8] = u; q[9] = v0;
+        q[10] = x2; q[11] = y2; q[12] = col; q[13] = u; q[14] = v1;
+        q[15] = x3; q[16] = y3; q[17] = col; q[18] = u; q[19] = v1;
+    }
+
+    /** Offset (480-wide units, up) of a current ribbon at x. */
+    private static float currentY(float x, float f, float p, float t) {
+        return 18f * MathUtils.sin(x * 0.006f * f - t * 0.35f * f + p)
+            + 8f * MathUtils.sin(x * 0.013f + t * 0.21f + p * 2f);
+    }
+
+    /** The menu bokeh and the occasional glint, in the additive block. */
+    private void drawBokeh(Batch batch) {
+        TextureRegion dot = draw.softDot();
+        float bw = boxW(), bh = boxH();
+        float m = reduceMotion ? 0f : 1f;
+        float px = (parX + virtX) * m, py = (parY + virtY) * m;
+        for (int i = 0; i < MAX_BOKEH; i++) {
+            float f = bFade[i];
+            if (f < 0.01f) continue;
+            int plane = bokehPlane(i);
+            float pf = PLANE[plane];
+            float wx = wrap(bX[i] * bw - px * pf, bw) + vx0 - MARGIN;
+            float wy = wrap(bY[i] * bh - py * pf, bh) + vy0 - MARGIN;
+            float s = BOKEH_SIZE[plane] * bScale[i];
+            float a = BOKEH_A[plane] * f * (0.6f + 0.4f * MathUtils.sin(time * 1.3f + bPhase[i]));
+            Color c = (i & 1) == 0 ? Theme.SKY_SIG : Theme.GROUND_SIG;
+            batch.setColor(c.r, c.g, c.b, a);
+            batch.draw(dot, wx - s * 0.5f, wy - s * 0.5f, s, s);
+        }
+        float g = time % GLINT_PERIOD;
+        if (mode == Mode.MENU && !reduceMotion && g < GLINT_SEC) {
+            float u = g / GLINT_SEC;
+            int seed = (int) (time / GLINT_PERIOD);
+            float x = vx0 + vw * (0.12f + 0.25f * Anim.hash01(seed, 41) + 0.45f * u);
+            float y = vy0 + vh * (0.85f - 0.2f * Anim.hash01(seed, 42) - 0.22f * u);
+            float len = 220f, th = 5f;
+            batch.setColor(Theme.SKY_SIG.r, Theme.SKY_SIG.g, Theme.SKY_SIG.b, 0.75f * MathUtils.sin(u * MathUtils.PI));
+            batch.draw(draw.streak(), x - len, y - th * 0.5f, len, th * 0.5f, len, th, 1f, 1f, -26f);
+        }
+        batch.setColor(Color.WHITE);
+    }
+
     private void drawTears(Batch batch) {
         if (mode != Mode.MENU || GlitchText.reduceFlashing()) return;
         float I = GlitchText.intensity();
@@ -888,6 +1038,15 @@ public final class Backdrop implements Disposable {
             mP2[i] = 7f + 9f * Anim.hash01(i, 17);
             mAmp[i] = 60f + 80f * Anim.hash01(i, 18);
             mPulse[i] = 3f + 3f * Anim.hash01(i, 19);
+        }
+    }
+
+    private void seedBokeh() {
+        for (int i = 0; i < MAX_BOKEH; i++) {
+            bX[i] = Anim.hash01(i, 51);
+            bY[i] = Anim.hash01(i, 52);
+            bPhase[i] = Anim.hash01(i, 53) * 6.28f;
+            bScale[i] = 0.7f + 0.6f * Anim.hash01(i, 54);
         }
     }
 
@@ -987,7 +1146,7 @@ public final class Backdrop implements Disposable {
         + "  vec2 w = a_position.xy + u_offset;\n"
         + "  v_shaft = vec2(w.x * 0.0011 + (1.0 - a_texCoord0.y) * u_slant, u_shaftT);\n"
         + "#ifdef CAUSTICS\n"
-        + "  v_cau = vec4(w * 0.0016 + u_cauA, w * vec2(0.0013, 0.0015) - u_cauB);\n"
+        + "  v_cau = vec4(w * 0.0007 + u_cauA, w * vec2(0.0009, 0.0008) - u_cauB);\n"
         + "#endif\n"
         + "#ifdef IMAGE\n"
         + "  v_img = vec4(a_texCoord0 * u_imgXf.xy + u_imgXf.zw, a_texCoord0 * u_washXf.xy + u_washXf.zw);\n"
@@ -1032,7 +1191,7 @@ public final class Backdrop implements Disposable {
         + "#ifdef CAUSTICS\n"
         + "  float a = texture2D(u_texture, v_cau.xy).b;\n"
         + "  float b = texture2D(u_texture, v_cau.zw).b;\n"
-        + "  c += u_shaftCol * u_caustic * pow(1.0 - abs(a - b), 8.0) * y * 0.30;\n"
+        + "  c += u_shaftCol * u_caustic * (smoothstep(0.55, 0.9, a) + smoothstep(0.6, 0.95, b)) * (0.35 + 0.65 * y) * 0.07;\n"
         + "#else\n"
         + "  c += (texture2D(u_texture, gl_FragCoord.xy * u_fragToNoise).a - 0.5) * u_grain;\n"
         + "#endif\n"

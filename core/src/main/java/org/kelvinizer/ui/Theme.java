@@ -67,14 +67,14 @@ public final class Theme {
     public static final Color PLAY_HIGH = rgb(0x26365F, 1f);
     public static final Color PLAY_MID = rgb(0x0B1535, 1f);
     public static final Color PLAY_BOTTOM = rgb(0x0D2A4E, 1f);
-    /** Ground signal: ground line, K1, lower curtain panel. */
-    public static final Color GROUND_SIG = rgb(0x4FD8FF, 1f);
+    /** Ground signal: ground line, K1, lower curtain panel; the ground keys' blue (Kelvin 2026-12-14). */
+    public static final Color GROUND_SIG = rgb(0x5AA8FF, 1f);
     /** Ground notes (DROP / STREAM / their trails); back to the ground signal's light blue since 2026-10-27 05:56. */
     public static final Color GROUND_NOTE = rgb(0x4FD8FF, 1f);
     /** A ground note's body at its leading edge; it runs to {@link #GROUND_NOTE} at the far one (2026-11-27). */
     public static final Color GROUND_NOTE_DEEP = rgb(0x2FA6DC, 1f);
-    /** Sky signal: sky line, K2, upper curtain panel (sky notes: {@link #SKY_NOTE}). */
-    public static final Color SKY_SIG = rgb(0xF2F7FF, 1f);
+    /** Sky signal: sky line, K2, upper curtain panel; the sky keys' cyan since 2026-12-14 (see {@link #SKY_NOTE}). */
+    public static final Color SKY_SIG = rgb(0x91F4FF, 1f);
     /**
      * Sky notes (DROP / STREAM / their trails): the sky signal's white unless a texture pack sets its own
      * (2026-12-06), so the sky line keeps {@link #SKY_SIG}.
@@ -147,11 +147,12 @@ public final class Theme {
     /** Universal (TIDE 浪花) notes, their zone hint and hit sweep (DESIGN §5.15 {@code tide}). */
     public static final Color TIDE = rgb(0x8CFFD9, 1f);
     /**
-     * Sky (upper-line) TIDE colour {@code skyTide} = 0.7·{@link #SKY_SIG} + 0.3·{@link #TIDE}
+     * Sky (upper-line) TIDE colour {@code skyTide} = 0.7·#F2F7FF (the sky line's white before 2026-12-14)
+     * + 0.3·{@link #TIDE}
      * (≈ #D3F9F4, DESIGN §21.6): sky TIDE STREAM bands and rails, and the sky RESONANCE TIDE
      * effects (rise/recede, line swell, stream light bands). Ground TIDE keeps {@link #TIDE}.
      */
-    public static final Color SKY_TIDE = blend(SKY_SIG, TIDE, 0.3f);
+    public static final Color SKY_TIDE = blend(rgb(0xF2F7FF, 1f), TIDE, 0.3f);
     /**
      * The LOST word drawn at a touched MINE or LANE MINE contact (Kelvin 2026-10-12: a touched mine
      * shows a red judgement). Redder than the {@link #LOST} pink, so a missed note and a touched

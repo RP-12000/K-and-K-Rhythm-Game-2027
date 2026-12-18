@@ -36,14 +36,20 @@ final class VJudgeArrows {
     /** Share of {@link #IN_OUT_MS} the arrows stay opaque while they start to slide, before fading. */
     static final float IN_HOLD = 0.3f;
     /**
+     * Before a switch to 垂判 the arrows appear {@link #ENTER_FROM} units farther out and glide inward to their place
+     * over {@link #ENTER_MS} ms (ease-out cubic) (Kelvin 2026-12-18: 「切入垂判的箭头出现在远一点的地方，然后往内动多一点」).
+     */
+    static final float ENTER_FROM = 150f;
+    static final float ENTER_MS = 750f;
+    /**
      * Shape in the 1920 × 1200 frame: the far point of a chevron, its near ends (both from the screen's centre; inside
      * the default sky / ground lines at ±480, so the HUD bands never cover them), its half width, the stroke.
      */
-    static final float FAR = 430f;
-    static final float NEAR = 345f;
+    static final float FAR = 340f;  // 430 → 340, 2026-12-17 「垂判提示…也往屏幕中间再挪一点」
+    static final float NEAR = 255f; // 345 → 255
     static final float HALF_W = 300f;
-    static final float STROKE = 9f;
-    static final float GLOW = 34f;
+    static final float STROKE = 12f; // 9 → 12, and a brighter glow: easier to see
+    static final float GLOW = 48f;   // 34 → 48
     /** Pink, RGB 244, 150, 170. */
     static final Color PINK = new Color(244 / 255f, 150 / 255f, 170 / 255f, 1f);
 
@@ -89,6 +95,11 @@ final class VJudgeArrows {
             } else {
                 alpha = 1f;
             }
+            if (outward) {
+                float g = Math.min(1f, (dt + LEAD_MS) / ENTER_MS);
+                float v = 1f - g;
+                shift = ENTER_FROM * v * v * v;
+            }
         } else if (outward) {
             alpha = 1f - dt / OUT_MS;
             shift = OUT_SPEED * dt / 1000f;
@@ -128,7 +139,7 @@ final class VJudgeArrows {
         float cy = (ay + by) * 0.5f;
         float k = Field.shapeScale();
         // rounded ends: the glow and core reach a little past each end
-        draw.sprite(draw.glowV(), cx, cy, len + GLOW * k * 0.5f, GLOW * k, deg, PINK, 0.35f * alpha);
+        draw.sprite(draw.glowV(), cx, cy, len + GLOW * k * 0.5f, GLOW * k, deg, PINK, 0.55f * alpha);
         draw.sprite(core, cx, cy, len + STROKE * k, STROKE * k, deg, PINK, 0.95f * alpha);
     }
 

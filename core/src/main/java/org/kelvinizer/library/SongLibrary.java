@@ -96,6 +96,8 @@ public final class SongLibrary implements Disposable {
     private final Map<String, Texture> washes = new HashMap<>();
     /** Asset index from assets.txt: folder path relative to the root → file names. Null if absent. */
     private Map<String, List<String>> assetIndex;
+    /** The Charter's songs on this device (Android, copied by the launcher), used before the game's own; or null. */
+    private FileHandle charterSongs;
     private SongMeta tutorial;
     private boolean loaded;
     private long loadMillis;
@@ -112,6 +114,14 @@ public final class SongLibrary implements Disposable {
     public SongLibrary(FileHandle chartsRoot) {
         this.chartsRoot = chartsRoot;
         this.root = chartsRoot.parent();
+    }
+
+    /**
+     * 同设备同步制谱器（Kelvin 2026-12-17）: songs in {@code dir} (the Charter's on this device) are read from there
+     * instead of the game's folder, and new ones join 单曲 like any unlisted folder. Call before {@link #load()}.
+     */
+    public void setCharterSongs(FileHandle dir) {
+        charterSongs = dir;
     }
 
     /**
@@ -168,7 +178,9 @@ public final class SongLibrary implements Disposable {
         // Folders on disk that the manifest does not list go into the last charted chapter.
         ChapterMeta lastCharted = chapters.get(0);
         for (ChapterMeta ch : chapters) if (!ch.uncharted()) lastCharted = ch;
-        for (String id : discoverFolders()) {
+        Set<String> found = discoverFolders();
+        if (charterSongs != null) for (FileHandle f : charterSongs.list()) if (f.isDirectory()) found.add(f.name());
+        for (String id : found) {
             if (listed.contains(id) || id.equals(tutorialId)) continue;
             listed.add(id);
             SongMeta song = buildSong(id);
@@ -221,8 +233,11 @@ public final class SongLibrary implements Disposable {
     }
 
     private SongMeta buildSong(String id) {
-        SongMeta song = buildFolderSong(id, chartsRoot.child(id));
+        FileHandle mine = charterSongs != null ? charterSongs.child(id) : null;
+        boolean charter = mine != null && mine.isDirectory();
+        SongMeta song = buildFolderSong(id, charter ? mine : chartsRoot.child(id));
         if (song == null) log("Skipping '" + id + "': no readable chart");
+        else song.charterOnly = charter && !chartsRoot.child(id).exists();
         return song;
     }
 

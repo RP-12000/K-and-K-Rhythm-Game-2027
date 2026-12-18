@@ -38,7 +38,11 @@ import org.kelvinizer.audio.SongClock;
 final class AndroidHitOutput extends HitMixer implements Runnable, MusicOutput {
     private static final String TAG = "HitOutput";
     /** Smallest queue (in bursts) while a song plays. */
-    private static final int SONG_BURSTS = 4;
+    private static final int SONG_BURSTS = 2; // 4 → 2 (2026-12-18): the queue ahead is how late a hit sounds
+    /** A burst at least this long (s) is queued alone while a song plays (emulators, slow mixers; 2026-12-18). */
+    private static final float LONG_BURST_SEC = 0.015f;
+    /** A buffer grown after underruns shrinks by one burst after this long without one (ns). */
+    private static final long SHRINK_AFTER_NS = 10_000_000_000L;
     /** How long {@link #open} waits for a song's first decoded audio (ms). */
     private static final long DECODE_WAIT_MS = 2000L;
     private static final SongClock.TimeSource NANO_TIME = new SongClock.TimeSource() {
@@ -54,6 +58,8 @@ final class AndroidHitOutput extends HitMixer implements Runnable, MusicOutput {
     private volatile boolean alive = true;
     /** Set when the frame-to-time link has broken (back from the background): take timestamps again at once. */
     private volatile boolean restamp;
+    /** A song was opened: the buffer goes back to {@link #SONG_BURSTS} (output thread). */
+    private volatile boolean resetSize;
     private long written;
 
     /** @return the output, or null below Android 8.0 or when the device refuses the stream */
@@ -116,6 +122,8 @@ final class AndroidHitOutput extends HitMixer implements Runnable, MusicOutput {
         int sinceStamp = perSecond;
         boolean stamped = false;
         long freshAfter = 0L; // a timestamp taken before this is stale (from before a stall)
+        long lastUnderrun = System.nanoTime(), lastShrink = lastUnderrun;
+        int floor = 0; // smallest size that did not stall since the song opened (0: none known)
         track.play();
         while (alive) {
             if (restamp) {
@@ -134,27 +142,53 @@ final class AndroidHitOutput extends HitMixer implements Runnable, MusicOutput {
                     setTimestamp(track.getPlaybackHeadPosition() & 0xffffffffL, System.nanoTime());
                 }
             }
+            if (resetSize) {
+                resetSize = false;
+                track.setBufferSizeInFrames(Math.min(songFrames(), track.getBufferCapacityInFrames()));
+                floor = 0;
+                lastUnderrun = lastShrink = System.nanoTime();
+            }
             mix(block, burst, written);
             int n = track.write(block, 0, block.length); // blocks while the queue is full (also while paused)
             if (n < 0) break;
             written += n / 2;
+            long now = System.nanoTime();
             int u = track.getUnderrunCount();
             if (u > underruns) {
                 underruns = u;
                 stamped = false; // the stream stalled: frames and time have parted
-                freshAfter = System.nanoTime();
+                freshAfter = now;
                 int size = track.getBufferSizeInFrames() + burst;
                 if (size <= track.getBufferCapacityInFrames()) track.setBufferSizeInFrames(size);
+                // stalled soon after a shrink: this device needs that size, do not shrink below it again
+                if (now - lastShrink < SHRINK_AFTER_NS) floor = Math.max(floor, track.getBufferSizeInFrames());
+                lastUnderrun = now;
+            } else if (now - lastUnderrun > SHRINK_AFTER_NS && now - lastShrink > SHRINK_AFTER_NS) {
+                // grown after a stall long ago: give the latency back (it never shrank before 2026-12-18)
+                int size = track.getBufferSizeInFrames() - burst;
+                if (size >= Math.max(floor, songFrames())) {
+                    track.setBufferSizeInFrames(size);
+                    lastShrink = now;
+                }
             }
+            // a sound asked for now is mixed into the next block: heard when that block is
+            if (stamped && hasTimestamp()) noteLatency((written + burst - frameAt(now)) * 1000f / rate());
         }
+    }
+
+    /**
+     * The queue a song starts with and shrinks back to: {@link #SONG_BURSTS} bursts, or one burst when a burst is
+     * already {@link #LONG_BURST_SEC} or longer (Kelvin 2026-12-18 on an iPad emulator: hits still a little late).
+     */
+    private int songFrames() {
+        return burst >= rate() * LONG_BURST_SEC ? burst : burst * SONG_BURSTS;
     }
 
     @Override
     public Music open(FileHandle file) {
         final SongDecoder d = SongDecoder.start(file, rate(), DECODE_WAIT_MS);
         if (d == null) return null;
-        int size = Math.min(burst * SONG_BURSTS, track.getBufferCapacityInFrames());
-        if (track.getBufferSizeInFrames() < size) track.setBufferSizeInFrames(size);
+        resetSize = true; // each song starts at the short buffer again (the output thread sets it)
         return new MixerMusic(this, d.pcm(), new Runnable() {
             @Override
             public void run() {

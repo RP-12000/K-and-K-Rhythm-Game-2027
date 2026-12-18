@@ -78,8 +78,8 @@ final class FieldRenderer {
     static final float SWELL_RISE_SEC = 0.06f;
     static final float SWELL_LIFT = 4f;
     /** Extra core thickness at the swell's peak. */
-    static final float SWELL_THICKEN = 2f;
-    static final float SWELL_GLOW_A = 0.35f;
+    static final float SWELL_THICKEN = 5f; // 2 → 5, a clear flash of the hit line (2026-12-17)
+    static final float SWELL_GLOW_A = 0.75f; // 0.35 → 0.75 (2026-12-17)
     private static final float LOST_FLASH_SEC = 0.20f;
     private static final float MINE_FLASH_SEC = 0.22f;
     private static final float ATTACK_SEC = 0.04f;

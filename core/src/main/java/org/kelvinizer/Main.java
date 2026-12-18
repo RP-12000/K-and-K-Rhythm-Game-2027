@@ -180,6 +180,8 @@ public class Main extends Game implements KkServices {
         ui = new UiKit();
         ui.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         library = new SongLibrary();
+        String mine = System.getProperty("kk.charterSongs");      // Android: the Charter's songs on this device
+        if (mine != null) library.setCharterSongs(Gdx.files.absolute(mine));
         library.load();
         profiles = new ProfileStore();
         profiles.load(library);
@@ -189,6 +191,7 @@ public class Main extends Game implements KkServices {
         if (hitOutput instanceof MusicOutput) audio.setMusicOutput((MusicOutput) hitOutput);
         hitFx = new HitFx(ui.draw());
         hitFx.setOnAutoDrop(particlesAutoDropped);
+        restoreAutoDrops();
         ui.backdrop().setOnAutoLow(new Runnable() {
             @Override
             public void run() {
@@ -232,6 +235,7 @@ public class Main extends Game implements KkServices {
         Gdx.gl.glClearColor(0f, 0f, 0f, 1f);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
         super.render();
+        if (audio != null) ui.setHitLatencyMs(audio.hitLatencyMs());
         ui.renderOverlays(delta);
         if (trimFonts) {
             // after the new screen's first frame: free own font pages it does not use (DESIGN §14)
@@ -294,6 +298,27 @@ public class Main extends Game implements KkServices {
     }
 
     // ------------------------------------------------------------------ settings
+    /**
+     * An automatic drop (background detail, particle quality) lasts for the session it happened in: the next launch
+     * starts at High again, as a hot phone or one slow screen must not keep the game on Low for good (Kelvin
+     * 2026-12-18). A Low the player chose by hand is kept.
+     */
+    private void restoreAutoDrops() {
+        DeviceSettings d = profiles.device();
+        boolean changed = false;
+        if (d.backdropAutoDropped) {
+            d.backgroundDetail = DeviceSettings.DETAIL_HIGH;
+            d.backdropAutoDropped = false;
+            changed = true;
+        }
+        if (d.particlesAutoDropped) {
+            d.particleQuality = DeviceSettings.PARTICLES_HIGH;
+            d.particlesAutoDropped = false;
+            changed = true;
+        }
+        if (changed) profiles.markDeviceDirty();
+    }
+
     /**
      * Pushes the active diver's settings and the device settings into the static UI switches
      * and shared services: the interface language ({@link Lang}), GlitchText intensity / reduce

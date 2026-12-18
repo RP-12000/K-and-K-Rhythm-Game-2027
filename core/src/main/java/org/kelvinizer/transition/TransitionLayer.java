@@ -52,8 +52,8 @@ import org.kelvinizer.ui.Ui;
  *       ({@link #setCoveredLabel}) on the seam and a G3 tear at cover; open 400 ms
  *       {@code exp5Out}.</li>
  *   <li>{@link Style#DIVE} (X2c, Kelvin 2026-10-12 21:05; water look restored 2026-10-13): two
- *       water walls, pearl from the top and cyan from the bottom, with wavy foaming edges close
- *       350 ms {@code pow2In}; where they meet, spray flies off the seam and two ripple rings
+ *       water walls, sky-key cyan from the top and ground-key blue from the bottom, with wavy foaming
+ *       edges close 350 ms {@code pow2In}; where they meet, spray flies off the seam and two ripple rings
  *       sweep out (it stays covered at least {@link #DIVE_MIN_COVER}, {@link #DIVE_ART_COVER} with
  *       cover art). With cover art the song's
  *       disc sits on the walls at the centre, then glides left once they close while the info
@@ -538,9 +538,12 @@ public final class TransitionLayer implements Disposable {
     private static final float WAVE_BAND = 34f, SPRAY_DUR = 0.6f;
     /** Ripple rings after the walls meet: start delays, run time and travel (s, s, world units). */
     private static final float RING_1 = 0.05f, RING_2 = 0.25f, RING_DUR = 0.7f, RING_TRAVEL = 820f;
-    /** Mock X2b / X2c water colours: pearl wall (top of the screen → near the edge), cyan wall (edge → bottom). */
-    private static final Color PEARL_FAR = Theme.rgb(0xC9D6EA, 1f), PEARL_MID = Theme.rgb(0xE8F0FB, 1f),
-        CYAN_EDGE = Theme.rgb(0x7BE6FF, 1f), CYAN_FAR = Theme.rgb(0x2A9CC8, 1f), FOAM_CYAN = Theme.rgb(0xE6FBFF, 1f),
+    /**
+     * Foam, spray and ripple colours. The walls themselves use the key colours (Kelvin 2026-12-14): the sky keys'
+     * cyan from the top down ({@link Theme#SKY_NOTE_DEEP} → {@link Theme#SKY_NOTE}), the ground keys' blue from the
+     * bottom up ({@link Theme#GROUND_NOTE_DEEP} → {@link Theme#GROUND_NOTE}).
+     */
+    private static final Color FOAM_CYAN = Theme.rgb(0xE6FBFF, 1f),
         SPRAY_CYAN = Theme.rgb(0xCFF6FF, 1f), RIPPLE = Theme.rgb(0x7FE7FF, 1f), CHIP_BG = Theme.rgb(0x141024, 1f);
 
     /** DIVE, and ASCENT (the water only: no art, text or judgement-line glow). */
@@ -601,8 +604,8 @@ public final class TransitionLayer implements Disposable {
     }
 
     /**
-     * The water walls (mock X2b / X2c): pearl water from the top down to {@code eU}, cyan water from the
-     * bottom up to {@code eL}, each edge a wave ({@code wob} scales it) with a foam line and foam dots
+     * The water walls (mock X2b / X2c): sky-key cyan water from the top down to {@code eU}, ground-key blue water
+     * from the bottom up to {@code eL}, each edge a wave ({@code wob} scales it) with a foam line and foam dots
      * ({@code foam}), all at {@code alpha}.
      */
     private void drawWalls(float eU, float eL, float wob, float foam, float alpha) {
@@ -611,17 +614,17 @@ public final class TransitionLayer implements Disposable {
         // where the walls meet, water under both edges so no gap shows between their waves
         if (eU - eL < 2f * WAVE_BAND) {
             float lo = Math.max(bo, Math.min(eL, eU) - WAVE_BAND), hi = Math.min(to, Math.max(eL, eU) + WAVE_BAND);
-            if (hi > lo) draw.rect(l, lo, r - l, hi - lo, CYAN_EDGE, alpha);
+            if (hi > lo) draw.rect(l, lo, r - l, hi - lo, Theme.GROUND_NOTE, alpha);
         }
-        if (to > ub) draw.rectGradientV(l, ub, r - l, to - ub, PEARL_MID, PEARL_FAR, alpha);
-        if (lb > bo) draw.rectGradientV(l, bo, r - l, lb - bo, CYAN_FAR, Theme.GROUND_NOTE, alpha);
+        if (to > ub) draw.rectGradientV(l, ub, r - l, to - ub, Theme.SKY_NOTE, Theme.SKY_NOTE_DEEP, alpha);
+        if (lb > bo) draw.rectGradientV(l, bo, r - l, lb - bo, Theme.GROUND_NOTE_DEEP, Theme.GROUND_NOTE, alpha);
         float step = (r - l) / WALL_COLS, fa = 0.55f * foam * alpha;
         float px = l, pu = eU + wob * wave(l, 0f), pl = eL - wob * wave(l, 1.7f);
         for (int i = 1; i <= WALL_COLS; i++) {
             float x = l + i * step;
             float yu = eU + wob * wave(x, 0f), yl = eL - wob * wave(x, 1.7f);
-            if (pu < to || yu < to) draw.quadV(px, pu, ub, x, yu, ub, Theme.SKY_NOTE, PEARL_MID, alpha);
-            if (pl > bo || yl > bo) draw.quadV(px, lb, pl, x, lb, yl, Theme.GROUND_NOTE, CYAN_EDGE, alpha);
+            if (pu < to || yu < to) draw.quadV(px, pu, ub, x, yu, ub, Theme.SKY_NOTE, Theme.SKY_NOTE, alpha);
+            if (pl > bo || yl > bo) draw.quadV(px, lb, pl, x, lb, yl, Theme.GROUND_NOTE, Theme.GROUND_NOTE, alpha);
             if (fa > 0.003f) {
                 draw.quadV(px, pu - 3f, pu + 3f, x, yu - 3f, yu + 3f, Color.WHITE, Color.WHITE, fa);
                 draw.quadV(px, pl - 3f, pl + 3f, x, yl - 3f, yl + 3f, FOAM_CYAN, FOAM_CYAN, fa);
