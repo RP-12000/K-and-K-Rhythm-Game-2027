@@ -342,14 +342,14 @@ public final class ResultModel {
         depthBefore = o.depthBefore();
         depthAfter = o.depthAfter();
         depthGain = depthAfter - depthBefore;
-        depthGainText = group(Math.abs(depthGain));
+        depthGainText = String.valueOf(Math.abs(depthGain)); // depths ungrouped (Anna 2026-12-21)
         // depths read negative (below the surface); DST 10 is the Profile tab's name in both languages
         depthRows.clear();
         depthRowValues.clear();
         if (hasDepth) {
-            String after = group(-depthAfter) + " m";
-            addDepthRow(zh ? "深度" : "DEPTH", depthGain != 0 ? group(-depthBefore) + " → " + after : after);
-            addDepthRow(zh ? "谱面深度" : "CHART DEPTH", group(-Depth.meters(o.playDepth())) + " m");
+            String after = -depthAfter + " m";
+            addDepthRow(zh ? "深度" : "DEPTH", depthGain != 0 ? -depthBefore + " → " + after : after);
+            addDepthRow(zh ? "谱面深度" : "CHART DEPTH", -Depth.meters(o.playDepth()) + " m");
             if (o.topTenIndex() >= 0) addDepthRow("DST 10", "#" + (o.topTenIndex() + 1));
             if (o.localCount() >= 2 && o.localRank() > 0) {
                 addDepthRow(zh ? "本机排名" : "LOCAL", "#" + o.localRank() + " / " + o.localCount());

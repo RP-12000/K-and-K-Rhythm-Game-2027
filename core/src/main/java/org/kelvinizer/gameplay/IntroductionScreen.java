@@ -121,9 +121,9 @@ public class IntroductionScreen extends GameplayScreen {
     }
 
     /**
-     * {@inheritDoc} Also picks the caption language, finds the notes the demos follow, and builds every
-     * caption page and glyph (and the SKIP / ghost COMBO label page) now, so no caption generates a font
-     * mid-song.
+     * {@inheritDoc} Also picks the caption language, finds the notes the demos follow, and {@link #warmMore} builds every
+     * caption page and glyph (and the SKIP / ghost COMBO label page) under the cover, so no caption generates a
+     * font mid-song.
      */
     @Override
     public void begin(org.kelvinizer.elements.Chart chart, org.kelvinizer.library.SongMeta song,
@@ -150,17 +150,23 @@ public class IntroductionScreen extends GameplayScreen {
                 laneMine2Note = i;
             }
         }
-        Fonts fonts = game.fonts();
         List<GuidingText> list = guidelines.getGuidelines();
         mineHeading = null;
         finale = null;
         for (int i = 0; i < list.size(); i++) {
             GuidingText g = list.get(i);
-            g.prewarm(fonts);
             if (g.style() == GuidingText.Style.FINALE) finale = g;
             if (g.style() != GuidingText.Style.HEADING) continue;
             if (g.startBeat() == IntroductionGuidelines.MINE_DEMO_START) mineHeading = g;
         }
+    }
+
+    /** The caption pages and glyphs, with the run's other text (their font pages are made off the GL thread). */
+    @Override
+    protected void warmMore() {
+        Fonts fonts = game.fonts();
+        List<GuidingText> list = guidelines.getGuidelines();
+        for (int i = 0; i < list.size(); i++) list.get(i).prewarm(fonts);
         fonts.prewarm(Fonts.Role.UI, GuidingText.uiRaster(), Fonts.GlyphSet.FULL);
     }
 

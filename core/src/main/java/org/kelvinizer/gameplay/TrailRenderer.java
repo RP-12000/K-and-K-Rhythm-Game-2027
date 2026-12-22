@@ -695,7 +695,7 @@ final class TrailRenderer {
             q += painter.paintTideCap(bx0, bx1, g.y, tail, up, grey, a);
         }
         float seconds = (float) (chart.beatToMs(s) / 1000.0);
-        painter.wavePhase = n.waveSpeed() * s;
+        painter.wavePhase = n.wavePhaseAt(s);
         q += painter.paintTideT4(x0, x1, g.y, up, grey, 0f, a, g.layout, seconds, false);
         painter.wavePhase = 0f;
         painter.tideDrop = false;

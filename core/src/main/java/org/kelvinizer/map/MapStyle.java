@@ -101,9 +101,12 @@ final class MapStyle {
     static final float CARD_EXIT = 0.22f, SWAP_OUT = 0.12f, SWAP_IN = 0.2f, RECORD_FADE = 0.16f;
     /** Preview dwell before {@code playPreview} (s). */
     static final float PREVIEW_DWELL = 0.45f;
-    /** The jacket loads after the card has rested this long on one song (hides the decode hitch). */
+    /**
+     * After ‹ › the jacket loads once the card has rested this long on one song (hides the decode hitch); not when
+     * the card opens (§8.96).
+     */
     static final float JACKET_DELAY = 0.28f;
-    /** Jacket scanline reveal (s). */
+    /** Jacket fade-in over the placeholder (s; a top-down scanline reveal before §8.96). */
     static final float JACKET_REVEAL = 0.42f;
 
     // ------------------------------------------------------------------ descent (§3.12)

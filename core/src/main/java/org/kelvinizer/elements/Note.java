@@ -140,6 +140,8 @@ public final class Note {
     private float spanX, spanWidth;
     /** True once {@link #span} gave this TIDE a length; false for one across the window. */
     private boolean spanned;
+    /** A TIDE's length and wave speed over time ({@link #shape}), sorted; empty for none. */
+    private List<Events> widthEvents = Collections.emptyList(), waveSpeedEvents = Collections.emptyList();
     /** A key on a sea: its x, reference units right of the screen's centre line. */
     private float freeX;
     /** The sea of the TIDE a key is bound to ({@link #boundTo}), set by the chart. */
@@ -560,6 +562,75 @@ public final class Note {
         spanWidth = width;
         spanned = true;
         return this;
+    }
+
+    /**
+     * Gives a TIDE its length and wave speed as curves (Kelvin 2026-12-20: 「浪花…长度…作为可以改变的曲线参数出现」
+     * 「波动速度也一样」): before the first event the written {@code width} / {@code waveSpeed} hold, after each event its
+     * final value ({@link Events#heldValue}). The length only matters on a TIDE that has one ({@link #span}). Only
+     * before the note joins a chart, and only for a TIDE or a red TIDE.
+     *
+     * @param width events of the length, reference units (null or empty for none)
+     * @param wave  events of the wave speed, waves per beat (null or empty for none)
+     * @return this note
+     */
+    public Note shape(List<Events> width, List<Events> wave) {
+        if (index != -1) throw new IllegalStateException("note already belongs to a chart: " + this);
+        if (type != NoteType.UNIVERSAL && type != NoteType.TIDE_MINE) {
+            throw new IllegalArgumentException("only a TIDE or a red TIDE has a length or waves: " + this);
+        }
+        widthEvents = Events.sortedCopy(width);
+        waveSpeedEvents = Events.sortedCopy(wave);
+        return this;
+    }
+
+    /** @return the events of a TIDE's length ({@link #shape}), sorted (empty for none). */
+    public List<Events> widthEvents() { return widthEvents; }
+
+    /** @return the events of a TIDE's wave speed ({@link #shape}), sorted (empty for none). */
+    public List<Events> waveSpeedEvents() { return waveSpeedEvents; }
+
+    /** @return a {@link #spanned()} TIDE's length at {@code beat}, 0 or more ({@link #spanWidth} without events). */
+    public float spanWidthAt(float beat) {
+        if (widthEvents.isEmpty()) return spanWidth;
+        return Math.max(0f, Events.heldValue(widthEvents, beat, spanWidth));
+    }
+
+    /** @return a TIDE's wave speed at {@code beat}, waves per beat ({@link #waveSpeed} without events). */
+    public float waveSpeedAt(float beat) {
+        return waveSpeedEvents.isEmpty() ? waveSpeed : Events.heldValue(waveSpeedEvents, beat, waveSpeed);
+    }
+
+    /**
+     * @return how far a TIDE's waves have flowed by {@code beat}, in waves: the wave speed summed over the beats from
+     *         0 ({@code waveSpeed × beat} without events), so a speed that changes never makes the waves jump
+     */
+    public float wavePhaseAt(float beat) {
+        if (waveSpeedEvents.isEmpty() || beat <= 0f) return waveSpeed * beat;
+        float at = 0f, held = waveSpeed, sum = 0f;
+        for (Events e : waveSpeedEvents) {
+            if (e.startTime() >= beat) break;
+            float a = Math.max(at, e.startTime());
+            sum += held * (a - at);
+            float b = Math.min(e.endTime(), beat);
+            if (b > a) {
+                // Simpson's rule over the eased span: exact for linear, close for the editors' exponents
+                float h = (b - a) / WAVE_STEPS, s = e.valueAt(a) + e.valueAt(b);
+                for (int k = 1; k < WAVE_STEPS; k++) s += (k % 2 == 1 ? 4f : 2f) * e.valueAt(a + k * h);
+                sum += s * h / 3f;
+            }
+            at = Math.max(a, b);
+            held = e.finalValue();
+        }
+        return sum + held * Math.max(0f, beat - at);
+    }
+
+    /** Steps (even) of the sum over one eased wave speed event ({@link #wavePhaseAt}). */
+    private static final int WAVE_STEPS = 8;
+
+    /** @return true when TIDE {@code o} flows exactly as this one: the same wave speed and wave speed events. */
+    public boolean sameWaves(Note o) {
+        return waveSpeed == o.waveSpeed && waveSpeedEvents.equals(o.waveSpeedEvents);
     }
 
     /** @return true for a TIDE drawn as a bar of its own length ({@link #span}), false for one across the window. */

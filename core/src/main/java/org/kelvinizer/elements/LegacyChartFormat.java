@@ -454,6 +454,8 @@ final class LegacyChartFormat {
                     case "waveSpeed": n.waveSpeed = floatValue(p, fv, 0f); break;
                     case "offsetX": n.offsetX = floatValue(p, fv, 0f); break;
                     case "offsetXEvents": n.offsetXEvents = parseEvents(p, fv); break;
+                    case "widthEvents": n.widthEvents = parseEvents(p, fv); break;
+                    case "waveSpeedEvents": n.waveSpeedEvents = parseEvents(p, fv); break;
                     case "orbitXEvents": n.orbitXEvents = parseEvents(p, fv); break;
                     case "orbitYEvents": n.orbitYEvents = parseEvents(p, fv); break;
                     case "orbitRadius": n.orbitRadius = floatValue(p, fv, Float.NaN); break;

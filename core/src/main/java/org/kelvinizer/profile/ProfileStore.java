@@ -380,6 +380,13 @@ public final class ProfileStore {
         if (anyDirty) saveNow();
     }
 
+    /** The library was read again (导入谱面): recomputes every player's depths from its charts. */
+    public void libraryChanged() {
+        for (Profile p : profiles.values()) refreshDepths(p);
+        if (!dirtyProfiles.isEmpty()) anyDirty = true;
+        revision++;
+    }
+
     private Index rebuildIndexFromFiles() {
         Index idx = new Index();
         FileHandle[] files;

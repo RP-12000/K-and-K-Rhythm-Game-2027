@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- backup_rules.xml for Android 12+; a transfer to a new phone has no such limit and takes everything. -->
+<data-extraction-rules>
+  <cloud-backup>
+    <exclude domain="external" path="KandKGame/Charts/" />
+    <exclude domain="external" path="CharterSongs/" />
+  </cloud-backup>
+</data-extraction-rules>

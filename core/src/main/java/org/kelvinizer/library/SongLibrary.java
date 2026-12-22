@@ -20,6 +20,7 @@ import org.kelvinizer.elements.SongInfo;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -33,6 +34,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 /**
  * 曲库：读取 {@code Charts/index.json} 和各谱面的头信息，在每个歌曲文件夹里找音乐、谱面、曲绘、背景图和结算音乐。
@@ -51,7 +53,8 @@ import java.util.concurrent.Executors;
  * ({@link #washIfReady(SongMeta)}).
  *
  * <p>Discovery order: the manifest {@code Charts/index.json}; folders on disk that the
- * manifest does not list go into the last charted chapter. Without a manifest, folders come
+ * manifest does not list go into the last charted chapter, then the player's imported songs
+ * ({@link #setImports}). Without a manifest, folders come
  * from {@code assets.txt} (lines starting with {@code Charts/}), then from listing
  * {@code Charts/}. File lookups inside a song folder use the same index, so they also work
  * where directory listing is unavailable (classpath assets).
@@ -72,6 +75,8 @@ public final class SongLibrary implements Disposable {
     private static final String TAG = "SongLibrary";
     private static final String[] AUDIO_EXT = {"ogg", "mp3", "wav"};
     private static final String[] IMAGE_EXT = {"png", "jpg", "jpeg"};
+    /** The number(s) a copied folder or zip gets at the end of its name: {@code " 2"}, {@code "(1)"}. */
+    private static final Pattern COPY_NUMBER = Pattern.compile("(\\s+\\d+|\\s*\\(\\d+\\))+\\s*$");
 
     private final FileHandle root;
     private final FileHandle chartsRoot;
@@ -96,8 +101,10 @@ public final class SongLibrary implements Disposable {
     private final Map<String, Texture> washes = new HashMap<>();
     /** Asset index from assets.txt: folder path relative to the root → file names. Null if absent. */
     private Map<String, List<String>> assetIndex;
-    /** The Charter's songs on this device (Android, copied by the launcher), used before the game's own; or null. */
-    private FileHandle charterSongs;
+    /** The folder of the player's imported songs (导入谱面), or null; it may not exist yet. */
+    private FileHandle imports;
+    /** What {@link #load()} did with every imported folder that is one of the game's own songs. */
+    private final Map<String, Copy> copies = new LinkedHashMap<>();
     private SongMeta tutorial;
     private boolean loaded;
     private long loadMillis;
@@ -116,12 +123,37 @@ public final class SongLibrary implements Disposable {
         this.root = chartsRoot.parent();
     }
 
+    /** An imported folder that is one of the game's own songs (or the tutorial): not listed as a song of its own. */
+    public static final class Copy {
+        /** The game's song. */
+        public final SongMeta of;
+        /** How many of its charts come from the imported folder. */
+        public final int charts;
+
+        Copy(SongMeta of, int charts) {
+            this.of = of;
+            this.charts = charts;
+        }
+    }
+
     /**
-     * 同设备同步制谱器（Kelvin 2026-12-17）: songs in {@code dir} (the Charter's on this device) are read from there
-     * instead of the game's folder, and new ones join 单曲 like any unlisted folder. Call before {@link #load()}.
+     * 导入谱面（Kelvin 2026-12-18）: the folder the player's imported songs are in, one folder a song. New songs join
+     * 单曲 like any unlisted folder, free ({@link SongMeta#external()}). A copy of one of the game's own songs is not
+     * listed: its charts only fill the difficulties the game's song has not or has empty, everything else stays the
+     * game's; the tutorial's charts are replaced. Takes effect on the next {@link #load()}.
      */
-    public void setCharterSongs(FileHandle dir) {
-        charterSongs = dir;
+    public void setImports(FileHandle dir) {
+        imports = dir;
+    }
+
+    /** @return the folder of the imported songs, or null */
+    public FileHandle imports() {
+        return imports;
+    }
+
+    /** @return what became of the imported folder {@code folder} when it is one of the game's songs, else null */
+    public Copy copyOf(String folder) {
+        return copies.get(folder);
     }
 
     /**
@@ -134,6 +166,7 @@ public final class SongLibrary implements Disposable {
         songs.clear();
         byId.clear();
         tutorial = null;
+        copies.clear();
         assetIndex = readAssetIndex();
 
         String tutorialId = DEFAULT_TUTORIAL;
@@ -179,7 +212,7 @@ public final class SongLibrary implements Disposable {
         ChapterMeta lastCharted = chapters.get(0);
         for (ChapterMeta ch : chapters) if (!ch.uncharted()) lastCharted = ch;
         Set<String> found = discoverFolders();
-        if (charterSongs != null) for (FileHandle f : charterSongs.list()) if (f.isDirectory()) found.add(f.name());
+        tutorial = buildFolderSong(tutorialId, tutorialId, root.child(tutorialId));
         for (String id : found) {
             if (listed.contains(id) || id.equals(tutorialId)) continue;
             listed.add(id);
@@ -188,12 +221,92 @@ public final class SongLibrary implements Disposable {
             applySongSettings(song);
             attach(lastCharted, song);
         }
+        addImports(lastCharted);
 
-        tutorial = buildFolderSong(tutorialId, root.child(tutorialId));
         loaded = true;
         loadMillis = (System.nanoTime() - t0) / 1_000_000L;
         log("Loaded " + songs.size() + " songs (" + chartCount() + " charts) in " + chapters.size()
             + " chapters in " + loadMillis + " ms");
+    }
+
+    /** Reads the imported songs: new ones into {@code chapter}, copies of the game's own into those ({@link #fill}). */
+    private void addImports(ChapterMeta chapter) {
+        if (imports == null || !imports.isDirectory()) return;
+        List<SongMeta> own = new ArrayList<>(songs);
+        if (tutorial != null) own.add(tutorial);
+        Set<String> names = new TreeSet<>();
+        for (FileHandle f : imports.list()) if (f.isDirectory()) names.add(f.name());
+        for (String name : names) {
+            // another artist's song in a folder named like one of the game's: its id (the records' key) gets a number
+            String id = name;
+            for (int n = 2; byId.containsKey(id) || !id.equals(name) && names.contains(id); n++) id = name + " " + n;
+            SongMeta song = buildFolderSong(id, name, imports.child(name));
+            if (song == null) {
+                log("Skipping imported '" + name + "': no readable chart");
+                continue;
+            }
+            SongMeta of = tutorial != null && name.equals(tutorial.id()) ? tutorial : copied(name, song, own);
+            if (of != null) {
+                int n = fill(of, song);
+                copies.put(name, new Copy(of, n));
+                log("Imported '" + name + "' is the game's '" + of.id() + "': " + n + " chart(s) used");
+                continue;
+            }
+            song.external = true;
+            applySongSettings(song);
+            attach(chapter, song);
+        }
+    }
+
+    /**
+     * Gives the game's song {@code of} the charts of its imported copy {@code from} for the difficulties it has not
+     * or has without notes; the tutorial takes every chart. Charts without notes are never taken.
+     *
+     * @return the number of charts taken
+     */
+    private int fill(SongMeta of, SongMeta from) {
+        int n = 0;
+        for (Difficulty d : Difficulty.values()) {
+            int i = d.ordinal();
+            if (!from.present[i] || !ChartHeaderReader.notesIn(from.chartFiles[i])) continue;
+            if (of != tutorial && of.present[i] && ChartHeaderReader.notesIn(of.chartFiles[i])) continue;
+            of.present[i] = true;
+            of.chartFiles[i] = from.chartFiles[i];
+            of.constantText[i] = from.constantText[i];
+            of.constantBase[i] = from.constantBase[i];
+            of.constantMark[i] = from.constantMark[i];
+            of.constants[i] = from.constants[i];
+            of.chartTitles[i] = of.title;
+            of.charters[i] = from.charters[i];
+            n++;
+        }
+        return n;
+    }
+
+    /**
+     * 导入的歌是不是游戏自带歌的副本（§8.97、§8.98）。
+     * Finds the game's own song that the imported {@code song} in the folder {@code folder} is a copy of: the same
+     * folder name (less a copy number, {@code "name 2"}, {@code "name(1)"}) or title, and not two different artists.
+     *
+     * @return one of {@code own}, or null when the imported song is a new one
+     */
+    private static SongMeta copied(String folder, SongMeta song, List<SongMeta> own) {
+        String id = nameKey(folder), title = nameKey(song.title()), artist = nameKey(song.artist());
+        String base = nameKey(COPY_NUMBER.matcher(Normalizer.normalize(folder, Normalizer.Form.NFKC)).replaceAll(""));
+        for (SongMeta o : own) {
+            String a = nameKey(o.artist());
+            if (!artist.isEmpty() && !a.isEmpty() && !artist.equals(a)) continue;
+            for (String name : new String[]{nameKey(o.id()), nameKey(o.title())}) {
+                if (!name.isEmpty() && (name.equals(id) || name.equals(base) || name.equals(title))) return o;
+            }
+        }
+        return null;
+    }
+
+    /** @return the letters and digits of a name in lower case, font variants (𝕄, full width) as the plain ones */
+    private static String nameKey(String s) {
+        if (s == null) return "";
+        return Normalizer.normalize(s, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "");
     }
 
     private void attach(ChapterMeta chapter, SongMeta song) {
@@ -233,17 +346,17 @@ public final class SongLibrary implements Disposable {
     }
 
     private SongMeta buildSong(String id) {
-        FileHandle mine = charterSongs != null ? charterSongs.child(id) : null;
-        boolean charter = mine != null && mine.isDirectory();
-        SongMeta song = buildFolderSong(id, charter ? mine : chartsRoot.child(id));
+        SongMeta song = buildFolderSong(id, id, chartsRoot.child(id));
         if (song == null) log("Skipping '" + id + "': no readable chart");
-        else song.charterOnly = charter && !chartsRoot.child(id).exists();
         return song;
     }
 
-    /** Reads the headers of one song folder; returns null when it has no readable chart. */
-    private SongMeta buildFolderSong(String id, FileHandle folder) {
-        List<String> files = filesIn(folder, id);
+    /**
+     * Reads the headers of one song folder, called {@code name}, as the song {@code id}; returns null when it has no
+     * readable chart.
+     */
+    private SongMeta buildFolderSong(String id, String name, FileHandle folder) {
+        List<String> files = filesIn(folder, name);
         SongMeta song = new SongMeta(id, folder);
         ChartHeaderReader.Header display = null;
         int displayRank = Integer.MAX_VALUE;
@@ -252,10 +365,10 @@ public final class SongLibrary implements Disposable {
         boolean oldNames = files != null ? Difficulty.oldNames(files)
             : folder.child(Difficulty.SURFACE.oldFileName()).exists();
         for (Difficulty d : Difficulty.values()) {
-            String name = d.fileName(oldNames);
-            FileHandle f = folder.child(name);
-            if (files != null ? !containsIgnoreCase(files, name) : !f.exists()) continue;
-            if (files != null) f = folder.child(actualName(files, name));
+            String file = d.fileName(oldNames);
+            FileHandle f = folder.child(file);
+            if (files != null ? !containsIgnoreCase(files, file) : !f.exists()) continue;
+            if (files != null) f = folder.child(actualName(files, file));
             ChartHeaderReader.Header h;
             try {
                 h = ChartHeaderReader.read(f);
@@ -298,7 +411,7 @@ public final class SongLibrary implements Disposable {
             song.bpmMax = display.bpmMax;
         }
 
-        song.music = pickMusic(folder, id, files);
+        song.music = pickMusic(folder, name, files);
         song.jacket = pickNamedOrFirst(folder, files, "jacket", IMAGE_EXT, "bg");
         song.background = pickNamed(folder, files, "bg", IMAGE_EXT);
         song.resultMusic = pickNamed(folder, files, "result", AUDIO_EXT);
@@ -378,7 +491,8 @@ public final class SongLibrary implements Disposable {
     public Chart loadChart(SongMeta song, Difficulty d) throws IOException {
         FileHandle f = song.chartFile(d);
         if (f == null) throw new IOException(song.id() + " has no " + d + " chart");
-        return ChartMapper.read(f, song.music(), song.jacket());
+        // the song's values from its own folder, also for a chart filled in from an imported copy (§8.96, §8.98)
+        return ChartMapper.read(f, song.music(), song.jacket(), SongInfo.in(song.folder()));
     }
 
     /** Parses the tutorial chart (its SURFACE chart). */
@@ -436,17 +550,43 @@ public final class SongLibrary implements Disposable {
                     log("Jacket failed for " + id + ": " + e.getMessage());
                     return;
                 }
-                // the wash from the same decode, so washIfReady never decodes the jacket a second time
-                try {
-                    washFrom(file.path(), pm);
-                } catch (RuntimeException e) {
-                    washFailed.add(file.path());
-                    log("Jacket wash failed for " + file.path() + ": " + e.getMessage());
+                // the wash from the same decode, so washIfReady never decodes the jacket a second time. Only its
+                // first halving is taken before the jacket is handed over (the render thread disposes the pixmap
+                // once it uploads it); the rest runs after, so the card gets the jacket sooner (§8.96).
+                String key = file.path();
+                Pixmap half = null;
+                boolean washing = !washPixmaps.containsKey(key);
+                if (washing) {
+                    try {
+                        half = washHalf(pm);
+                    } catch (RuntimeException e) {
+                        washing = false;
+                        washFailed.add(key);
+                        log("Jacket wash failed for " + key + ": " + e.getMessage());
+                    }
+                }
+                if (washing && half == null) { // 32 px or less: washed from the jacket itself, before handing it over
+                    washing = false;
+                    try {
+                        washFrom(key, pm);
+                    } catch (RuntimeException e) {
+                        washFailed.add(key);
+                        log("Jacket wash failed for " + key + ": " + e.getMessage());
+                    }
                 }
                 Pixmap old = decodedJackets.put(id, pm);
                 if (old != null) disposeQuietly(old);
                 // released while decoding: drop it unless the render thread already took it
                 if (!wantedJackets.contains(id) && decodedJackets.remove(id, pm)) disposeQuietly(pm);
+                if (!washing) return;
+                try {
+                    washFrom(key, half);
+                } catch (RuntimeException e) {
+                    washFailed.add(key);
+                    log("Jacket wash failed for " + key + ": " + e.getMessage());
+                } finally {
+                    half.dispose();
+                }
             }
         });
         return false;
@@ -580,6 +720,19 @@ public final class SongLibrary implements Disposable {
         }
     }
 
+    /**
+     * The first halving {@link #washFrom} would make of {@code src} (a new pixmap, the caller's to dispose), or null
+     * when {@code src} is 32 px or less each way and needs none; {@code washFrom} of it gives the same wash.
+     */
+    private static Pixmap washHalf(Pixmap src) {
+        if (src.getWidth() <= 32 && src.getHeight() <= 32) return null;
+        int w = Math.max(16, src.getWidth() / 2), h = Math.max(16, src.getHeight() / 2);
+        Pixmap next = new Pixmap(w, h, Pixmap.Format.RGBA8888);
+        next.setFilter(Pixmap.Filter.BiLinear);
+        next.drawPixmap(src, 0, 0, src.getWidth(), src.getHeight(), 0, 0, w, h);
+        return next;
+    }
+
     /** The wash of the decoded jacket {@code src} under {@code key} unless it exists ({@code src} stays theirs). */
     private void washFrom(String key, Pixmap src) {
         if (washPixmaps.containsKey(key)) return;
@@ -674,6 +827,7 @@ public final class SongLibrary implements Disposable {
         for (Pixmap pm : washPixmaps.values()) disposeQuietly(pm);
         washPixmaps.clear();
         washFailed.clear();
+        wantedWashes.clear();
     }
 
     // ------------------------------------------------------------------ discovery helpers
@@ -759,7 +913,9 @@ public final class SongLibrary implements Disposable {
      *         is available (callers then probe with {@code exists()})
      */
     private List<String> filesIn(FileHandle folder, String id) {
-        if (assetIndex != null) {
+        // assets.txt knows the game's folders only: an imported "Introduction" is listed itself
+        boolean imported = imports != null && folder != null && folder.path().startsWith(imports.path() + "/");
+        if (assetIndex != null && !imported) {
             List<String> names = assetIndex.get(folder == null ? "" : relativePath(folder, id));
             if (names != null) return names;
         }

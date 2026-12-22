@@ -66,7 +66,7 @@ public final class CornerHud implements TextQueue.Deferred {
     /** One opaque fill for the capsule, the bubble and the neck between them, so the merge shows no seams. */
     private static final Color CAPSULE_FILL = opaque(Theme.mix(Theme.SHELL_CAPSULE, Theme.GOLD, 0.16f, new Color()));
     private static final Color SHELL_RIB = Theme.mix(Theme.GOLD, Theme.ABYSS_BLACK, 0.55f, new Color());
-    private static final String UNIT = " m", ZERO = "0", COMMA = ",", MINUS = "-";
+    private static final String UNIT = " m", ZERO = "0", MINUS = "-";
     /** Slices of the neck between the bubble and the capsule. */
     private static final int NECK_N = 14;
     /**
@@ -199,7 +199,7 @@ public final class CornerHud implements TextQueue.Deferred {
     /** Width of {@code -metres} in fixed NUMBER cells at {@code cap}. */
     private float depthWidth(long metres, float cap) {
         k.sb.setLength(0);
-        Fonts.appendGrouped(k.sb, -metres);
+        k.sb.append(-metres); // depths ungrouped (Anna 2026-12-21)
         return k.text.fixedWidth(cap, k.sb);
     }
 
@@ -405,30 +405,25 @@ public final class CornerHud implements TextQueue.Deferred {
     private float rollNumber(float v, long last, float cap, float x, float base, Color col, float a) {
         TextQueue q = k.text;
         k.sb.setLength(0);
-        Fonts.appendGrouped(k.sb, -last);
+        k.sb.append(-last);
         float w = q.fixedWidth(cap, k.sb);
         long iv = (long) Math.floor(v);
         float r = v - iv;
         if (iv >= last || q.isDeferring()) {
             if (iv < last) {
                 k.sb.setLength(0);
-                Fonts.appendGrouped(k.sb, -iv);
+                k.sb.append(-iv);
             }
             q.fixed(cap, k.sb, x + w, base, Align.right, col, a);
             return w;
         }
-        float cell = q.fixedWidth(cap, ZERO), comma = q.fixedWidth(cap, COMMA), rollH = cap * 1.25f;
+        float cell = q.fixedWidth(cap, ZERO), rollH = cap * 1.25f;
         int digits = 1;
         for (long n = last; n >= 10; n /= 10) digits++;
         float xr = x + w, lead = xr;
         long pow = 1;
         for (int p = 0; p < digits; p++) {
             boolean shown = p == 0 || iv >= pow, next = p == 0 || iv + 1 >= pow;
-            if (p > 0 && p % 3 == 0) {
-                xr -= comma;
-                float ca = shown ? a : (next ? a * r : 0f);
-                if (ca > 0.002f) q.fixed(cap, COMMA, xr, base, Align.left, col, ca);
-            }
             xr -= cell;
             int d = (int) ((iv / pow) % 10);
             rollCell(shown ? (char) ('0' + d) : 0, next ? (char) ('0' + (d + 1) % 10) : 0, r, xr, base, cap, rollH,

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Imported songs stay out of the system's backup: with them it passes its 25 MB limit and saves nothing at all. -->
+<full-backup-content>
+  <exclude domain="external" path="KandKGame/Charts/" />
+  <exclude domain="external" path="CharterSongs/" />
+</full-backup-content>

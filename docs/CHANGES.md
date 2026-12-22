@@ -2821,3 +2821,133 @@ Kelvin 2026-12-18（iPad 上试 8.93）：「我如果提早打，打击音效�
 * 8.92 让早按的打击音排到键本来的时刻才响，所以早按听起来和准时按一样，听不出自己早了。有了 8.93 的对齐，这条规则已经没必要。
 * 现在：按下判定了键，打击音一律马上响（`GameplayScreen.hitNanos` 返回按下的时刻）。开着「打击音对齐音乐」时，准时按的打击音正好和音乐那一拍一起响，早按就早、晚按就晚。
 * 不变：涟漪提前接住、自动播放的打击音照旧按拍子排；`GameEngine.lastInputDtMs` 留着不用。
+
+### 8.95 同步规则：游戏自带的谱以游戏为准，空谱和新手教程可以用制谱器的（2026-12-18，Kelvin）
+
+Kelvin 2026-12-18：「第一次打开以后，按照游戏包体-->本地-->制谱器自带的优先级，把Charts更新一遍。然后游戏包体本来有的歌改谱无效，其余的谱面改完了游戏包体打开后可以同步制谱器里面的谱面」「自带的谱，就是那些非空谱面」「唯一例外是新手教程，新手教程可以被覆盖」。
+
+* 游戏（`CharterSync`）：游戏包体里有的歌只从制谱器收谱面文件，而且只收游戏里没有、或者是空谱（`notes` 为空）的难度；音乐、曲绘、`song.json` 和非空谱面都用游戏自己的。新手教程 `Introduction` 的谱面都收。以前整首复制过来的游戏自带歌，开游戏时会删成只剩这些谱面。
+* 曲库（`SongLibrary`）：游戏自带的歌和新手教程仍读游戏的文件夹，`CharterSongs/<歌>/` 里有的谱面文件代替同名的那个难度；不是游戏自带的歌照旧整首读 `CharterSongs`。
+* 制谱器（安卓，`AndroidPlatform.refresh`）：同一台设备装了游戏时，任一边装好或更新后第一次打开先用游戏包体更新 `Charts`、`Introduction`（游戏有的文件盖掉本地的；游戏是空谱的难度和新手教程的谱面本地有就留着），再照旧用制谱器自带的补没有的歌。`SongsProvider` 也把改过的新手教程给游戏。
+
+### 8.96 新手教程又能开了、选歌卡片的曲绘整张淡入（2026-12-18，Anna）
+
+Anna 2026-12-18（平板 2560×1600 录屏）：「bug非常非常多」。录屏里：设置 → 其他 → 新手教程 → 开始，水面转场后回到选歌，提示「这张谱面加载失败」；选歌卡片打开时曲绘先是一块灰，有时只画出上半张、下半张还是灰的（Devouring Loop、My Soul）。
+
+* **新手教程加载失败**：§8.95 起新手教程（和游戏自带歌里空谱的难度）用的是制谱器那份谱面，放在 `CharterSongs/<歌>/`，但同步只收谱面文件，旁边没有 `song.json`。曲库读表头时用的是游戏自己文件夹的 `song.json`，所以列表里一切正常；真正开歌时 `ChartMapper.read` 却去谱面旁边找 `song.json`，找不到就没有 BPM，抛出 `missing or invalid bpm in song.json`，`Main.ChartLoad.failOrOpen` 弹出「这张谱面加载失败」。改法：新增 `ChartMapper.read(chartFile, music, jacket, SongInfo)`，`SongLibrary.loadChart` 传入 `SongInfo.in(song.folder())`，歌曲信息一律从歌曲自己的文件夹读（游戏自带歌和新手教程是游戏的文件夹，只在制谱器里的歌是 `CharterSongs` 里的）。原来的三参数 `read` 不变（照旧读谱面旁边的 `song.json`），制谱器照常编译。
+* **曲绘整张淡入**（`SongCard`）：以前曲绘到了以后在 420 ms 里从上往下扫出来，下面一直是灰的占位色；上传曲绘那几帧一卡，看起来就是「只画了上半张」。现在曲绘整张从 0 淡入到不透明（`JACKET_REVEAL` 还是 0.42 s），盖在占位色上，扫描线去掉；等待时占位色上的声呐扫线照旧。
+* **卡片一打开就请求曲绘**：以前要等卡片完全滑到位、再停 280 ms 才开始解码。现在卡片打开时立刻请求（`SongCard.jacketNow`）；280 ms（`MapStyle.JACKET_DELAY`）只留给用 ‹ › 换歌时，免得快速翻歌时每首都解码。
+* **曲绘先交出来再算光晕**（`SongLibrary.requestJacket`）：解码线程以前先把光晕用的 16×16 wash 整个缩完，才把曲绘交给画面。现在只先做第一次对半缩小（渲染线程上传后会释放原图，所以这一步必须在交出前），交出曲绘后再缩剩下的；算出来的 wash 和以前一样（`washHalf`）。
+
+English: The tutorial (and a built-in song's empty difficulty taken from the Charter) failed to load: its chart now sits in `CharterSongs/` with no `song.json` beside it, and `ChartMapper.read` looked for one there. `SongLibrary.loadChart` now passes the song folder's `SongInfo` through a new `ChartMapper.read` overload. The song card's jacket fades in whole instead of a top-down scanline reveal, is requested as soon as the card opens (the 280 ms delay stays for ‹ › switching only), and is handed over before the rest of its wash is computed.
+
+### 8.97 同步规则：制谱器里游戏自带歌的副本不再当成新歌（2026-12-18，Anna）
+
+Anna 2026-12-18：「这个规则改一下，现在反应说有大量重复的歌曲出现」。
+
+* 原因：游戏只按文件夹名认歌。制谱器导入谱面（别人分享的 zip）时同名不覆盖，另存成「Confusion 2」「Confusion 3」……；这些文件夹不是制谱器自带的，会整首同步到游戏，游戏里没有叫这个名字的文件夹，就当成新歌放进单曲，歌名、曲绘都和原来那首一样。
+* 改法（`SongLibrary.copied`）：只在制谱器里有的歌，如果是游戏自带歌（或新手教程）的副本，就不列进曲库。怎么算副本：文件夹名（去掉结尾的「 2」「(1)」）或歌名和游戏那首的文件夹名或歌名一样，而且不是两个不同的曲师（有一边没写曲师也算）。比较时不管大小写、空格、标点和花体 / 全角字。`CharterSongs` 和制谱器里的文件都不删，只是不显示，日志里写 `Not listing the Charter's …`。
+* 不变：§8.95 的规则（游戏自带的非空谱面以游戏为准，空谱和新手教程用制谱器里同名文件夹的）；制谱器里真正的新歌照旧进单曲。
+* 要在游戏里玩别人给的自带歌的空谱难度：在制谱器里打开原来那首歌，用「导入 › 导进当前难度」，不要留在「名字 2」里。
+
+English: Importing a song the Charter already has makes a folder "name 2", which the game listed as a new song. A Charter song whose folder name (less the copy number) or title matches one of the game's own, with no conflicting artist, is no longer listed. No file is deleted.
+
+### 8.98 去掉和制谱器的自动同步，游戏里加「导入谱面」（2026-12-18，Kelvin）
+
+Kelvin 2026-12-18：「那个同步游玩先不要了，制谱器就是制谱器，直接在游戏包体里加“导入铺面”而不是现在这种自动同步」。
+
+**去掉同步**（§8.86、§8.95、§8.97 的同步部分作废）
+
+* 游戏：开游戏不再读制谱器的歌。`AndroidLauncher` 不再调用 `CharterSync`，`AndroidManifest` 去掉 `<queries>`，`Main` / `SongLibrary` 不再有 `CharterSongs`。设备上旧的 `CharterSongs` 文件夹不删，只是不读了。`CharterSync.java` 没有人用了，可以删。
+* 制谱器（安卓）：去掉给游戏读歌的 `SongsProvider`（清单里的声明）和记录改过哪些歌的 `edited.txt`（`Library.writeChart`）。`SongsProvider.java` 没有人用了，可以删。反方向的 `AndroidPlatform.refresh`（装好或更新后用游戏包体里的官方谱更新制谱器）照旧。
+
+**导入谱面**（设置 → 其他，新手教程上面一行）
+
+* 「导入」：电脑选 zip 或文件夹，手机和平板用系统的文件选择器选 zip（不要存储权限）。制谱器「分享」出来的 zip 可以直接导。复制在后台线程做，完了重新读曲库，提示「导入了 N 首：……」，没有音乐的歌会点名。
+* 「重新读取」：自己往文件夹里放了歌、或删了歌以后按它，不用重开游戏。文件夹是 `KandKGame/Charts`（电脑在用户文件夹下，安卓在 `Android/data/org.kelvinizer/files/` 下），一首歌一个文件夹，这一行下面写着位置。
+* 新歌进单曲和所有曲目，不用贝壳买（`SongMeta.external()`）。再导入同一首就是更新，不会多出「名字 2」；换了文件名的音乐、曲绘，旧的那个会去掉。
+* 游戏自带歌的副本不当成新歌（沿用 §8.97 的判断：文件夹名去掉「 2」「(1)」，或歌名一样，而且不是两个不同的曲师）：只用它的谱面补游戏里没有或是空谱的难度；非空的谱面、歌曲信息、音乐和曲绘都用游戏自己的。新手教程的谱面可以被导入的换掉。空谱从不拿来用。文件夹同名、但曲师不同的是另一首歌，照常列出来，id 后面加「 2」。
+* 读包的规则和制谱器的 `ChartPackImporter` 一样（§8.80）：名字先按 UTF-8、不行再按 GBK；会解到外面的条目跳过；单个文件最大 512 MB；直接放着谱面的文件夹算一首歌，往下找 4 层，跳过 `__MACOSX`；谱面在最外层时用 zip 的名字当歌名。
+* 打歌、结算或转场的时候不会重新读曲库，等退出来再读。
+* 安卓的系统云备份不含导入的歌（`res/xml/backup_rules.xml`、`data_extraction_rules.xml`）：系统每个应用只给 25 MB，带上歌就会超，连存档都不备份了。
+* 新类：`library/SongImporter`（复制）、`library/ChartPicker`（选文件的接口）、`DesktopChartPicker`、`AndroidChartPicker`。`SongLibrary.setImports` / `copyOf`，`Main.importCharts` / `rereadCharts` / `reloadLibrary`，`ProfileStore.libraryChanged`。
+
+English: The automatic sync with the Charter is gone on both sides (old `CharterSongs` folders are left alone, unread). Settings → OTHER has IMPORT CHARTS instead: pick a zip (on the desktop also a folder), or put song folders into `KandKGame/Charts` and READ AGAIN. New songs are free and join SINGLES; importing one again updates it. A copy of one of the game's own songs only fills its missing or empty difficulties; the tutorial's charts can be replaced. Imported songs are kept out of Android's 25 MB cloud backup so that saves still fit.
+
+### 8.99 版本 0.3.2.1 / 制谱器 3.2.1（2026-12-18，Anna）
+
+Anna 2026-12-18：「把版本改成0.3.2.1，制谱器版本改成3.2.1」。
+
+* 游戏版本 0.3.2 → **0.3.2.1**：`Params.VERSION`、`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 5 → 6），README、ARCHITECTURE、DEVELOPER 里的版本号。
+* 制谱器版本 3.2 → **3.2.1**：`CharterApp.VERSION`、`gradle.properties` 的 `projectVersion`（安卓 `versionName` 跟着它，`versionCode` 1 → 2），README。谱面文件的 `"format"` 不变。
+* 0.3.2.1 包含 §8.96（新手教程加载失败、选歌卡片曲绘淡入）、§8.97（重复的歌）和 §8.98（去掉自动同步，加「导入谱面」）。
+
+English: Game 0.3.2.1 (versionCode 6) and Charter 3.2.1 (versionCode 2), with the changes of §8.96–§8.98.
+
+### 8.100 制谱器（安卓）：用游戏包体更新谱面前先备份（2026-12-20，Anna）
+
+Anna 2026-12-19：「这次更新是会把原来写的谱子顶掉吗」；2026-12-20 选了「换之前先备份」。
+
+* 规则不变（§8.95、§8.98）：同一台设备装了游戏时，任一边装好或更新后第一次打开制谱器，游戏包体里的文件照旧换掉本地的（游戏是空谱的难度和新手教程的谱面留着）。
+* 新：要换掉的本地文件（谱面、`song.json`、音乐、曲绘）先复制到 `backups/<歌>/名字-yyyyMMdd-HHmmss.扩展名`；谱面用的是「回溯」认的名字，在「回溯」里能找回。复制失败的文件不换，这次更新停下，下次打开再试。
+* 制谱器 `AndroidPlatform.refresh` / `take` / 新的 `keep`；制谱器 README 也写了。
+
+English: When the Charter on Android takes the game's charts after an install or update, every local file it is about to replace is first copied into `backups/<song>/` under the name 回溯 lists; if that copy fails the file is left alone and the refresh is retried at the next start.
+
+### 8.101 浪花的长度和波动速度可以写成曲线（2026-12-20，Kelvin）
+
+Kelvin 2026-12-20：「浪花…长度…作为可以改变的曲线参数出现」「波动速度也一样」。
+
+* 谱面：TIDE（和红色 TIDE）可以写 `widthEvents`（长度，参考单位）和 `waveSpeedEvents`（波动速度，每拍几个浪）。3.0 格式（`ChartFormatV5`）和旧格式（`LegacyChartFormat`）都读；存盘时 `waveSpeedEvents` 照写，`widthEvents` 只在有长度的浪花上写。没写这两项的谱面和以前完全一样。
+* `Note.shape`：第一个事件之前用写好的 `width` / `waveSpeed`，每个事件之后保持它的最终值（`Events.heldValue`）。`spanWidthAt`、`waveSpeedAt`；`wavePhaseAt` 把波动速度按拍累加（缓动的那段用辛普森法，8 步），所以速度变化时浪不会跳。
+* 画面（`NoteRenderer`、`TrailRenderer`）：浪花的左右两端、浪的条数、天线浪花上的珠子数都按当前拍的长度算；浪的相位用 `wavePhaseAt`。叠在一起的浪花，要波动速度和速度事件都一样（`Note.sameWaves`）才算同一组。
+* 谱面文件版本还是 3.0。
+
+English: A TIDE may carry `widthEvents` and `waveSpeedEvents`: its length and wave speed as curves (held after each event, the written values before the first). The wave phase integrates the speed so a change never makes the waves jump; bar ends, wave strips and sky beads follow the current length. Charts without them are unchanged.
+
+### 8.102 版本 0.3.3 / 制谱器 3.3（2026-12-20，Anna）
+
+Anna 2026-12-20：「把游戏的版本号改成0.3.3，制谱器是3.3」。
+
+* 游戏版本 0.3.2.1 → **0.3.3**：`Params.VERSION`、`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 6 → 7），README、ARCHITECTURE、DEVELOPER 里的版本号。
+* 制谱器版本 3.2.1 → **3.3**：`CharterApp.VERSION`、`gradle.properties` 的 `projectVersion`（安卓 `versionName` 跟着它，`versionCode` 2 → 3），README；三份制谱器说明的版本行。谱面文件的 `"format"` 还是 3.0。
+* 0.3.3 比 0.3.2.1 多了：§8.100（制谱器换谱前先备份）、§8.101（浪花长度、波动速度曲线）、§8.103（电脑上松开事件丢了以后轨道不再一直亮着）；谱面 Confusion Deep 和 𝕄𝕖𝕞𝕠𝕣𝕚𝕒 ℙ𝕝ū𝕧𝕚æ short ver 的 Abyss、Deep（2026-12-19 到 12-21）改过；制谱器 12-19、12-20 的改动（事件开关、关键帧、手机排版等，见制谱器说明）。
+
+English: Game 0.3.3 (versionCode 7) and Charter 3.3 (versionCode 3), with §8.100, §8.101, §8.103 and the chart and Charter changes of 2026-12-19 to 21.
+
+### 8.103 松开事件丢失后轨道一直亮着（2026-12-21，Anna）
+
+Anna 2026-12-21：「为什么会偶尔出现这种选中一条轨道的情况？」「是真的能够选中一条轨道，这不是长条」。
+
+* 原因：按着游戏键或鼠标时窗口失去焦点（切窗口、截图工具、输入法），松开的事件收不到，`GameEngine` 一直以为它还按着，那条轨道的光柱就一直亮，直到再按一次同一个键。
+* `GameplayScreen.dropLostInput`（每帧，只在电脑上）：引擎认为按着、系统说已经松开的键和鼠标，当场补一个松开。手机和平板不走这段。
+
+English: On the desktop a key or mouse press whose release was lost (focus change while down) is now released on the next frame, so its lane no longer stays lit.
+
+### 8.104 深度不再用逗号分组（2026-12-21，Anna）
+
+Anna 2026-12-21：「然后把深度值旁边的逗号都去掉」。
+
+* 显示深度（米）的地方都不再用千位逗号：`-1,388 m` 现在写成 `-1388 m`。
+  * 地图左上角（`MapHud`），选歌卡片的 `DEPTH -3396 / -10758 m` 和 `NEXT · -1400 m AT …` 的深度部分（`CardRecord`）。
+  * 结算右上角的深度、它的增量标签和数字滚动（`CornerHud`，滚动时也不再画逗号格），深度明细里的「深度」「谱面深度」（`ResultModel`）。
+  * 档案页的深度（`ProfileHeader`），DST 10 / OVERFLOW 每一行（`TopTab`），`ShellFormat.appendDepth` 的所有用处：下潜曲线的坐标和选中点（`DiveChart`）、玩家列表（`DiverList`）、欢迎页（`WelcomeScreen`）。
+* 分数、贝壳、珍珠、游玩次数等照旧用逗号，比如 `NEXT … AT -85,930,000` 的分数部分。
+* 制谱器里没有显示深度的地方，不用改。
+
+English: Depths in metres are no longer grouped with commas anywhere (map HUD, song card, result corner and depth rows, profile, DST 10 / OVERFLOW, dive chart, diver list, welcome); scores, shells and counts keep their grouping.
+
+### 8.105 加载动画和结算动画不再被加载卡住（2026-12-21，Anna）
+
+Anna 2026-12-21：「加载动画有时候会卡顿。我想要加载动画和实际加载分到不同的线程。实际加载的过程可以慢一点，但加载动画要流畅。结算动画有时候也有这个问题」。
+
+* 实测（电脑，Aleph-0 ABYSS）：卡顿几乎都来自字体。每种字号第一次用到时要在渲染线程上生成一页字形（每页 20 到 120 毫秒），进歌时遮罩下有 36 到 135 毫秒的帧，进结算时有一帧 390 毫秒。
+* 字体（`Fonts`）：新增后台线程 `kk-fonts`。`beginDefer` 到 `endDefer` 之间用到还没有的字号时，先拿一个现成的字号顶着，字形在后台线程生成；`pump`（`Main.render` 每帧调用）在渲染线程上只做上传贴图这一小步。不在这段里时和以前一样当场生成。
+* 进歌（`GameplayScreen`）：`begin` 只做轻的事；打开音乐、谱面的表（`engine.load`、`field.begin`、`notes.begin`、`trails.begin`）放到线程 `kk-run`（`loadRun`）；`prepareStep` 等它完成后做 `finishBegin`，文字用 `warmText` 在后台生成，字形齐了再量一遍；生成好但还没上传的字形也只由 `pump` 上传，准备途中不再等后台线程的锁。`IntroductionScreen` 的字幕改到 `warmMore`。
+* 音乐（`SongClock`）：`load` 拆成 `open`（任何线程）和 `prime`（渲染线程）。电脑上 MP3 第一次解码要 100 多毫秒，`open` 在后台线程先解开头十来秒再倒回去（`warmDecoder`，每次启动一次），`prime` 就短得多。打击音效改在启动时载入（`Main.create`），不占第一首歌的加载。
+* 结算（`ResultScreen`、`Main`）：上浮的遮罩现在和下潜一样可以等（`holdOpen`）。`present` 只做轻的事；结算音乐（`AudioService.prepareResult`）和背景图解码（`ArtCache.decode`）放到线程 `kk-result`；`prepareStep` 每帧一步：封面、背景图上传、排版和文字，都好了才放开遮罩。遮罩最短时间不变，只在没准备完时多等。
+* 游玩页和结算页（`GameplayScreen`、`ResultScreen`）以前第一次用到时才创建，各占一帧约 85 和 40 毫秒，正好落在每次启动后第一次的下潜和上浮里。现在在 `Main.create` 里、画面动起来之前就创建，启动因此多约 0.1 秒。
+* 结果（同一台电脑，带声音）：每次启动后第一次，进歌最慢的一帧从 135 毫秒降到约 41 毫秒，进结算从 390 毫秒降到约 26 毫秒；第二次起进歌最慢 24 毫秒，进结算 18 毫秒以内。
+* Android 能编译通过，没有在手机上跑过。
+
+English: Font rasters are made on a worker thread (`kk-fonts`) while a screen is prepared and uploaded by `Fonts.pump` on the GL thread; a run's music and chart tables load on `kk-run`, the result's music and background page on `kk-result`, and the result is prepared in steps under a held ASCENT cover. `SongClock.load` is split into `open` (any thread) and `prime` (GL thread).

@@ -769,10 +769,10 @@ final class NoteRenderer {
                     if (stream && st != GameEngine.STATE_PENDING && tail <= 0f && beat > n.endBeat()) continue;
                     bandBody = stream && tail > 0f;
                     nq = (bar && stacked(e, i, beat) > 1 ? 2 : 1) // as drawTide: a stacked head twice at most
-                        * ((bar ? (up ? 1 + skyBeadCount(lay, n)
-                        : NoteShapes.waveStrips(pattern, waveSpan(lay, n), lay.patternWidth())) : 0)
+                        * ((bar ? (up ? 1 + skyBeadCount(lay, n, lb)
+                        : NoteShapes.waveStrips(pattern, waveSpan(lay, n, lb), lay.patternWidth())) : 0)
                         + (bar && NoteShapes.showsPearl(n, st)
-                        ? (up ? skyBeadCount(lay, n) * (NoteShapes.PEARL_QUADS - 1)
+                        ? (up ? skyBeadCount(lay, n, lb) * (NoteShapes.PEARL_QUADS - 1)
                         : NoteShapes.t4PearlQuads(pattern, false))
                         : 0))
                         + (bandBody ? BAND_QUADS : 0);
@@ -898,8 +898,8 @@ final class NoteRenderer {
         float lp = entry.look(i - 1, beat);
         float ln = entry.look(i, beat);
         return entry.position(i - 1, p, beat) != entry.position(i, n, beat) || p.angleAt(lp) != n.angleAt(ln)
-            || p.pivotX() != n.pivotX() || p.pivotY() != n.pivotY() || p.waveSpeed() != n.waveSpeed()
-            || p.spanX() != n.spanX() || p.spanWidth() != n.spanWidth() || p.offsetXAt(lp) != n.offsetXAt(ln)
+            || p.pivotX() != n.pivotX() || p.pivotY() != n.pivotY() || !p.sameWaves(n)
+            || p.spanX() != n.spanX() || p.spanWidthAt(lp) != n.spanWidthAt(ln) || p.offsetXAt(lp) != n.offsetXAt(ln)
             || p.shownOpacityAt(lp) != n.shownOpacityAt(ln);
     }
 
@@ -937,8 +937,8 @@ final class NoteRenderer {
         if (st == GameEngine.STATE_HIT || st == GameEngine.STATE_COMPLETED) return 0f;
         float lp = entry.look(i - 1, beat);
         float ln = entry.look(i, beat);
-        if (p.pivotX() != n.pivotX() || p.pivotY() != n.pivotY() || p.waveSpeed() != n.waveSpeed()
-            || p.spanX() != n.spanX() || p.spanWidth() != n.spanWidth() || p.offsetXAt(lp) != n.offsetXAt(ln)
+        if (p.pivotX() != n.pivotX() || p.pivotY() != n.pivotY() || !p.sameWaves(n)
+            || p.spanX() != n.spanX() || p.spanWidthAt(lp) != n.spanWidthAt(ln) || p.offsetXAt(lp) != n.offsetXAt(ln)
             || p.shownOpacityAt(lp) != n.shownOpacityAt(ln)) return 0f;
         float gap = Math.abs(entry.position(i - 1, p, beat) - entry.position(i, n, beat))
             + NEAR_HALF * Math.abs(MathUtils.tanDeg(p.angleAt(lp)) - MathUtils.tanDeg(n.angleAt(ln)));
@@ -2656,7 +2656,7 @@ final class NoteRenderer {
      *         across the window
      */
     static float tideLeft(LaneLayout lay, Note n, float lb) {
-        return n.spanned() ? lay.axis() + (n.spanX() + n.offsetXAt(lb) - 0.5f * n.spanWidth()) * Field.kx()
+        return n.spanned() ? lay.axis() + (n.spanX() + n.offsetXAt(lb) - 0.5f * n.spanWidthAt(lb)) * Field.kx()
             : lay.windowLeft() + TIDE_INSET;
     }
 
@@ -2665,13 +2665,13 @@ final class NoteRenderer {
      *         float, float)}): its own length when it has one, else the window (a turned TIDE is stretched, its waves
      *         with it, so it keeps the window's count)
      */
-    static float waveSpan(LaneLayout lay, Note n) {
-        return n.spanned() ? n.spanWidth() * Field.kx() : lay.windowRight() - lay.windowLeft();
+    static float waveSpan(LaneLayout lay, Note n, float lb) {
+        return n.spanned() ? n.spanWidthAt(lb) * Field.kx() : lay.windowRight() - lay.windowLeft();
     }
 
     /** @return world x of the right end of TIDE n's bar at look beat {@code lb} ({@link #tideLeft}). */
     static float tideRight(LaneLayout lay, Note n, float lb) {
-        return n.spanned() ? lay.axis() + (n.spanX() + n.offsetXAt(lb) + 0.5f * n.spanWidth()) * Field.kx()
+        return n.spanned() ? lay.axis() + (n.spanX() + n.offsetXAt(lb) + 0.5f * n.spanWidthAt(lb)) * Field.kx()
             : lay.windowRight() - TIDE_INSET;
     }
 
@@ -2751,11 +2751,11 @@ final class NoteRenderer {
             x0 = a;
         }
         // a TIDE STREAM's head is its line's TIDE drop (Kelvin 2026-10-22), the band behind it drawn in drawBands
-        wavePhase = n.waveSpeed() * beat;
+        wavePhase = n.wavePhaseAt(beat);
         // its waves and pearls ride with the bar as it slides: still at a wave speed of 0 (Kelvin 2026-12-11: 「天线浪花
         // 判定线横移的时候，怎么感觉天线浪花在往下移动啊？地线当时感觉也在波动，尽管选择的波速是0」)
         waveShift = n.spanned() ? n.offsetXAt(lb) * Field.kx() : 0f;
-        skyBeads = up && n.spanned() ? skyBeadCount(lay, n) : 0;
+        skyBeads = up && n.spanned() ? skyBeadCount(lay, n, lb) : 0;
         mineTint = mine;
         tideDrop = !mine; // a TIDE STREAM's head in the drop's colours too (Kelvin 2026-12-11)
         float count = stacked(e, i, beat);
@@ -2794,11 +2794,11 @@ final class NoteRenderer {
      *         ({@link Note#spanned}) as many as keep the spacing of a {@link #SKY_BEAD_REF}-long one, so a short one is
      *         not crowded and a long one not sparse (Kelvin 2026-12-12: 「有长度的天键浪花现在太挤了，密度改成960长度的天键浪花的密度」)
      */
-    static int skyBeadCount(LaneLayout lay, Note n) {
+    static int skyBeadCount(LaneLayout lay, Note n, float lb) {
         int all = NoteShapes.beadCount(lay.patternLanes());
         if (!n.spanned()) return all;
         float s = beadStep(lay, 0f, SKY_BEAD_REF * Field.kx());
-        float len = n.spanWidth() * Field.kx();
+        float len = n.spanWidthAt(lb) * Field.kx();
         if (!(s > 0f) || !(len > 0f)) return all;
         return Math.max(1, Math.min(MAX_SKY_BEADS, Math.round(len / s)));
     }

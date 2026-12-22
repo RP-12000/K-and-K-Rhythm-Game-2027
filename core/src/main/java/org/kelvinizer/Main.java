@@ -14,7 +14,9 @@ import org.kelvinizer.fx.HitFx;
 import org.kelvinizer.gameplay.GameplayScreen;
 import org.kelvinizer.gameplay.IntroductionScreen;
 import org.kelvinizer.library.ChapterMeta;
+import org.kelvinizer.library.ChartPicker;
 import org.kelvinizer.library.Difficulty;
+import org.kelvinizer.library.SongImporter;
 import org.kelvinizer.library.SongLibrary;
 import org.kelvinizer.library.SongMeta;
 import org.kelvinizer.map.MapScreen;
@@ -50,6 +52,9 @@ import org.kelvinizer.ui.Toast;
 import org.kelvinizer.ui.Ui;
 import org.kelvinizer.ui.UiKit;
 
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -84,6 +89,8 @@ import java.util.concurrent.ThreadFactory;
  */
 public class Main extends Game implements KkServices {
     private static final String TAG = "Main";
+    /** Where the player's imported songs are ({@link #importFolder}). */
+    private static final String IMPORTS = "KandKGame/Charts";
     /** Gameplay depth fraction of the chapter's depth band per difficulty (DESIGN §2.6). */
     private static final float[] DIFFICULTY_DEPTH_F = {0.10f, 0.35f, 0.60f, 0.85f};
     /** How long a {@link #prefetchChart} parse stays usable by {@link #startGameplay}. */
@@ -95,6 +102,8 @@ public class Main extends Game implements KkServices {
     private AudioService audio;
     /** The platform's hit sound output (Android 8.0+), or null. */
     private final HitOutput hitOutput;
+    /** The platform's 导入谱面 picker, or null. */
+    private final ChartPicker chartPicker;
     private HitFx hitFx;
 
     private WelcomeScreen welcome;
@@ -133,9 +142,13 @@ public class Main extends Game implements KkServices {
     private final Runnable presentPendingResult = new Runnable() {
         @Override
         public void run() {
-            presentResultNow();
+            preparingResult = presentPending();
         }
     };
+    /** The result screen getting ready a piece a frame under the ASCENT ({@link #stepResult}), or null. */
+    private ResultScreen preparingResult;
+    /** The hold that keeps the ASCENT closed meanwhile. */
+    private int resultToken;
     /**
      * HitFx's High → Low auto-drop (DESIGN §5.9), run once mid-song inside {@code hitFx.update}:
      * persists LOW for this device and matches the backdrop particles to it. It deliberately
@@ -160,14 +173,22 @@ public class Main extends Game implements KkServices {
     private Profile appliedProfile;
     private ExecutorService loader;
     private boolean disposed;
+    /** A pack is being copied into the imported songs. */
+    private boolean importing;
+    /** Set while the library waits to be read again ({@link #reloadLibrary}): what to run after it. */
+    private Runnable pendingReload;
 
     /** A game whose hit sounds go through libGDX {@code Sound} (desktop). */
     public Main() {
-        this(null);
+        this(null, null);
     }
 
-    /** @param hitOutput the platform's own hit sound output (Android 8.0+), or null */
-    public Main(HitOutput hitOutput) {
+    /**
+     * @param hitOutput   the platform's own hit sound output (Android 8.0+), or null
+     * @param chartPicker the platform's picker for {@link #importCharts()}, or null
+     */
+    public Main(HitOutput hitOutput, ChartPicker chartPicker) {
+        this.chartPicker = chartPicker;
         this.hitOutput = hitOutput;
     }
 
@@ -180,8 +201,7 @@ public class Main extends Game implements KkServices {
         ui = new UiKit();
         ui.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         library = new SongLibrary();
-        String mine = System.getProperty("kk.charterSongs");      // Android: the Charter's songs on this device
-        if (mine != null) library.setCharterSongs(Gdx.files.absolute(mine));
+        library.setImports(importFolder());
         library.load();
         profiles = new ProfileStore();
         profiles.load(library);
@@ -189,6 +209,8 @@ public class Main extends Game implements KkServices {
         audio.setHitOutput(hitOutput);
         // the Android output plays the songs too, in the same stream (Kelvin 2026-10-26 20:43)
         if (hitOutput instanceof MusicOutput) audio.setMusicOutput((MusicOutput) hitOutput);
+        // the hit sounds are read and primed here, once, not under the first song's loading cover (§8.105)
+        audio.hitSound();
         hitFx = new HitFx(ui.draw());
         hitFx.setOnAutoDrop(particlesAutoDropped);
         restoreAutoDrops();
@@ -212,6 +234,10 @@ public class Main extends Game implements KkServices {
             ui.toasts().show(Lang.t("EARLIER RECORDS WERE FOUND BUT COULD NOT BE READ", "找到了以前的记录，但读不出来"),
                 Theme.LOST);
         }
+        // built now, before anything moves: made on first use, they were an 85 ms and a 40 ms frame under the first
+        // loading cover and the first result cover of a launch (§8.105)
+        gameplay();
+        result();
         switchNow(welcome());
     }
 
@@ -223,6 +249,7 @@ public class Main extends Game implements KkServices {
     public void render() {
         recoverCancelledCover();
         applyPendingSwitch();
+        if (pendingReload != null) reloadWhenIdle();
         if (prefetch != null && prefetch.expired()) prefetch = null; // never claimed: drop the chart
         if (profiles.active() != appliedProfile) applySettings();
         float delta = Gdx.graphics.getDeltaTime();
@@ -230,8 +257,11 @@ public class Main extends Game implements KkServices {
         // no autosave serialisation or disk I/O during a song (explicit saves still happen)
         profiles.setAutosaveSuspended(screen != null && (screen == gameplay || screen == introduction));
         profiles.update(delta);
+        // font pages the worker thread has finished become textures here (§8.105)
+        ui.fonts().pump();
         // a piece of a run's loading; it may draw (a hidden rehearsal), so before the window is cleared
         if (preparingLoad != null && !disposed) preparingLoad.prepareStep();
+        if (preparingResult != null && !disposed) stepResult();
         Gdx.gl.glClearColor(0f, 0f, 0f, 1f);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
         super.render();
@@ -276,6 +306,7 @@ public class Main extends Game implements KkServices {
         if (screen != null) screen.hide();
         screen = null;
         pendingScreen = null;
+        preparingResult = null;
         preparingLoad = null;
         if (loader != null) loader.shutdownNow();
         prefetch = null;
@@ -493,12 +524,25 @@ public class Main extends Game implements KkServices {
         resultPending = true;
         TransitionLayer t = ui.transitions();
         t.setCoveredLabel(null);
-        if (t.isBusy() || !t.start(TransitionLayer.Style.ASCENT, presentPendingResult)) presentResultNow();
+        if (t.isBusy()) {
+            presentResultNow();
+            return;
+        }
+        // the cover stays closed until the result screen is ready ({@link #stepResult}); pre-armed, as for the DIVE
+        resultToken = t.holdOpen();
+        if (!t.start(TransitionLayer.Style.ASCENT, presentPendingResult)) {
+            t.releaseOpen(resultToken);
+            presentResultNow();
+        }
     }
 
-    /** Hands the pending result to the result screen and switches to it (once per showResult). */
-    private void presentResultNow() {
-        if (!resultPending) return;
+    /**
+     * Hands the pending result to the result screen (once per showResult).
+     *
+     * @return the screen, getting ready ({@link ResultScreen#prepareStep}), or null when no result is pending
+     */
+    private ResultScreen presentPending() {
+        if (!resultPending) return null;
         resultPending = false;
         PlayResult r = pendingResult;
         RecordOutcome o = pendingOutcome;
@@ -507,7 +551,25 @@ public class Main extends Game implements KkServices {
         ResultScreen target = result();
         prepareFonts(target);
         target.present(r, o);
+        return target;
+    }
+
+    /** Without a cover to wait under: the result screen is made ready in this frame and shown in the next. */
+    private void presentResultNow() {
+        ResultScreen target = presentPending();
+        if (target == null) return;
+        preparingResult = null;
+        target.prepareStep(false);
         pendingScreen = target;
+    }
+
+    /** One piece of {@link ResultScreen#prepareStep} a frame under the ASCENT; then the switch, and the cover opens. */
+    private void stepResult() {
+        ResultScreen target = preparingResult;
+        if (!target.prepareStep(true)) return;
+        preparingResult = null;
+        pendingScreen = target;
+        ui.transitions().releaseOpen(resultToken);
     }
 
     /**
@@ -896,6 +958,184 @@ public class Main extends Game implements KkServices {
     public FirstRunScreen firstRun() {
         if (firstRun == null) firstRun = new FirstRunScreen(this);
         return firstRun;
+    }
+
+    // ------------------------------------------------------------------ imported songs (Kelvin 2026-12-18)
+    /**
+     * The player's imported songs, one folder a song: {@code KandKGame/Charts} in the user's home, on Android in the
+     * app's own folder on the shared storage (a computer can open it, and it needs no permission).
+     */
+    private static FileHandle importFolder() {
+        return Gdx.files.isExternalStorageAvailable() ? Gdx.files.external(IMPORTS) : Gdx.files.local(IMPORTS);
+    }
+
+    /**
+     * 导入谱面: lets the player pick a zip (on the desktop also a folder), copies its songs into the imported songs on
+     * a worker thread, reads the library again and says what happened in a toast.
+     */
+    public void importCharts() {
+        if (chartPicker == null) {
+            noPicker();
+            return;
+        }
+        if (importing) return;
+        chartPicker.pick(new ChartPicker.Listener() {
+            @Override
+            public void picked(final ChartPicker.Pack pack) {
+                Gdx.app.postRunnable(new Runnable() {
+                    @Override
+                    public void run() {
+                        startImport(pack);
+                    }
+                });
+            }
+
+            @Override
+            public void unavailable() {
+                Gdx.app.postRunnable(new Runnable() {
+                    @Override
+                    public void run() {
+                        noPicker();
+                    }
+                });
+            }
+        });
+    }
+
+    private void noPicker() {
+        ui.toasts().show(Lang.t("NO FILE PICKER ON THIS DEVICE", "这台设备没有文件选择器"), Theme.LOST);
+    }
+
+    private void startImport(final ChartPicker.Pack pack) {
+        if (disposed || importing) return;
+        importing = true;
+        ui.toasts().show(Lang.zh() ? "正在导入 " + pack.name() + " …" : "IMPORTING " + pack.name() + " …");
+        final File charts = library.imports().file();
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                SongImporter.Result r = null;
+                Throwable error = null;
+                try {
+                    r = pack.importTo(charts);
+                } catch (Exception | OutOfMemoryError e) {
+                    error = e;
+                }
+                final SongImporter.Result done = r;
+                final Throwable failed = error;
+                Gdx.app.postRunnable(new Runnable() {
+                    @Override
+                    public void run() {
+                        imported(pack, done, failed);
+                    }
+                });
+            }
+        }, "kk-import");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void imported(ChartPicker.Pack pack, final SongImporter.Result r, Throwable error) {
+        importing = false;
+        if (disposed) return;
+        if (r == null) {
+            Gdx.app.error(TAG, "import of " + pack.name() + " failed", error);
+            ui.toasts().show(error instanceof SongImporter.NoChartsException
+                ? Lang.t("NO CHARTS FOUND IN ", "里面没有谱面：") + pack.name()
+                : Lang.t("IMPORT FAILED: ", "导入失败：") + error.getMessage(), Theme.LOST);
+            return;
+        }
+        reloadLibrary(new Runnable() {
+            @Override
+            public void run() {
+                sayImported(r);
+            }
+        });
+    }
+
+    /** The new songs (and those without music), then what became of copies of the game's own songs. */
+    private void sayImported(SongImporter.Result r) {
+        List<String> fresh = new ArrayList<>(), silent = new ArrayList<>();
+        List<String> filled = new ArrayList<>(), unused = new ArrayList<>();
+        for (String name : r.songs) {
+            SongLibrary.Copy c = library.copyOf(name);
+            if (c == null) {
+                fresh.add(name);
+                if (r.noMusic.contains(name)) silent.add(name);
+            } else {
+                (c.charts > 0 ? filled : unused).add(name);
+            }
+        }
+        if (!fresh.isEmpty()) {
+            String text = (Lang.zh() ? "导入了 " + fresh.size() + " 首：" : "IMPORTED " + fresh.size() + ": ")
+                + names(fresh);
+            if (!silent.isEmpty()) {
+                text += Lang.zh() ? "（" + names(silent) + " 没有音乐）"
+                    : " (NO MUSIC: " + names(silent) + ")";
+            }
+            ui.toasts().show(text, silent.isEmpty() ? Theme.GOLD : Theme.LOST);
+        }
+        if (!filled.isEmpty()) {
+            ui.toasts().show(Lang.t("CHARTS ADDED TO THE GAME'S OWN: ", "游戏自带的歌，补上了导入的谱面：")
+                + names(filled), Theme.GOLD);
+        }
+        if (!unused.isEmpty()) {
+            ui.toasts().show(Lang.t("ALREADY IN THE GAME, NOTHING TO ADD: ", "游戏自带的歌，没有空的难度可补：")
+                + names(unused), Theme.AUTO);
+        }
+    }
+
+    /** The first few names for a toast. */
+    private static String names(List<String> list) {
+        int n = Math.min(list.size(), 4);
+        return String.join(Lang.t(", ", "、"), list.subList(0, n)) + (n < list.size() ? " …" : "");
+    }
+
+    /** 重新读取: reads the library again, for songs put into (or taken out of) the import folder by hand. */
+    public void rereadCharts() {
+        if (importing) return;
+        library.imports().mkdirs();
+        reloadLibrary(new Runnable() {
+            @Override
+            public void run() {
+                int n = 0;
+                for (SongMeta s : library.songs()) if (s.external()) n++;
+                ui.toasts().show(Lang.zh() ? "已重新读取，导入的歌有 " + n + " 首" : "READ AGAIN · IMPORTED SONGS: " + n);
+            }
+        });
+    }
+
+    /**
+     * Reads the library again and lets go of what was built from the old one (the map, the profile's thumbnails, the
+     * jackets), then runs {@code after}. It waits while a run, its result or a transition is on.
+     */
+    public void reloadLibrary(Runnable after) {
+        pendingReload = after;
+    }
+
+    private void reloadWhenIdle() {
+        if (load != null || resultPending || pendingScreen != null || ui.transitions().isBusy() || screen == null
+            || screen == gameplay || screen == introduction || screen == result || screen == calibration) return;
+        Runnable after = pendingReload;
+        pendingReload = null;
+        prefetch = null;
+        boolean onMap = screen == map;
+        MapScreen oldMap = map;
+        map = null;
+        library.dispose(); // its textures and decoder; it stays usable
+        library.load();
+        profiles.libraryChanged();
+        if (screen != profile) {
+            disposeScreen(profile);
+            profile = null;
+        }
+        if (onMap) {
+            ui.fonts().beginScreen();
+            setScreen(map()); // hides the old map, which saves where it was
+            trimFonts = true;
+        }
+        disposeScreen(oldMap);
+        after.run();
     }
 
     private static void disposeScreen(Screen s) {

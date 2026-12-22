@@ -32,8 +32,7 @@ public class AndroidLauncher extends AndroidApplication {
         configuration.useCompass = false;
         configuration.useWakelock = true;         // keep the screen on (songs are played hands-busy)
         hits = AndroidHitOutput.create(this);
-        CharterSync.run(this);                    // the Charter's songs on this device, before the library loads
-        initialize(new Main(hits), configuration);
+        initialize(new Main(hits, new AndroidChartPicker(this)), configuration);
         capFrameRate();
     }
 

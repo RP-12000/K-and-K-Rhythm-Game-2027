@@ -17,7 +17,7 @@
 | `android/src/main/java/org/kelvinizer/android/` | Android 启动器（`AndroidLauncher`）。清单文件 `AndroidManifest.xml` 和图标目录 `res/` 在 `android/` 目录下 |
 | `assets/` | 资源：谱面和曲绘（`Charts/`）、教程（`Introduction/`）、地图数据（`maps/`）、字体（`fonts/`）、开源许可证全文（`licenses/`）、粒子（`ParticleEffects/`）、音效和结算音乐槽位（`Sounds/`、`Audio/`）、背景图。桌面运行时它也是工作目录 |
 | `docs/` | 文档 |
-| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.3.2）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
+| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.3.3）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
 
 构建要点：
 
@@ -113,7 +113,9 @@
 | `ConstantLabel` | 定数怎么显示给玩家：整数加右上角的小号 `-` / `+`（.0–.3 是 `-`，.4–.6 不加，.7–.9 是 `+`；DESIGN §1.3）。排序、筛选、评分仍用精确值。 |
 | `ChartHeaderReader` | 只读谱面开头的字段（v5：格式、谱师、定数；旧格式还有标题、曲师、画师、BPM、难度名），让曲库加载很快。v5 谱面的歌曲信息由 `SongLibrary` 从 `song.json` 读。 |
 | `Difficulty` | 四个难度 SURFACE / SHALLOW / DEEP / ABYSS，谱面文件 `fileName()` 是 `Shallow.json` / `Medium.json` / `Deep.json` / `Abyss.json`（2026-11-10 起和显示名一致）；旧命名 `oldFileName()` 是 `Surface.json` / `Shallow.json` / `Deep.json` / `Abyss.json`，照样认，文件夹里有 `Surface.json` 就是旧命名（`oldNames`）。名字也是存档的键，不要改。画面上显示的名字在 `ui/Theme.DIFFICULTY_NAMES`：2026-10-27 起是 SHALLOW / MEDIUM / DEEP / ABYSS。 |
-| `SongLibrary` | 曲库：读 manifest，在每个歌曲文件夹里找音乐、谱面、曲绘、背景图和结算音乐；按需加载完整谱面（`loadChart`）和曲绘；教程也作为一首“伪歌曲”放在这里。 |
+| `SongLibrary` | 曲库：读 manifest，在每个歌曲文件夹里找音乐、谱面、曲绘、背景图和结算音乐；按需加载完整谱面（`loadChart`）和曲绘；教程也作为一首“伪歌曲”放在这里。玩家导入的歌（`setImports`，`KandKGame/Charts`）也在这里读：新歌进单曲，自带歌的副本只补空的难度（`copyOf`，CHANGES §8.98）。 |
+| `SongImporter` | 「导入谱面」：把 zip 或文件夹里的歌复制进 `KandKGame/Charts`，同名的就是更新。规则同制谱器的 `ChartPackImporter`。 |
+| `ChartPicker` | 选谱面包的平台接口；电脑 `DesktopChartPicker`（Swing），安卓 `AndroidChartPicker`（系统文件选择器）。 |
 | `SongMeta` | 一首歌的头信息：id（= 文件夹名，也是存档的键）、各难度的定数（精确值、谱面里写的文字、显示用的整数和上标）、文件、试听起点、结算音乐起点、地图上的位置微调、曲绘取景（`jacket16x9`、`jacketCircle`，`crop` 和 `circleSquare` 算裁剪）。 |
 
 ### 4.5 `play`：判定和计分

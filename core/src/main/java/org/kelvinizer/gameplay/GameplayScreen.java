@@ -227,10 +227,13 @@ public class GameplayScreen extends KkScreen<Main> {
     /**
      * Resets the screen for a new run without reallocating GL objects other than the per-song
      * jacket wash and art. Runs on the GL thread while the screen is covered and hidden (Main's
-     * contract); loads the music and prepares the clock at the lead-in. The run starts when the
-     * cover has opened.
+     * contract). It only resets and reads the settings: opening the music and working out the chart's tables go
+     * to a worker thread ({@link #loadRun}, §8.105) and the rest is done a piece a frame by {@link #prepareStep},
+     * which Main calls until the run is ready, so the loading cover keeps moving. The run starts when the cover
+     * has opened.
      */
     public void begin(Chart chart, SongMeta song, Difficulty diff, boolean autoplay) {
+        awaitWork();
         this.chart = chart;
         this.song = song;
         this.difficulty = diff;
@@ -257,65 +260,169 @@ public class GameplayScreen extends KkScreen<Main> {
         marks.clear();
         if (holdFx.length < chart.noteCount()) holdFx = new int[chart.noteCount()];
         java.util.Arrays.fill(holdFx, 0, chart.noteCount(), -1);
+        if (dragSound.length < chart.noteCount()) dragSound = new boolean[chart.noteCount()];
+        Arrays.fill(dragSound, 0, chart.noteCount(), false);
+        autoHitMs = null;
+        autoHitNext = 0;
 
-        FileHandle music = song != null && song.music() != null ? song.music() : chart.musicFile();
-        float dur = song != null ? song.durationMs() : 0f;
+        // an earlier run's music, if a load failed after opening it (hide() lets go of it otherwise): here, as
+        // closing a stream is the GL thread's
+        engine.clock().dispose();
         engine.clock().setMusicOutput(game.audio() != null ? game.audio().musicOutput() : null);
-        if (dur > 0f) engine.clock().load(music, dur);
-        else engine.clock().load(music);
-        engine.clock().setVolume(game.audio() != null ? game.audio().musicVolume() : 0.5f);
-        // decode and prime the optional hit / hold-end / mine sounds while covered (once per
-        // session), so the first judgement never waits for a load
-        if (game.audio() != null) game.audio().hitSound();
         applyOffsets();
         // the playfield's 16:10 box (Kelvin 2026-12-06): fit it before the engine and the edge entries use it
         Field.fit(Ui.worldW(), Ui.worldH());
-        engine.load(chart, autoplay);
-        autoHitMs = autoplay && game.audio() != null && game.audio().timesHits() ? hitTimes(chart) : null;
-        autoHitNext = 0;
-        if (dragSound.length < chart.noteCount()) dragSound = new boolean[chart.noteCount()];
-        Arrays.fill(dragSound, 0, chart.noteCount(), false);
-        game.hitFx().clear();
-
-        String title = song != null ? song.title() : chart.title();
         constText = song != null ? song.constantText(diff) : chart.chartConstant();
         if (constText == null) constText = "";
-        field.begin(chart);
-        // the curtain shaders and buffers, the font pages and the art are made in prepareStep, a piece a
-        // frame, still under the cover: made in the first drawn frame they stalled it long enough to let the song
-        // clock run past the first note
         // the note size sets how far a turned body reaches, so which notes slide in (DESIGN §5.4)
         notes.setStyle(settings.noteSizeScale, game.hitFx().quality() == HitFx.QUALITY_HIGH);
         notes.setHitPoint(settings.hitPointPx);
         notes.setSyncHint(settings.syncHint);
+        disposeSongArt();
+        startArtDecode();
+
+        final Chart c = chart;
+        final boolean auto = autoplay;
+        final FileHandle music = song != null && song.music() != null ? song.music() : chart.musicFile();
+        final float dur = song != null ? song.durationMs() : 0f;
+        final float volume = game.audio() != null ? game.audio().musicVolume() : 0.5f;
+        work = worker().submit(new Runnable() {
+            @Override
+            public void run() {
+                loadRun(c, auto, music, dur, volume);
+            }
+        });
+        prep = 0;
+        prepSub = 0;
+        fontTries = 0;
+        fontsClean = false;
+        startGate = 0f;
+        fastFrames = 0;
+    }
+
+    /**
+     * The worker thread's part of {@link #begin}: opens the music (reading the file, and on Android waiting for the
+     * decoder's first audio) and works out the engine's and the renderers' tables for the chart. Nothing here
+     * touches OpenGL or plays a sound, and the screen is hidden, so the GL thread reads none of this until
+     * {@link #prepareStep} has seen the work done.
+     */
+    private void loadRun(Chart chart, boolean autoplay, FileHandle music, float dur, float volume) {
+        if (dur > 0f) engine.clock().open(music, dur);
+        else engine.clock().open(music);
+        engine.clock().setVolume(volume);
+        engine.load(chart, autoplay);
+        field.begin(chart);
         notes.begin(chart);
         startBeforeFirstNote();
         trails.begin(chart);
+    }
+
+    /** The GL thread's part after {@link #loadRun}: what plays a sound or belongs to shared services. */
+    private void finishBegin() {
+        engine.clock().prime();
+        // decode and prime the optional hit / hold-end / mine sounds while covered (once per
+        // session), so the first judgement never waits for a load
+        if (game.audio() != null) game.audio().hitSound();
+        autoHitMs = autoplay && game.audio() != null && game.audio().timesHits() ? hitTimes(chart) : null;
+        autoHitNext = 0;
+        game.hitFx().clear();
         feedback.clear();
         tideWash.clear();
-        hud.begin(title, diff, constText, autoplay, settings, false);
         // the end banner waits 1 s after the music and stays 2 s, then the result (Kelvin 2026-10-17)
         // the tutorial has no end banner, but its field still closes ({@link #showT})
         engine.setFinishDelayMs(tutorial() ? FieldRenderer.SHOW_SEC * 1000f : Params.BANNER_FINISH_DELAY_MS);
-        disposeSongArt();
-        startArtDecode();
-        prep = 0;
-        prepSub = 0;
-        startGate = 0f;
-        fastFrames = 0;
+    }
+
+    /**
+     * The run's text: the HUD, the pause menu, the countdown and the end banner, and a subclass's own
+     * ({@link #warmMore}). In a deferral the font pages it needs are made on the fonts' worker thread and what it
+     * measured meanwhile may be off, so {@link #prepareStep} runs it again once they are in, until a run of it
+     * found every page.
+     *
+     * @return true when every font page it looked up was there
+     */
+    private boolean warmText(boolean defer) {
+        org.kelvinizer.ui.Fonts fonts = game.fonts();
+        int depth = fonts.pixelScaleDepth();
+        if (defer) fonts.beginDefer();
+        boolean clean = false;
+        try {
+            String title = song != null ? song.title() : chart.title();
+            hud.begin(title, difficulty, constText, autoplay, settings, true);
+            menu.prewarm();
+            overlay.begin(autoplay, !tutorial());
+            warmMore();
+            clean = true;
+        } catch (RuntimeException e) {
+            if (!defer) throw e;
+            fonts.restorePixelScale(depth); // measured on a stand-in page: run again when the pages are in
+        } finally {
+            if (defer) clean &= fonts.endDefer();
+        }
+        return clean;
+    }
+
+    /** More text to get ready with the run's ({@link #warmText}); may run more than once. For subclasses. */
+    protected void warmMore() {
+    }
+
+    /** One thread for {@link #loadRun}, made when first needed. */
+    private static java.util.concurrent.ExecutorService runLoader;
+    /** This run's {@link #loadRun}, or null. */
+    private java.util.concurrent.Future<?> work;
+
+    private static java.util.concurrent.ExecutorService worker() {
+        if (runLoader == null) {
+            runLoader = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "kk-run");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return runLoader;
+    }
+
+    /** Waits for {@link #loadRun} and passes on what it threw. */
+    private void awaitWork() {
+        java.util.concurrent.Future<?> w = work;
+        work = null;
+        if (w == null) return;
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    w.get();
+                    return;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                } catch (java.util.concurrent.ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                    throw new com.badlogic.gdx.utils.GdxRuntimeException(cause);
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     /** The next step of {@link #prepareStep}; {@link #PREP_DONE} once all are done. */
     private int prep = PREP_DONE;
     private static final int PREP_DONE = 1 << 20;
+    /** How often {@link #warmText} ran for this run, and whether its last run found every font page. */
+    private int fontTries;
+    private boolean fontsClean;
+    /** After this many runs on stand-in pages the text is made ready in one frame, as before §8.105. */
+    private static final int FONT_TRIES_MAX = 6;
 
     /**
-     * The heavy part of loading a run, one piece a frame, so the loading cover keeps moving (Kelvin 2026-12-06: the
-     * first time into a song the cover stood still for 1 to 4 s): the curtain shaders and buffers, the HUD's and the
-     * pause menu's font pages, the backdrop art, then a hidden rehearsal of the chart's curtains ({@link #rehearse}),
-     * so the first frames that really show them make nothing new and wait for nothing in the driver. Main calls it once
-     * a frame, before the window is cleared, after {@link #begin} and before it shows the screen, until it returns
-     * true.
+     * The rest of loading a run after {@link #begin}, one piece a frame, so the loading cover keeps moving (Kelvin
+     * 2026-12-06: the first time into a song the cover stood still for 1 to 4 s; 2026-12-21: it still hitched):
+     * it waits for the worker thread's part ({@link #loadRun}), then the sounds, the run's text (its font pages
+     * are made on the fonts' worker thread, {@link #warmText}), the curtain shaders and buffers, a hidden rehearsal
+     * of the chart's curtains ({@link #rehearse}), so the first frames that really show them make nothing new and
+     * wait for nothing in the driver, and the backdrop art. Main calls it once a frame, before the window is
+     * cleared, after {@link #begin} and before it shows the screen, until it returns true.
      *
      * @return true when the run is ready to show
      */
@@ -324,16 +431,31 @@ public class GameplayScreen extends KkScreen<Main> {
         int step = prep++;
         switch (step) {
             case 0:
+                if (work != null && !work.isDone()) {
+                    prep = 0;
+                    return false;
+                }
+                awaitWork();
+                finishBegin();
+                return false;
+            case 1:
+                fontTries = 1;
+                fontsClean = warmText(true);
+                return false;
+            case 2:
                 // the curtain shaders, one a frame, then their buffers
-                if (curtainFx.prewarmStep(prepSub++)) prep = 0;
+                if (curtainFx.prewarmStep(prepSub++)) prep = 2;
                 else prepSub = 0;
                 return false;
-            case 1: menu.prewarm(); return false;
-            case 2: overlay.begin(autoplay, !tutorial()); return false;
             case 3: rehearse(); return false;
             case 4:
-                // the HUD's font pages, one a frame
-                if (!hud.warmStep()) prep = 4;
+                // the text again once its font pages are in, until it found them all
+                if (game.fonts().warming()) {
+                    prep = 4;
+                } else if (!fontsClean) {
+                    fontsClean = warmText(++fontTries <= FONT_TRIES_MAX);
+                    prep = 4;
+                }
                 return false;
             default:
                 // the backdrop art, decoded meanwhile on its own thread: waited for here at most a second more
@@ -652,6 +774,11 @@ public class GameplayScreen extends KkScreen<Main> {
 
     @Override
     public void dispose() {
+        try {
+            awaitWork(); // the worker thread is not opening the music any more
+        } catch (RuntimeException e) {
+            // a load that failed: nothing to release for it
+        }
         engine.clock().dispose();
         fade.dispose();
         curtainFx.dispose();
@@ -704,6 +831,7 @@ public class GameplayScreen extends KkScreen<Main> {
                 engine.start();
             }
         }
+        dropLostInput();
         engine.update();
         queueAutoHits();
         float runDelta = started && !menuOpen && !engine.isPaused() ? delta : 0f;
@@ -1305,6 +1433,22 @@ public class GameplayScreen extends KkScreen<Main> {
             game.audio().playHit(null);
         }
         return GameKeys.slotOf(keycode) >= 0;
+    }
+
+    /**
+     * Releases gameplay keys and mouse presses whose "up" event never arrived (the window lost
+     * focus while they were down), so their lane does not stay lit. Desktop only: there the polled
+     * state and the events come from the same poll; on a phone the event may still be queued.
+     */
+    private void dropLostInput() {
+        if (Gdx.app.getType() != com.badlogic.gdx.Application.ApplicationType.Desktop) return;
+        for (int s = 0; s < GameKeys.SLOTS; s++) {
+            int key = GameKeys.keycode(s);
+            if (engine.keyDown(s) && key >= 0 && !Gdx.input.isKeyPressed(key)) engine.keyUp(key, engine.clock().nanoTime());
+        }
+        for (int p = 0; p < GameEngine.MAX_POINTERS; p++) {
+            if (engine.pointerDown(p) && !Gdx.input.isTouched(p)) engine.touchCancelled(p, engine.clock().nanoTime());
+        }
     }
 
     @Override

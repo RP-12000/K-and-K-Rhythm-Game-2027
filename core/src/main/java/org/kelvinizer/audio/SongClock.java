@@ -197,13 +197,22 @@ public final class SongClock implements Disposable {
      * @return false when the music could not be created (the clock still runs on nanoTime)
      */
     public boolean load(FileHandle file) {
+        return load(file, headerDurationMs(file));
+    }
+
+    /** {@link #open(FileHandle, float)} with the duration from the WAV or MP3 header, else 0 (unknown). */
+    public boolean open(FileHandle file) {
+        return open(file, headerDurationMs(file));
+    }
+
+    private static float headerDurationMs(FileHandle file) {
         float dur = 0f;
         if (file != null && "wav".equalsIgnoreCase(file.extension())) {
             dur = WavDurationUtil.getDurationMillisSafe(file);
         } else if (Mp3Info.isMp3(file)) {
             dur = Mp3Info.durationMs(file);
         }
-        return load(file, dur);
+        return dur;
     }
 
     /**
@@ -212,7 +221,22 @@ public final class SongClock implements Disposable {
      * @return false when the music could not be created
      */
     public boolean load(FileHandle file, float knownDurationMs) {
+        boolean ok = open(file, knownDurationMs);
+        prime();
+        return ok;
+    }
+
+    /**
+     * {@link #load(FileHandle, float)} without playing anything: it reads the file and makes the player, which may
+     * take a while (on Android the game's own output waits for the decoder's first audio), so gameplay calls it on
+     * a worker thread (§8.105) while nothing else uses this clock, then {@link #prime} on the GL thread. The
+     * earlier music must be let go of first ({@link #dispose}, GL thread).
+     *
+     * @return false when the music could not be created
+     */
+    public boolean open(FileHandle file, float knownDurationMs) {
         disposeMusic();
+        needsPrime = false;
         Music m = null;
         boolean own = false;
         if (file != null && musicOutput != null) {
@@ -239,8 +263,40 @@ public final class SongClock implements Disposable {
         }
         // MP3 on desktop starts late (Info frame, encoder and decoder delay): play it that much earlier
         if (m != null) audioDelayMs = Mp3Info.startDelayMs(file);
-        if (m != null && audioDelayMs > 0f) primeStream();
+        needsPrime = m != null && audioDelayMs > 0f;
+        if (needsPrime) warmDecoder(m);
         return m != null;
+    }
+
+    private static volatile boolean decoderWarm;
+
+    /**
+     * Desktop, once a launch: decodes the stream's first seconds here, on the caller's (worker) thread, and rewinds
+     * it. The first decode of a launch is some 100 ms of class loading, and slow until it is compiled; after this
+     * {@link #prime} on the GL thread costs far less (§8.105). The desktop backend's music has read(byte[]) and
+     * reset() for this; any other is left alone.
+     */
+    private static void warmDecoder(Music m) {
+        if (decoderWarm) return;
+        decoderWarm = true;
+        try {
+            java.lang.reflect.Method read = m.getClass().getMethod("read", byte[].class);
+            java.lang.reflect.Method reset = m.getClass().getMethod("reset");
+            byte[] scratch = new byte[4096 * 12];
+            for (int i = 0; i < 40; i++) read.invoke(m, (Object) scratch);
+            reset.invoke(m);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // not the desktop stream: nothing to warm
+        }
+    }
+
+    /** The music {@link #open} made needs {@link #primeStream}. */
+    private boolean needsPrime;
+
+    /** GL thread, after {@link #open}: a desktop MP3 decodes its first buffers now, silently, not as the song starts. */
+    public void prime() {
+        if (needsPrime && music != null) primeStream();
+        needsPrime = false;
     }
 
     private static Music newMusic(FileHandle f) {

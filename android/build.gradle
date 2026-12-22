@@ -40,8 +40,8 @@ android {
     applicationId 'org.kelvinizer'
     minSdkVersion 21
     targetSdkVersion 36
-    versionCode 5
-    versionName "0.3.2"
+    versionCode 7
+    versionName "0.3.3"
   }
   compileOptions {
     sourceCompatibility "11"

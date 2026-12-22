@@ -183,8 +183,9 @@ public class ResultScreen extends KkScreen<Main> {
 
     // ------------------------------------------------------------------ present
     /**
-     * Shows {@code r} with its record {@code o} (called while covered). Builds every string, the
-     * timeline, the jacket aura and the layout once. Main never passes a null outcome: autoplay
+     * Shows {@code r} with its record {@code o} (called while covered). Builds every string and the timeline
+     * now; the jacket, the layout and the text follow in {@link #prepareStep}, which the caller runs until it
+     * returns true before it shows the screen (§8.105: all in one frame, they stopped the cover for 0.15 to 0.4 s). Main never passes a null outcome: autoplay
      * and unrecordable runs have {@code o.recorded() == false}; the tutorial has
      * {@code o.tutorial() == true} (DESIGN §6.6).
      */
@@ -236,16 +237,131 @@ public class ResultScreen extends KkScreen<Main> {
         retry.setLabel(model.tutorial ? REPLAY : RETRY);
         retry.cancel();
         cont.cancel();
-        aura = game.library().wash(song); // the library's 16×16 jacket wash (shared with gameplay)
-        jacket.setJacket(song != null ? game.library().jacket(song) : null, song != null ? song.jacket16x9() : null,
-            aura);
-        if (!resultPageTried && s != null && s.backgroundArt) {
-            resultPageTried = true;
-            resultPage = game.art().acquire(RESULT_PAGE);
+        wantPage = !resultPageTried && s != null && s.backgroundArt;
+        com.badlogic.gdx.graphics.Pixmap stale = takePage();
+        if (stale != null) stale.dispose();
+        // off the GL thread: the result music is opened, and the background page (once a session) decoded
+        final SongMeta music = song;
+        final boolean page = wantPage;
+        java.util.concurrent.FutureTask<com.badlogic.gdx.graphics.Pixmap> job =
+            new java.util.concurrent.FutureTask<>(() -> {
+                game.audio().prepareResult(music);
+                return page ? org.kelvinizer.ui.ArtCache.decode(RESULT_PAGE) : null;
+            });
+        Thread th = new Thread(job, "kk-result");
+        th.setDaemon(true);
+        th.start();
+        pageJob = job;
+        // the jacket is decoded on the library's thread meanwhile (it is usually still loaded from the map)
+        if (song != null) game.library().requestJacket(song);
+        presented = false;
+        prep = 0;
+        prepFrom = 0L;
+        fontTries = 0;
+        fontsClean = false;
+    }
+
+    /** The next piece of {@link #prepareStep}. */
+    private int prep = PREP_DONE;
+    private static final int PREP_DONE = 1 << 20;
+    private long prepFrom;
+    private boolean wantPage;
+    /** How often {@link #layoutAndWarm} ran for this result, and whether its last run found every font page. */
+    private int fontTries;
+    private boolean fontsClean;
+    /** After this many runs on stand-in pages the layout is made in one frame, as before §8.105. */
+    private static final int FONT_TRIES_MAX = 6;
+
+    /**
+     * The rest of {@link #present}, a piece a call (a frame, under the cover): the jacket once it is decoded, the
+     * background page, then the layout and the text, whose font pages are made on the fonts' worker thread
+     * ({@link Fonts#beginDefer}); what was measured before they were in is measured again.
+     *
+     * @param wait false to finish everything in this call (no cover to wait under)
+     * @return true when the result is ready to show
+     */
+    public boolean prepareStep(boolean wait) {
+        while (prep < PREP_DONE) {
+            switch (prep) {
+                case 0: {
+                    // the jacket, decoded meanwhile: waited for at most a second
+                    if (prepFrom == 0L) prepFrom = System.nanoTime();
+                    boolean ready = song == null || song.jacket() == null
+                        || game.library().jacketIfReady(song) != null;
+                    if (wait && !ready && System.nanoTime() - prepFrom < 1_000_000_000L) return false;
+                    aura = game.library().wash(song); // the library's 16×16 jacket wash (shared with gameplay)
+                    jacket.setJacket(song != null ? game.library().jacket(song) : null,
+                        song != null ? song.jacket16x9() : null, aura);
+                    prep = 1;
+                    break;
+                }
+                case 1: {
+                    // the worker thread's part: the result music opened, the background page decoded
+                    if (wait && pageJob != null && !pageJob.isDone()) return false;
+                    com.badlogic.gdx.graphics.Pixmap pm = takePage();
+                    if (wantPage) {
+                        wantPage = false;
+                        resultPageTried = true;
+                        resultPage = game.art().acquire(RESULT_PAGE, pm);
+                    } else if (pm != null) {
+                        pm.dispose();
+                    }
+                    prep = 2;
+                    break;
+                }
+                case 2:
+                    if (wait && game.fonts().warming()) return false; // pages asked for earlier: take those in first
+                    fontsClean = layoutAndWarm(wait && ++fontTries <= FONT_TRIES_MAX);
+                    if (fontsClean) prep = 3;
+                    break;
+                default:
+                    if (wait && game.fonts().warming()) return false; // prewarmed pages still on their way
+                    presented = true;
+                    prep = PREP_DONE;
+                    break;
+            }
+            if (wait) return prep >= PREP_DONE; // one piece a frame
         }
-        relayout();
-        warmText();
-        presented = true;
+        return true;
+    }
+
+    /** The worker thread's part of {@link #present} (its result: the decoded background page, or null), or null. */
+    private java.util.concurrent.Future<com.badlogic.gdx.graphics.Pixmap> pageJob;
+
+    /** @return the decoded background page (waits for it), or null; the job is taken either way. */
+    private com.badlogic.gdx.graphics.Pixmap takePage() {
+        java.util.concurrent.Future<com.badlogic.gdx.graphics.Pixmap> job = pageJob;
+        pageJob = null;
+        if (job == null) return null;
+        try {
+            return job.get();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * The layout and every text measure and prewarm. In a deferral no font page is made in this frame: a page
+     * that is missing is made on the worker thread and measured on a stand-in meanwhile.
+     *
+     * @return true when every font page looked up was there
+     */
+    private boolean layoutAndWarm(boolean defer) {
+        Fonts fonts = game.fonts();
+        int depth = fonts.pixelScaleDepth();
+        if (defer) fonts.beginDefer();
+        boolean clean = false;
+        try {
+            relayout();
+            warmText();
+            clean = true;
+        } catch (RuntimeException e) {
+            if (!defer) throw e;
+            fonts.restorePixelScale(depth); // measured on a stand-in page: again when the pages are in
+        } finally {
+            if (defer) clean &= fonts.endDefer();
+        }
+        return clean;
     }
 
     /** True once the whole choreography has played (idle state); for tests and tooling. */
@@ -293,6 +409,8 @@ public class ResultScreen extends KkScreen<Main> {
     @Override
     public void dispose() {
         aura = null; // the library's
+        com.badlogic.gdx.graphics.Pixmap page = takePage();
+        if (page != null) page.dispose();
         if (resultPage != null) game.art().release(RESULT_PAGE);
         resultPage = null;
         game.glitch().freeState(titleState);

@@ -192,7 +192,7 @@ public final class ProfileHeader {
         shells.setLength(0);
         Fonts.appendGrouped(shells, Math.round(s.shells));
         depth.setLength(0);
-        Fonts.appendGrouped(depth, -Math.max(0L, (long) s.depth)); // below the surface: -2,560
+        depth.append(-Math.max(0L, (long) s.depth)); // below the surface, ungrouped: -2560
         plays.setLength(0);
         Fonts.appendGrouped(plays, Math.round(s.plays));
         playTime.setLength(0);

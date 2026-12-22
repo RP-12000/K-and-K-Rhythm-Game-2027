@@ -21,6 +21,10 @@ import com.badlogic.gdx.utils.IntMap;
 import com.badlogic.gdx.utils.ObjectMap;
 
 import java.nio.IntBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 字体服务：按角色（DISPLAY、NUMBER、UI、UI_BOLD 等）和字高（世界单位）取字体，
@@ -75,7 +79,15 @@ import java.nio.IntBuffer;
  * {@link #drawDigits}, or wrap any call in {@link #pushPixelScale}{@code (Ui.pxPerWorld() × r / c)}
  * and {@link #popPixelScale()}.
  *
- * <p>Owned by Main (never static); dispose once. Not thread-safe (GL thread only).
+ * <p><b>Rasters made off the render thread (§8.105).</b> Between {@link #beginDefer} and {@link #endDefer} (a screen
+ * getting ready under a transition cover) a raster that is not made yet is rasterised on a worker thread
+ * ({@code kk-fonts}: FreeType and the packing, the slow part) instead of in the calling frame: {@link #prewarm} only
+ * asks for it, and a lookup meanwhile gets a stand-in raster of the same face and counts as a miss, so the caller
+ * runs its measuring again once {@link #warming} is false. {@link #pump} (Main, once a frame) turns the finished
+ * rasters into textures: the shared page in one upload, pages of their own one a frame. Outside a deferral a lookup
+ * is as before, except that it waits for a raster already being made instead of making it twice.
+ *
+ * <p>Owned by Main (never static); dispose once. Every public method is for the GL thread only.
  */
 public final class Fonts implements Disposable {
 
@@ -229,6 +241,50 @@ public final class Fonts implements Disposable {
     /** Current screen epoch; see {@link #beginScreen}. */
     private int epoch;
 
+    // ---- rasters made on the worker thread (§8.105)
+    /**
+     * Guards the shared page ({@link #sharedPacker}, {@link #sharedArea}, {@link #sharedClosed},
+     * {@link #sharedPageSize}): one raster at a time is packed into it, on either thread.
+     */
+    private final ReentrantLock sharedLock = new ReentrantLock();
+    /** The rasters asked for and not yet in {@link #cache}, in the order asked (GL thread). */
+    private final Array<Warm> warms = new Array<>();
+    /** The worker's own generators (a FreeType face is not shared between threads); worker thread only. */
+    private final ObjectMap<String, FreeTypeFontGenerator> workerGenerators = new ObjectMap<>();
+    private ExecutorService rasterThread;
+    /** True between {@link #beginDefer} and {@link #endDefer}. */
+    private boolean deferring;
+    /** Lookups since {@link #beginDefer} that got a stand-in. */
+    private int misses;
+
+    /** A raster being made on the worker thread. */
+    private static final class Warm {
+        final Role role;
+        final GlyphSet set;
+        final int bucket, key;
+        /** Set when nobody wants it any more: a job that has not started makes nothing. */
+        volatile boolean dropped;
+        Future<Raster> job;
+
+        Warm(Role role, GlyphSet set, int bucket, int key) {
+            this.role = role;
+            this.set = set;
+            this.bucket = bucket;
+            this.key = key;
+        }
+    }
+
+    /** What the worker made: the glyphs, packed into pixmaps; the textures and the font are made on the GL thread. */
+    private static final class Raster {
+        FreeTypeFontGenerator.FreeTypeBitmapFontData data;
+        /** True when the glyphs are on the shared page, else on {@link #own}. */
+        boolean shared;
+        PixmapPacker own;
+        int area;
+        /** Set when it could not be made (the GL thread then makes it itself, as before). */
+        RuntimeException error;
+    }
+
     /** Creates the service; generators and fonts are created lazily (or via {@link #prewarm}). */
     public Fonts() {
     }
@@ -242,15 +298,49 @@ public final class Fonts implements Disposable {
 
     /** Disposes every cached font and both shared packers (fonts regenerate lazily). */
     public void clearCache() {
+        dropWarms();
         for (IntMap.Entry<Entry> e : cache.entries()) disposeEntry(e.value);
         cache.clear();
         disposePacker(cjkPacker);
         cjkPacker = null;
-        disposePacker(sharedPacker);
-        sharedPacker = null;
-        sharedArea = 0L;
-        sharedClosed = false;
+        sharedLock.lock();
+        try {
+            disposePacker(sharedPacker);
+            sharedPacker = null;
+            sharedArea = 0L;
+            sharedClosed = false;
+        } finally {
+            sharedLock.unlock();
+        }
         cachePpw = -1f;
+    }
+
+    /** Lets go of every raster on its way (waiting for the one being made) and frees what they made. */
+    private void dropWarms() {
+        for (int i = 0; i < warms.size; i++) warms.get(i).dropped = true;
+        for (int i = 0; i < warms.size; i++) {
+            Raster r = await(warms.get(i));
+            if (r != null) disposePacker(r.own); // glyphs on the shared page go with that page
+        }
+        warms.clear();
+    }
+
+    /** @return what the job made (waits for it), or null when it made nothing. */
+    private static Raster await(Warm w) {
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    return w.job.get();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                } catch (Exception e) {
+                    return null;
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -350,6 +440,16 @@ public final class Fonts implements Disposable {
         pixelScaleOverride = pxPerUnit;
     }
 
+    /** @return how many {@link #pushPixelScale} calls are open (see {@link #restorePixelScale}) */
+    public int pixelScaleDepth() {
+        return scaleDepth;
+    }
+
+    /** Pops back to {@code depth} open pushes: for a caller whose text code threw between a push and its pop. */
+    public void restorePixelScale(int depth) {
+        while (scaleDepth > Math.max(0, depth)) popPixelScale();
+    }
+
     /** Restores the pixel scale in effect before the matching {@link #pushPixelScale(float)}. */
     public void popPixelScale() {
         if (scaleDepth <= 0) {
@@ -360,9 +460,142 @@ public final class Fonts implements Disposable {
         pixelScaleOverride = scaleDepth < SCALE_STACK ? scaleStack[scaleDepth] : -1f;
     }
 
-    /** Generates the font for (role, refPx, set) now, e.g. during loading. */
+    /**
+     * Generates the font for (role, refPx, set) now, e.g. during loading. In a deferral ({@link #beginDefer}) it is
+     * only asked for: the worker thread makes it and {@link #pump} takes it in.
+     */
     public void prewarm(Role role, float refPx, GlyphSet set) {
-        entry(role, refPx, set);
+        if (!deferring || role == Role.CJK) {
+            entry(role, refPx, set);
+            return;
+        }
+        int bucket = quantize(refPx * ppw(), set.small ? MAX_PX_SMALL : MAX_PX);
+        int key = key(role, set, bucket);
+        Entry e = cache.get(key);
+        if (e != null) {
+            e.epoch = epoch;
+            e.frame = frameId();
+        } else {
+            request(role, set, bucket, key);
+        }
+    }
+
+    /**
+     * Starts a deferral: until {@link #endDefer} no raster is made in the calling frame (see the class notes). A
+     * screen getting ready under a cover brackets its measuring and prewarming with the two, and runs that again
+     * once {@link #warming} is false whenever {@code endDefer} reported a miss.
+     */
+    public void beginDefer() {
+        deferring = true;
+        misses = 0;
+    }
+
+    /** @return true when every lookup since {@link #beginDefer} got its own raster (nothing was measured on a stand-in) */
+    public boolean endDefer() {
+        deferring = false;
+        return misses == 0;
+    }
+
+    /** @return true while rasters asked for are still on their way ({@link #pump} takes them in) */
+    public boolean warming() {
+        return warms.size > 0;
+    }
+
+    /**
+     * Takes in the rasters the worker thread has finished, once all asked for are done: those on the shared page
+     * together (one upload of that page), then one page of its own a call. Main calls it once a frame.
+     */
+    public void pump() {
+        if (warms.size == 0) return;
+        for (int i = 0; i < warms.size; i++) if (!warms.get(i).job.isDone()) return;
+        boolean ownTaken = false;
+        for (int i = 0; i < warms.size; i++) {
+            Warm w = warms.get(i);
+            Raster r = await(w);
+            boolean shared = r != null && r.shared;
+            if (!shared && ownTaken) continue; // one page of its own a frame
+            warms.removeIndex(i--);
+            if (!shared) ownTaken = true;
+            if (cache.containsKey(w.key)) { // made meanwhile by a lookup that could not wait
+                if (r != null) disposePacker(r.own);
+                continue;
+            }
+            Entry e;
+            try {
+                e = adopt(w, r);
+            } catch (RuntimeException ex) {
+                if (Gdx.app != null) Gdx.app.error("Fonts", "raster " + w.role + " " + w.bucket + ": " + ex);
+                continue; // a lookup makes it the old way, and reports the error where it is used
+            }
+            store(w.key, e);
+        }
+    }
+
+    private static int key(Role role, GlyphSet set, int bucket) {
+        return (role.ordinal() << 16) | (set.ordinal() << 10) | bucket;
+    }
+
+    private Warm warmOf(int key) {
+        for (int i = 0; i < warms.size; i++) if (warms.get(i).key == key) return warms.get(i);
+        return null;
+    }
+
+    /** Asks the worker thread for a raster unless it is on its way already. */
+    private Warm request(final Role role, final GlyphSet set, final int bucket, int key) {
+        Warm w = warmOf(key);
+        if (w != null) return w;
+        if (maxSide == 0) maxSide = sharedSide(); // asks the GPU: here, not on the worker
+        final Warm made = new Warm(role, set, bucket, key);
+        made.job = rasterThread().submit(new java.util.concurrent.Callable<Raster>() {
+            @Override
+            public Raster call() {
+                return made.dropped ? null : rasterize(role, set, bucket);
+            }
+        });
+        warms.add(made);
+        return made;
+    }
+
+    private ExecutorService rasterThread() {
+        if (rasterThread == null) {
+            rasterThread = Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "kk-fonts");
+                    t.setDaemon(true);
+                    // the frame comes first where cores are few
+                    t.setPriority(Thread.NORM_PRIORITY - 1);
+                    return t;
+                }
+            });
+        }
+        return rasterThread;
+    }
+
+    /** A cached raster to measure with while the wanted one is being made: the same face if there is one. */
+    private Entry standIn(Role role, GlyphSet set) {
+        Entry best = null;
+        int bestRank = 0;
+        for (IntMap.Entry<Entry> me : cache.entries()) {
+            Entry e = me.value;
+            if (e.role == Role.CJK) continue;
+            int rank = e.role == role ? (e.set == set ? 4 : (e.set == GlyphSet.FULL ? 3 : 0))
+                : (e.set == GlyphSet.FULL ? 1 : 0);
+            if (rank > bestRank) {
+                best = e;
+                bestRank = rank;
+            }
+        }
+        return best;
+    }
+
+    /** Puts a new raster into the cache, as {@link #entry} does. */
+    private void store(int key, Entry e) {
+        cache.put(key, e);
+        if (cachePpw < 0f && pixelScaleOverride <= 0f) cachePpw = Ui.pxPerWorld();
+        e.epoch = epoch;
+        e.frame = frameId();
+        if (e.own != null) trim();
     }
 
     /**
@@ -407,9 +640,13 @@ public final class Fonts implements Disposable {
 
     @Override
     public void dispose() {
-        clearCache();
+        clearCache(); // waits for the worker's rasters: it is idle from here on
+        if (rasterThread != null) rasterThread.shutdown();
+        rasterThread = null;
         for (ObjectMap.Entry<String, FreeTypeFontGenerator> g : generators.entries()) g.value.dispose();
         generators.clear();
+        for (ObjectMap.Entry<String, FreeTypeFontGenerator> g : workerGenerators.entries()) g.value.dispose();
+        workerGenerators.clear();
     }
 
     // ------------------------------------------------------------------ public API
@@ -841,17 +1078,33 @@ public final class Fonts implements Disposable {
         if (role == Role.CJK) set = GlyphSet.FULL;
         float px = refPx * ppw();
         int bucket = quantize(px, set.small ? MAX_PX_SMALL : MAX_PX);
-        int key = (role.ordinal() << 16) | (set.ordinal() << 10) | bucket;
+        int key = key(role, set, bucket);
         Entry e = cache.get(key);
-        boolean fresh = e == null;
-        if (fresh) {
-            e = generate(role, set, bucket);
-            cache.put(key, e);
-            if (cachePpw < 0f && pixelScaleOverride <= 0f) cachePpw = Ui.pxPerWorld();
+        if (e != null) {
+            e.epoch = epoch;
+            e.frame = frameId();
+            return e;
         }
-        e.epoch = epoch;
-        e.frame = frameId();
-        if (fresh && e.own != null) trim();
+        Warm w = warmOf(key);
+        if (deferring && role != Role.CJK) {
+            // not in this frame: the worker makes it, and the caller measures on a stand-in for now
+            // (also one that is made but not uploaded yet: pump() does that, once the worker has let go of the page)
+            if (w == null) w = request(role, set, bucket, key);
+            Entry s = standIn(role, set);
+            if (s != null) {
+                misses++;
+                return s;
+            }
+        }
+        if (w != null) {
+            // on its way: wait for it rather than make it twice
+            warms.removeValue(w, true);
+            Raster r = await(w);
+            e = adopt(w, r);
+        } else {
+            e = generate(role, set, bucket);
+        }
+        store(key, e);
         return e;
     }
 
@@ -876,7 +1129,7 @@ public final class Fonts implements Disposable {
         return g;
     }
 
-    private Entry generate(Role role, GlyphSet set, int capPx) {
+    private static FreeTypeFontGenerator.FreeTypeFontParameter parameter(Role role, GlyphSet set, int capPx) {
         FreeTypeFontGenerator.FreeTypeFontParameter p = new FreeTypeFontGenerator.FreeTypeFontParameter();
         p.size = Math.max(4, Math.round(capPx / role.capRatio));
         p.characters = charsFor(role, set);
@@ -884,6 +1137,22 @@ public final class Fonts implements Disposable {
         p.magFilter = Texture.TextureFilter.Linear;
         p.kerning = true;
         p.spaceX = role.tracking > 0f ? Math.round(role.tracking * p.size) : 0;
+        return p;
+    }
+
+    /** Makes a raster in the calling frame (GL thread); the shared page is this thread's while it does. */
+    private Entry generate(Role role, GlyphSet set, int capPx) {
+        sharedLock.lock();
+        try {
+            return generateLocked(role, set, capPx);
+        } finally {
+            sharedLock.unlock();
+        }
+    }
+
+    private Entry generateLocked(Role role, GlyphSet set, int capPx) {
+        if (maxSide == 0) maxSide = sharedSide();
+        FreeTypeFontGenerator.FreeTypeFontParameter p = parameter(role, set, capPx);
         int area = estimateArea(role, set, p.size, p.characters.length());
         boolean shared = false;
         PixmapPacker own = null;
@@ -893,7 +1162,8 @@ public final class Fonts implements Disposable {
             p.packer = cjkPacker;
         } else if (sharedEligible(area)) {
             if (sharedPacker == null) {
-                sharedPageSize = sharedSide();
+                if (maxSide == 0) maxSide = sharedSide();
+                sharedPageSize = maxSide;
                 sharedPacker = newPacker(sharedPageSize, new PixmapPacker.SkylineStrategy());
             }
             p.packer = sharedPacker;
@@ -929,6 +1199,12 @@ public final class Fonts implements Disposable {
             p.packer = own;
             font = generateInto(role, p, own);
         }
+        return finish(font, role, set, capPx, shared, own, area);
+    }
+
+    /** The cache entry of a font just made: its aliases and the metrics drawing needs. */
+    private static Entry finish(BitmapFont font, Role role, GlyphSet set, int capPx, boolean shared, PixmapPacker own,
+                                int area) {
         font.setUseIntegerPositions(false);
         BitmapFont.BitmapFontData data = font.getData();
         if (role.isMokoto()) {
@@ -967,6 +1243,104 @@ public final class Fonts implements Disposable {
         }
     }
 
+    /**
+     * Worker thread: rasterises and packs the glyphs of a raster, as {@link #generate} does, but makes no texture
+     * and no font ({@link #adopt} does, on the GL thread). It uses generators of its own.
+     */
+    private Raster rasterize(Role role, GlyphSet set, int capPx) {
+        Raster r = new Raster();
+        PixmapPacker own = null;
+        try {
+            FreeTypeFontGenerator.FreeTypeFontParameter p = parameter(role, set, capPx);
+            r.area = estimateArea(role, set, p.size, p.characters.length());
+            FreeTypeFontGenerator gen = workerGenerators.get(role.file);
+            if (gen == null) {
+                gen = new FreeTypeFontGenerator(Gdx.files.internal("fonts/" + role.file));
+                workerGenerators.put(role.file, gen);
+            }
+            sharedLock.lock();
+            try {
+                if (sharedEligible(r.area)) {
+                    if (sharedPacker == null) {
+                        sharedPageSize = maxSide;
+                        sharedPacker = newPacker(sharedPageSize, new PixmapPacker.SkylineStrategy());
+                    }
+                    p.packer = sharedPacker;
+                    sharedArea += r.area;
+                    int pages = Math.max(1, sharedPacker.getPages().size);
+                    boolean ok = false;
+                    try {
+                        FreeTypeFontGenerator.FreeTypeBitmapFontData data =
+                            new FreeTypeFontGenerator.FreeTypeBitmapFontData();
+                        gen.generateData(p, data);
+                        if (sharedPacker.getPages().size <= pages) {
+                            r.data = data;
+                            r.shared = true;
+                            return r;
+                        }
+                        ok = true;
+                    } finally {
+                        if (!r.shared) sharedArea -= r.area;
+                        // spilled onto a second shared page (never uploaded: uploads take this lock): as generate()
+                        if (ok) {
+                            dropPagesAfter(sharedPacker, pages);
+                            sharedClosed = true;
+                        }
+                    }
+                }
+            } finally {
+                sharedLock.unlock();
+            }
+            own = newOwnPacker(r.area, p.size);
+            while (true) {
+                p.packer = own;
+                FreeTypeFontGenerator.FreeTypeBitmapFontData data = new FreeTypeFontGenerator.FreeTypeBitmapFontData();
+                gen.generateData(p, data);
+                int w = own.getPageWidth(), h = own.getPageHeight();
+                if (own.getPages().size <= 1 || (w >= maxSide && h >= maxSide)) {
+                    r.data = data;
+                    r.own = own;
+                    return r;
+                }
+                // an own page is sized from the estimate: grow it until the raster fits on one page
+                disposePacker(own);
+                own = h < w ? newPacker(w, w, new PixmapPacker.SkylineStrategy())
+                    : newPacker(Math.min(maxSide, 2 * w), h, new PixmapPacker.SkylineStrategy());
+            }
+        } catch (RuntimeException ex) {
+            disposePacker(own);
+            r.data = null;
+            r.own = null;
+            r.shared = false;
+            r.error = ex;
+            return r;
+        }
+    }
+
+    /**
+     * GL thread: the textures and the font of a raster the worker made. A raster that was dropped or could not be
+     * made is made here, the old way.
+     */
+    private Entry adopt(Warm w, Raster r) {
+        if (r == null || r.data == null) return generate(w.role, w.set, w.bucket);
+        r.data.regions = new Array<>();
+        if (r.shared) {
+            sharedLock.lock(); // the worker may be packing the next raster into the page
+            try {
+                sharedPacker.updateTextureRegions(r.data.regions, Texture.TextureFilter.Linear,
+                    Texture.TextureFilter.Linear, false);
+            } finally {
+                sharedLock.unlock();
+            }
+        } else {
+            r.own.updateTextureRegions(r.data.regions, Texture.TextureFilter.Linear, Texture.TextureFilter.Linear,
+                false);
+        }
+        BitmapFont font = new BitmapFont(r.data, r.data.regions, true);
+        font.setOwnsTexture(false);
+        return finish(font, w.role, w.set, w.bucket, r.shared, r.own, r.area);
+    }
+
     /** Removes and frees the pages of {@code packer} beyond the first {@code keep}. */
     private static void dropPagesAfter(PixmapPacker packer, int keep) {
         Array<PixmapPacker.Page> pages = packer.getPages();
@@ -999,7 +1373,7 @@ public final class Fonts implements Disposable {
     /** True when a raster of estimated {@code area} goes to the shared page (and still fits it). */
     private boolean sharedEligible(int area) {
         if (area > SHARED_MAX_AREA || sharedClosed) return false;
-        int side = sharedPacker != null ? sharedPageSize : sharedSide();
+        int side = sharedPacker != null ? sharedPageSize : maxSide; // maxSide is set before any raster is made
         return sharedArea + area <= (long) (SHARED_FILL * side * side);
     }
 

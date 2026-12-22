@@ -302,7 +302,7 @@ final class MapHud {
         int m = p.depthMeters();
         tier = Depth.crestTier(m);
         depthText.setLength(0);
-        Fonts.appendGrouped(depthText, -m).append(" m"); // depths read negative (below the surface)
+        depthText.append(-m).append(" m"); // depths read negative (below the surface), ungrouped
         nameShown = p.mapNameShown;
         shells.set(p.shells);
         pearls.set(p.pearls);

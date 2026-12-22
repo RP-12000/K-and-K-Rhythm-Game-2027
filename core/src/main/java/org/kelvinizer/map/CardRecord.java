@@ -119,9 +119,9 @@ final class CardRecord {
         firstDive = !played;
         if (played) {
             float max = song != null ? Depth.maxChartDepth(song.constant(d)) : 0f;
-            // depths read negative (below the surface): -4,000 / -5,760 m
-            Fonts.appendGrouped(depthText, -Depth.meters(Math.max(0f, r.bestDepth))).append(" / ");
-            Fonts.appendGrouped(depthText, -Depth.meters(max)).append(" m");
+            // depths read negative (below the surface), without grouping (Anna 2026-12-21): -4000 / -5760 m
+            depthText.append(-Depth.meters(Math.max(0f, r.bestDepth))).append(" / ");
+            depthText.append(-Depth.meters(max)).append(" m");
         } else {
             depthText.append("FIRST DIVE · +40 SHELLS");
         }
@@ -148,7 +148,7 @@ final class CardRecord {
                 // the player depth this chart can reach: a round 100 / 50 / 10 m, else its deepest (MAX)
                 goal = GOAL_NEXT;
                 goalPrefix = next.max ? "MAX" : "NEXT";
-                Fonts.appendGrouped(goalRest, -next.meters).append(" m AT ");
+                goalRest.append(-next.meters).append(" m AT "); // the depth ungrouped, the score grouped
                 Fonts.appendGrouped(goalRest, -(long) next.score);
             } else {
                 goal = GOAL_MAXED;

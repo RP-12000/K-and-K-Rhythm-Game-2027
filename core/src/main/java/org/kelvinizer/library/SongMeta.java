@@ -54,8 +54,8 @@ public final class SongMeta {
     float durationMs;
     float mapNudgeX;
     float mapNudgeY;
-    /** Only in the Charter's songs on this device, not in the game: free in 单曲 (Kelvin 2026-12-17). */
-    boolean charterOnly;
+    /** Imported by the player (导入谱面), not in the game: free in 单曲 (Kelvin 2026-12-18). */
+    boolean external;
 
     SongMeta(String id, FileHandle folder) {
         this.id = id;
@@ -64,8 +64,8 @@ public final class SongMeta {
 
     /** @return song id = folder name. */
     public String id() { return id; }
-    /** @return true for a song only the Charter on this device has (imported or made there). */
-    public boolean charterOnly() { return charterOnly; }
+    /** @return true for a song the player imported ({@link SongLibrary#setImports}). */
+    public boolean external() { return external; }
     /** @return the song folder. */
     public FileHandle folder() { return folder; }
     /** @return display title (from the SHALLOW chart, else SURFACE). */

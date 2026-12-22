@@ -42,9 +42,12 @@ public final class ShellFormat {
         return Lang.t(ProfileStore.MAX_PROFILES + " PLAYERS MAX", "最多 " + ProfileStore.MAX_PROFILES + " 位玩家");
     }
 
-    /** Appends a depth with grouping, its minus sign (below the surface, 2026-10-17) and the unit: {@code -2,560 m}. */
+    /**
+     * Appends a depth with its minus sign (below the surface, 2026-10-17) and the unit, without grouping (Anna
+     * 2026-12-21: 「把深度值旁边的逗号都去掉」): {@code -2560 m}.
+     */
     public static StringBuilder appendDepth(StringBuilder sb, long meters) {
-        Fonts.appendGrouped(sb, -Math.max(0L, meters));
+        sb.append(-Math.max(0L, meters));
         return sb.append(" m");
     }
 

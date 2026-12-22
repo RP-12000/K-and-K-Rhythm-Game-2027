@@ -401,6 +401,8 @@ public final class ChartFormatV5 {
                     }
                     // "link" and "tether" (removed 2026-12-12) are skipped by the default case
                     case "offsetXEvents": n.offsetXEvents = parseEvents(p, fv, null); break;
+                    case "widthEvents": n.widthEvents = parseEvents(p, fv, Events.TYPE.Width); break;
+                    case "waveSpeedEvents": n.waveSpeedEvents = parseEvents(p, fv, null); break;
                     case "positionEvents": n.movement = parseEvents(p, fv, Events.TYPE.Movement); break;
                     case "rotationEvents": n.rotation = parseEvents(p, fv, Events.TYPE.Rotation); break;
                     case "opacityEvents": n.disappear = parseEvents(p, fv, Events.TYPE.Opacity); break;
@@ -775,6 +777,8 @@ public final class ChartFormatV5 {
         }
         writeEvents(g, "rotationEvents", n.rotationEvents(), extra);
         writeEvents(g, "offsetXEvents", n.offsetXEvents(), extra);
+        if (n.spanned()) writeEvents(g, "widthEvents", n.widthEvents(), extra);
+        writeEvents(g, "waveSpeedEvents", n.waveSpeedEvents(), extra);
         writeEvents(g, "opacityEvents", n.disappearEvents(), extra);
         writeEvents(g, "heightEvents", n.heightEvents(), extra);
         if (n.hasPivot()) {

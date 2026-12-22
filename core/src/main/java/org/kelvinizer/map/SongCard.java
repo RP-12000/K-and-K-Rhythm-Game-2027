@@ -40,7 +40,7 @@ import org.kelvinizer.ui.Ui;
  * <p><b>Content</b> (§4.2–§4.7; the side card is design round 5, Kelvin 2026-10-19 07:00 / 07:01):
  * header (‹ at its left end and › at its right step through songs, the level's name between them, all a little
  * larger since Kelvin 2026-10-19 13:37, who also dropped the ×: tapping the map, swiping the card away or Back closes
- * it); the 16:9 jacket (the song's framing, else a centre crop; scanline reveal, thin stroke) over a glow of its
+ * it); the 16:9 jacket (the song's framing, else a centre crop; fades in whole, thin stroke) over a glow of its
  * own colours (the library's wash); a full-width title band with the title on one line (34, shrinking to 29; past 30
  * characters, or still too wide at 29, it scrolls at 29 with {@link Marquee} timing and faded ends)
  * over the artist and the BPM; the record ({@link CardRecord}): the best score with dim leading zeros, DEPTH and
@@ -53,8 +53,8 @@ import org.kelvinizer.ui.Ui;
  * content (old rises 16 and fades in 120 ms, new rises in over 200 ms) with a 2-frame jacket G2; switching difficulty
  * sweeps the chip, rolls its constant, recolours the card accent and crossfades the record block (160 ms).
  *
- * <p><b>Jacket.</b> Requested once the card rested 280 ms on a song ({@code library().requestJacket}
- * decodes it on a worker, {@code jacketIfReady} uploads it when done, so browsing never waits on
+ * <p><b>Jacket.</b> Requested as soon as the card opens, and after ‹ › once the card rested 280 ms on a song
+ * (§8.96; {@code library().requestJacket} decodes it on a worker, {@code jacketIfReady} uploads it when done, so browsing never waits on
  * a decode; an average-colour placeholder shows meanwhile) and released when the card moves to
  * another song or finishes closing. It is kept when the screen hides (the song may be the one in
  * play).
@@ -195,6 +195,12 @@ final class SongCard {
     private float cu0, cv0, cu1 = 1f, cv1 = 1f;
     private final float[] cropUv = new float[4];
     private boolean jacketTried, holdJacket;
+    /**
+     * The card just opened: request its jacket at once, without waiting for it to slide in or for
+     * {@link MapStyle#JACKET_DELAY} (that delay is for switching songs with ‹ ›, so browsing does not decode every
+     * song passed; §8.96).
+     */
+    private boolean jacketNow;
     private float jacketWait, reveal, jacketGlitch;
     private final float[] jv = new float[20 * 12];
     /** Glow grid lines (outer edge, end of the fade, start of the fade, outer edge). */
@@ -294,9 +300,11 @@ final class SongCard {
             swap = SWAP_NONE;
             setDiff(d, false);
             setContent(n, false);
+            jacketNow = true;
             return;
         }
         if (content != n) {
+            jacketNow = false;
             if (swap == SWAP_NONE || swap == SWAP_IN) {
                 swap = SWAP_OUT;
                 swapT = 0f;
@@ -1044,6 +1052,11 @@ final class SongCard {
             reveal = 0f;
         }
         if (js == null) return;
+        if (!jacketTried && jacketNow && shown) { // the card just opened on this song: no delay (§8.96)
+            jacketTried = true;
+            library.requestJacket(js);
+        }
+        jacketNow = false;
         boolean settled = shown && swap != SWAP_OUT && Math.abs(pos - targetPos()) < 6f && dragMode != DRAG_CARD;
         if (!jacketTried && settled) {
             jacketWait += dt;
@@ -1191,11 +1204,8 @@ final class SongCard {
                 draw.rect(jx + 8f * k, jy + h * (1f - p) - 1f, w - 16f * k, 2f, Theme.INK1, 0.18f * a);
             }
         }
-        if (jacket != null && reveal < 1f) {
-            float ry = jy + h * (1f - Anim.POW2_OUT.apply(reveal));
-            draw.rect(jx, ry - 4f * k, w, 4f * k, Theme.INK1, 0.85f * a);
-            draw.glowDot(jx + w * 0.5f, ry - 2f * k, w * 0.9f, accent, 0.25f * a);
-        }
+        // the jacket fades in whole over the placeholder (§8.96: the top-down scanline reveal read as a half-drawn
+        // jacket on slow devices)
         if (sheetLayout) {
             float o = 4f * k;
             draw.roundRectStroke(jx - o, jy - o, w + 2f * o, h + 2f * o, rad + o, 2.5f, accent, 0.9f * a);
@@ -1265,8 +1275,8 @@ final class SongCard {
 
     // =================================================================== drawing: jacket
     /**
-     * Jacket-texture phase: the glow (side card), the jacket with rounded corners, the scanline reveal and the swap
-     * G2, then the side card's thin stroke over it (or over the placeholder).
+     * Jacket-texture phase: the glow (side card), the jacket with rounded corners fading in whole over the
+     * placeholder (§8.96) and the swap G2, then the side card's thin stroke over it (or over the placeholder).
      */
     void drawJacket(Batch b) {
         if (!visibleNow() || content.launch) return;
@@ -1275,16 +1285,15 @@ final class SongCard {
         float jy = jacketY(swapDy());
         if (jacket != null) {
             float rv = Anim.POW2_OUT.apply(reveal);
-            float lo = jy + jH * (1f - rv);
             if (wash != null && !sheetLayout) glow(b, jy, a * rv);
             if (jacketGlitch > 0f && !r.reduceMotion) {
                 float g = 6f * k;
-                jacketQuads(b, jx - g, jy, lo,
-                    Color.toFloatBits(Theme.GLITCH_C.r, Theme.GLITCH_C.g, Theme.GLITCH_C.b, 0.45f * a));
-                jacketQuads(b, jx + g, jy, lo,
-                    Color.toFloatBits(Theme.GLITCH_M.r, Theme.GLITCH_M.g, Theme.GLITCH_M.b, 0.45f * a));
+                jacketQuads(b, jx - g, jy, jy,
+                    Color.toFloatBits(Theme.GLITCH_C.r, Theme.GLITCH_C.g, Theme.GLITCH_C.b, 0.45f * a * rv));
+                jacketQuads(b, jx + g, jy, jy,
+                    Color.toFloatBits(Theme.GLITCH_M.r, Theme.GLITCH_M.g, Theme.GLITCH_M.b, 0.45f * a * rv));
             }
-            jacketQuads(b, jx, jy, lo, Color.toFloatBits(1f, 1f, 1f, a));
+            jacketQuads(b, jx, jy, jy, Color.toFloatBits(1f, 1f, 1f, a * rv));
         }
         if (!sheetLayout) draw.roundRectStroke(jx, jy, jW, jH, jacketR(), 1.2f, JACKET_STROKE, a);
     }

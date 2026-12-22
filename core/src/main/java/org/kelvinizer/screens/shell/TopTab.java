@@ -90,7 +90,7 @@ public final class TopTab extends ProfileTab {
             r.score = e.score;
             r.contribution = Math.max(0f, Math.min(1f, e.depth / best));
             r.depthText.setLength(0);
-            Fonts.appendGrouped(r.depthText, -Depth.meters(e.depth)); // depths read negative
+            r.depthText.append(-Depth.meters(e.depth)); // depths read negative, ungrouped
             r.local.setLength(0);
             store.localRank(p, e.songId, e.difficulty, localRank);
             if (localRank.count >= 2 && localRank.rank > 0) {

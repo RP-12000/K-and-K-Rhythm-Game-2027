@@ -134,6 +134,22 @@ public final class ChartHeaderReader {
         return h;
     }
 
+    /** @return true when the chart has at least one note; false for an empty or unreadable one */
+    public static boolean notesIn(FileHandle file) {
+        try (InputStream in = file.read(); JsonParser p = FACTORY.createParser(in)) {
+            if (p.nextToken() != JsonToken.START_OBJECT) return false;
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
+                String name = p.currentName();
+                JsonToken v = p.nextToken();
+                if ("notes".equals(name)) return v == JsonToken.START_ARRAY && p.nextToken() == JsonToken.START_OBJECT;
+                p.skipChildren();
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        return false;
+    }
+
     /** Folds the positive {@code bpm} values of a {@code bpmList} array into {@code h.bpmMin} / {@code h.bpmMax}. */
     private static void readTempoRange(JsonParser p, Header h) throws IOException {
         JsonToken e;

@@ -19,7 +19,7 @@ public class Lwjgl3Launcher {
     }
 
     private static Lwjgl3Application createApplication() {
-        return new Lwjgl3Application(new Main(), getDefaultConfiguration());
+        return new Lwjgl3Application(new Main(null, new DesktopChartPicker()), getDefaultConfiguration());
     }
 
     private static final String ICON = "ic_launcher.png";

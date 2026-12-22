@@ -688,8 +688,8 @@ final class MapWorld {
         boolean grid = isGrid();
         int[] lockScore = new int[1];
         for (MapNode n : all) {
-            // a song only the Charter on this device has is free (Kelvin 2026-12-17: 「单曲里能玩」)
-            n.forSale = n.isSong() && !n.glitch && n.song != null && !n.song.charterOnly()
+            // a song the player imported is free (Kelvin 2026-12-18)
+            n.forSale = n.isSong() && !n.glitch && n.song != null && !n.song.external()
                 && !inStory(data, n.song.id()) && (p == null || !p.owns(n.song.id()));
             n.price = n.forSale ? priceOf(data, n.song.id()) : 0;
             n.forSale &= n.price > 0; // "price": 0 on its spot: free (Kelvin 2026-10-21, Aleph-0)

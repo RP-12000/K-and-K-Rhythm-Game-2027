@@ -114,12 +114,23 @@ public final class ChartMapper {
     /**
      * Parses a chart file and attaches the given music and jacket handles (either may be null).
      * A v5 chart takes its song's values from the {@code song.json} beside it and its level from its file name.
-     * Used by {@code SongLibrary.loadChart}.
      */
     public static Chart read(FileHandle chartFile, FileHandle musicFile, FileHandle jacketFile) throws IOException {
+        return read(chartFile, musicFile, jacketFile, SongInfo.besides(chartFile));
+    }
+
+    /**
+     * Like {@link #read(FileHandle, FileHandle, FileHandle)}, with the song's values given instead of read from the
+     * {@code song.json} beside the chart: an imported chart that fills a difficulty of one of
+     * the game's songs takes the game's song values (§8.96, §8.98). Used by {@code SongLibrary.loadChart}.
+     *
+     * @param song the song's values for a v5 chart (null = none)
+     */
+    public static Chart read(FileHandle chartFile, FileHandle musicFile, FileHandle jacketFile, SongInfo song)
+        throws IOException {
         Chart chart;
         try (InputStream in = chartFile.read()) {
-            chart = parse(in, chartFile.path(), SongInfo.besides(chartFile), chartFile.nameWithoutExtension());
+            chart = parse(in, chartFile.path(), song, chartFile.nameWithoutExtension());
         } catch (RuntimeException e) {
             throw new IOException("Cannot read chart " + chartFile.path(), e);
         }
@@ -351,6 +362,9 @@ public final class ChartMapper {
             if (tide && binds.contains(r.bind)) note.bind(r.bind);
             if (span) {
                 note.span(Float.isNaN(r.x) || Float.isInfinite(r.x) ? 0f : r.x, r.width);
+            }
+            if (tide && (r.widthEvents != null || r.waveSpeedEvents != null)) {
+                note.shape(r.widthEvents, r.waveSpeedEvents);
             }
             notes.add(free ? note.onSea(r.on, r.x) : between ? note.between(r.lanePos) : note);
         }
@@ -782,6 +796,8 @@ public final class ChartMapper {
         /** A TIDE drawn as a bar of its own length: the length (NaN when not written); its middle is {@link #x}. */
         float width = Float.NaN;
         List<Events> offsetXEvents;
+        /** A TIDE's length and wave speed over time (null when not written, Kelvin 2026-12-20). */
+        List<Events> widthEvents, waveSpeedEvents;
         boolean pivotFixed;
         boolean hasOrbit;
         boolean orbitFixed;

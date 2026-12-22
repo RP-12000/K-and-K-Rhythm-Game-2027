@@ -245,19 +245,71 @@ public final class AudioService implements Disposable {
      */
     public void playResult(SongMeta songOrNull) {
         result.close();
+        FileHandle own = songOrNull != null ? songOrNull.resultMusic() : null;
+        float startMs = songOrNull != null && own != null ? songOrNull.resultMusicStartMs() : 0f;
+        FileHandle f = resultFile(songOrNull);
+        PreparedMusic p = preparedResult.getAndSet(null);
+        if (p != null && (f == null || !p.path.equals(f.path()))) {
+            p.music.dispose(); // opened for another result
+            p = null;
+        }
+        if (f == null) return;
+        if (!(p != null ? result.open(p.music, true) : result.open(f, true))) return;
+        result.fade = 0f;
+        result.fadeTo(1f, RESULT_FADE_IN);
+        result.play();
+        if (startMs > 0f) result.seek(startMs);
+    }
+
+    /** The result music file of {@link #playResult}, or null (silence). Any thread. */
+    private static FileHandle resultFile(SongMeta songOrNull) {
         FileHandle f = songOrNull != null ? songOrNull.resultMusic() : null;
-        float startMs = songOrNull != null && f != null ? songOrNull.resultMusicStartMs() : 0f;
         if (f == null) f = findAudio(Gdx.files.internal("Audio"), "result");
         if (f == null) {
             FileHandle intro = Gdx.files.internal("Introduction/Introduction.wav");
             if (intro.exists()) f = intro;
         }
-        if (f == null) return;
-        if (!result.open(f, true)) return;
-        result.fade = 0f;
-        result.fadeTo(1f, RESULT_FADE_IN);
-        result.play();
-        if (startMs > 0f) result.seek(startMs);
+        return f;
+    }
+
+    /** A music opened ahead of its use, and the file it plays. */
+    private static final class PreparedMusic {
+        final String path;
+        final Music music;
+
+        PreparedMusic(String path, Music music) {
+            this.path = path;
+            this.music = music;
+        }
+    }
+
+    /** The result music {@link #prepareResult} opened, until {@link #playResult} takes it. */
+    private final java.util.concurrent.atomic.AtomicReference<PreparedMusic> preparedResult =
+        new java.util.concurrent.atomic.AtomicReference<>();
+
+    /**
+     * Opens the result music of {@code songOrNull} ahead of {@link #playResult}, which then only starts it. Opening
+     * reads the file (on Android it prepares a player), so the result screen calls this on a worker thread while
+     * it gets ready under its cover (§8.105). Any thread; nothing is played here.
+     */
+    public void prepareResult(SongMeta songOrNull) {
+        PreparedMusic p = null;
+        try {
+            FileHandle f = resultFile(songOrNull);
+            if (f != null) p = new PreparedMusic(f.path(), Gdx.audio.newMusic(f));
+        } catch (RuntimeException e) {
+            if (Gdx.app != null) Gdx.app.error(TAG, "Cannot open the result music ahead", e); // playResult opens it
+        }
+        final PreparedMusic old = preparedResult.getAndSet(p);
+        if (old != null && Gdx.app != null) {
+            // never played: let go of it on the GL thread
+            Gdx.app.postRunnable(new Runnable() {
+                @Override
+                public void run() {
+                    old.music.dispose();
+                }
+            });
+        }
     }
 
     /** Ducks the result music (e.g. 0.6 for 600 ms during level-up). */
@@ -518,6 +570,8 @@ public final class AudioService implements Disposable {
     @Override
     public void dispose() {
         for (Channel c : channels) c.close();
+        PreparedMusic p = preparedResult.getAndSet(null);
+        if (p != null) p.music.dispose();
         if (fileClock != null) fileClock.dispose();
         if (hit != null) hit.dispose();
         if (hitEcho != null) hitEcho.dispose();
@@ -564,14 +618,21 @@ public final class AudioService implements Disposable {
         }
 
         boolean open(FileHandle f, boolean loop) {
-            close();
+            Music m;
             try {
-                music = Gdx.audio.newMusic(f);
+                m = Gdx.audio.newMusic(f);
             } catch (RuntimeException e) {
                 if (Gdx.app != null) Gdx.app.error(TAG, "Cannot open " + f.path(), e);
-                music = null;
+                close();
                 return false;
             }
+            return open(m, loop);
+        }
+
+        /** Takes over a music opened ahead ({@link AudioService#prepareResult}). */
+        boolean open(Music m, boolean loop) {
+            close();
+            music = m;
             music.setLooping(loop);
             music.setVolume(0f);
             lastApplied = 0f;

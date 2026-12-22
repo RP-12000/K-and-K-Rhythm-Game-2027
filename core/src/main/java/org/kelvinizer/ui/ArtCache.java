@@ -2,7 +2,9 @@ package org.kelvinizer.ui;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.glutils.FileTextureData;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.ObjectSet;
@@ -53,6 +55,43 @@ public final class ArtCache implements Disposable {
         }
         e.refs++;
         return e.texture;
+    }
+
+    /**
+     * Decodes internal file {@code path} for {@link #acquire(String, Pixmap)}. Any thread: a screen getting ready
+     * under a cover decodes its page on a worker thread, so the GL thread only uploads it (§8.105).
+     *
+     * @return the decoded picture (the caller's, until it hands it to {@code acquire}), or null
+     */
+    public static Pixmap decode(String path) {
+        try {
+            FileHandle f = Gdx.files.internal(path);
+            return f.exists() ? new Pixmap(f) : null;
+        } catch (RuntimeException e) {
+            return null; // acquire reads the file itself and reports it
+        }
+    }
+
+    /**
+     * {@link #acquire(String)} with the file already decoded ({@link #decode}); {@code decoded} is taken over
+     * (uploaded, or disposed when the texture exists already) and may be null.
+     */
+    public Texture acquire(String path, Pixmap decoded) {
+        if (decoded != null && path != null && !disposed && !missing.contains(path) && !entries.containsKey(path)) {
+            try {
+                // the file stays the texture's source: it is read again after a lost GL context
+                Texture t = new Texture(new FileTextureData(Gdx.files.internal(path), decoded, null, false));
+                decoded = null;
+                t.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+                Entry e = new Entry();
+                e.texture = t;
+                entries.put(path, e);
+            } catch (RuntimeException e) {
+                // falls back to reading the file below
+            }
+        }
+        if (decoded != null) decoded.dispose();
+        return acquire(path);
     }
 
     /** Drops one reference to {@code path}; the last one disposes the texture. No-op for unknown paths. */
