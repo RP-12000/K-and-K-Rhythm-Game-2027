@@ -1,0 +1,43 @@
+{
+  "formatVersion": 4,
+  "iterations": 1,
+  "title": "Memoria Plūviæ (short ver.)",
+  "artist": "逸词YistZx",
+  "illustrator": "铃暮Moor",
+  "charter": "",
+  "level": "Surface",
+  "chartConstant": 3,
+  "bpm": 170,
+  "laneless": true,
+  "notes": [
+    { "type": "tap", "line": "lower", "x": -360, "judgement": 1, "appearance": -1, "MovementEvents": [{ "type": "Movement", "startTime": -1, "endTime": 1, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": 0, "judgement": 5, "appearance": 3, "MovementEvents": [{ "type": "Movement", "startTime": 3, "endTime": 5, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": 120, "judgement": 9.25, "appearance": 7.25, "MovementEvents": [{ "type": "Movement", "startTime": 7.25, "endTime": 9.25, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a", "judgement": 11.5, "appearance": 9.5, "MovementEvents": [{ "type": "Movement", "startTime": 9.5, "endTime": 11.5, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [{ "type": "Rotation", "startTime": 9.5, "endTime": 11.5, "initial": -30, "final": -30, "exponent": 1, "rel": true }], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a", "judgement": 12.5, "appearance": 10, "MovementEvents": [{ "type": "Movement", "startTime": 10.5, "endTime": 12.5, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [{ "type": "Rotation", "startTime": 10, "endTime": 13, "initial": -120, "final": -120, "exponent": 1 }], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a", "judgement": 13.5, "appearance": 11, "MovementEvents": [{ "type": "Movement", "startTime": 11.5, "endTime": 13.5, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [{ "type": "Rotation", "startTime": 11, "endTime": 14, "initial": -90, "final": -90, "exponent": 1 }], "DisappearEvents": [] },
+    { "type": "hold", "line": "lower", "bubble": "a", "judgement": 14.5, "duration": 2, "height": 400, "appearance": 12.5, "MovementEvents": [{ "type": "Movement", "startTime": 12.5, "endTime": 14.5, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": 0, "judgement": 17, "appearance": 15, "MovementEvents": [{ "type": "Movement", "startTime": 15, "endTime": 17, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": -240, "judgement": 18.5, "appearance": 16.5, "MovementEvents": [{ "type": "Movement", "startTime": 16.5, "endTime": 18.5, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": 240, "judgement": 21, "appearance": 19, "MovementEvents": [{ "type": "Movement", "startTime": 19, "endTime": 21, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": 0, "judgement": 22.5, "appearance": 20.5, "MovementEvents": [{ "type": "Movement", "startTime": 20.5, "endTime": 22.5, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a1", "judgement": 25, "appearance": 23, "MovementEvents": [{ "type": "Movement", "startTime": 23, "endTime": 25, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a2", "judgement": 26.5, "appearance": 24.5, "MovementEvents": [{ "type": "Movement", "startTime": 24.5, "endTime": 26.5, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a1", "judgement": 27.5, "appearance": 25, "MovementEvents": [{ "type": "Movement", "startTime": 25.5, "endTime": 27.5, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [{ "type": "Rotation", "startTime": 25, "endTime": 28, "initial": 90, "final": 90, "exponent": 1 }], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a2", "judgement": 28.5, "appearance": 26, "MovementEvents": [{ "type": "Movement", "startTime": 26.5, "endTime": 28.5, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [{ "type": "Rotation", "startTime": 26, "endTime": 29, "initial": -90, "final": -90, "exponent": 1 }], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": 360, "judgement": 33, "appearance": 31, "MovementEvents": [{ "type": "Movement", "startTime": 31, "endTime": 33, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "bubble": "a1", "judgement": 37, "appearance": 35, "MovementEvents": [{ "type": "Movement", "startTime": 35, "endTime": 37, "initial": 400, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": 360, "judgement": 41, "appearance": 39, "MovementEvents": [{ "type": "Movement", "startTime": 39, "endTime": 41, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] },
+    { "type": "tap", "line": "lower", "x": -360, "judgement": 45, "appearance": 43, "MovementEvents": [{ "type": "Movement", "startTime": 43, "endTime": 45, "initial": 1080, "final": 0, "exponent": 1, "rel": true }], "RotationEvents": [], "DisappearEvents": [] }
+  ],
+  "LineEvents": {
+    "upperJudgementLine": 1080, "lowerJudgementLine": 120,
+    "upperEvents": [],
+    "lowerEvents": []
+  },
+  "bubbles": [
+    { "id": "a", "x": -692, "y": 305, "size": 200, "born": { "line": "lower", "uniform": true, "startTime": 1, "endTime": 4 }, "yEvents": [{ "startTime": 4, "endTime": 6, "initial": 235, "final": 523.75, "exponent": 1 }] },
+    { "id": "a1", "x": -379, "y": 664.75, "size": 150, "split": { "from": "a", "uniform": true, "startTime": 17, "endTime": 25 }, "home": { "line": "lower", "uniform": true, "startTime": 41, "endTime": 45 } },
+    { "id": "a2", "x": 1180, "y": 228.75, "size": 150, "split": { "from": "a", "uniform": true, "startTime": 17, "endTime": 25 }, "burst": { "startTime": 30, "endTime": 33 } }
+  ]
+}
