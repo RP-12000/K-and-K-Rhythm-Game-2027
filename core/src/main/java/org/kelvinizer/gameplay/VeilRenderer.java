@@ -182,6 +182,7 @@ public final class VeilRenderer implements Disposable {
         // the curtain's field (mode 6): what it drew; window px of its (0, 0), 1 / its size in window px
         + "uniform sampler2D u_fld;\n"
         + "uniform vec4 u_fs;\n"
+        + "uniform vec4 u_gl;\n"    // glitch: slide chance, reach, colour split, dim chance
         + "float hash(vec2 q) {\n"
         + "    return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453);\n"
         + "}\n"
@@ -198,7 +199,7 @@ public final class VeilRenderer implements Disposable {
         // blurred, soft edge, thin streaks of water falling through it; the wobble and the edge come from the
         // eighth-resolution field (mode 6, on u_fld: both change slowly across the screen).
         // The pattern falls 160 units a second and repeats every 240, so the 6 s loop joins up
-        + "vec4 curtain(vec2 frag, vec2 world, float t) {\n"
+        + "vec4 curtainAt(vec2 frag, vec2 world, float t) {\n"
         + "    float pxs = u_xf.w * sqrt(abs(u_rot.z * u_rot.w));\n"
         + "    vec4 f = texture2D(u_fld, (frag - u_fs.xy) * u_fs.zw);\n"
         + "    float cov = f.z * u_shape.w;\n"
@@ -218,6 +219,32 @@ public final class VeilRenderer implements Disposable {
         + "    float s = line * smoothstep(0.0, 0.12, y) * smoothstep(0.95, 0.4, y) * step(0.5, h1);\n"
         + "    b = mix(b, vec3(0.86, 0.95, 1.0), 0.22 * s);\n"
         + "    return vec4(b, cov);\n"
+        + "}\n"
+        + "float rnd(float row, float k) {\n"
+        + "    return fract(sin(row * 12.9898 + u_anim.w * 78.233 + k * 37.719) * 43758.5453);\n"
+        + "}\n"
+        // its glitch, as a veil's (§8.143): rows of the curtain slide sideways and dim, red and blue part
+        + "vec4 curtain(vec2 frag, vec2 world, float t) {\n"
+        + "    if (u_gl.x + u_gl.z + u_gl.w <= 0.0) return curtainAt(frag, world, t);\n"
+        + "    float ry = (world.y - u_xf.y) * u_xf.z;\n"
+        + "    float blk = floor(ry / 32.0);\n"
+        + "    float m = 1.0 + floor(rnd(blk, 0.0) * 4.0);\n"
+        + "    float row = blk * 4.0 + floor(fract(ry / 32.0) * m);\n"
+        + "    float sh = 0.0;\n"
+        + "    if (rnd(row, 1.0) < u_gl.x) sh = (rnd(row, 2.0) < 0.5 ? -1.0 : 1.0) * (3.0 + rnd(row, 3.0) * u_gl.y);\n"
+        + "    float dim = rnd(row, 4.0) < u_gl.w ? 0.2 : 1.0;\n"
+        + "    float sw = sh * u_xf.w;\n"
+        + "    float sp = u_gl.z * u_xf.w;\n"
+        + "    vec4 c = curtainAt(frag - vec2(sw * u_rot.z, 0.0), world - vec2(sw, 0.0), t);\n"
+        + "    if (sp > 0.0) {\n"
+        + "        vec4 r = curtainAt(frag - vec2((sw + sp) * u_rot.z, 0.0), world - vec2(sw + sp, 0.0), t);\n"
+        + "        vec4 l = curtainAt(frag - vec2((sw - sp) * u_rot.z, 0.0), world - vec2(sw - sp, 0.0), t);\n"
+        // past an edge that channel keeps the middle's colour
+        + "        c.r = mix(c.r, r.r, step(0.002, r.a));\n"
+        + "        c.b = mix(c.b, l.b, step(0.002, l.a));\n"
+        + "    }\n"
+        + "    c.a *= dim;\n"
+        + "    return c;\n"
         + "}\n"
         + MAIN
         // the curtain's field (mode 6, eighth resolution): the wobble, ±u_blur.y units, and the soft edge
@@ -596,7 +623,7 @@ public final class VeilRenderer implements Disposable {
     private static final Color EDGE = new Color(128 / 255f, 194 / 255f, 250 / 255f, 1f);
 
     private final Draw draw;
-    /** True for the curtains (水帘): blur only, no skin, no glitch. */
+    /** True for the curtains (水帘): blur only, no skin. */
     private final boolean curtain;
     /**
      * The shader programs, shared by every renderer (§8.135: the tutorial's own renderers compiled them a second time
@@ -759,6 +786,8 @@ public final class VeilRenderer implements Disposable {
     private int clip = -1;
     private float time;
     private Veil[] ref = new Veil[0];
+    /** The beat they show ({@link #prepare}): what a point or radius with events is read at. */
+    private float[] at = new float[0];
     private float[] cx = new float[0];
     private float[] cy = new float[0];
     private float[] cos = new float[0];
@@ -1014,7 +1043,7 @@ public final class VeilRenderer implements Disposable {
             blur[k] = curtain ? v.blurAt(beat) : 0f;
             NoteGlitch g = v.glitches().isEmpty() ? null : NoteGlitch.activeAt(v.glitches(), beat);
             float in = g == null ? 0f : g.intensityAt(beat);
-            if (in > 0.001f && !curtain) {
+            if (in > 0.001f) {
                 glSlide[k] = Math.min(1f, (0.25f + 0.6f * in) * g.slice());
                 glReach[k] = 1f + 40f * in * g.slice();
                 glSplit[k] = (2f + 10f * in) * g.split();
@@ -1024,8 +1053,10 @@ public final class VeilRenderer implements Disposable {
                 margin += 3f + glReach[k] + glSplit[k];
             }
             // the quad's reach in reference units: draw() multiplies it by the field's x and y stretch separately
-            reach[k] = v.extent() + margin;
-            float weight = v.extent() * v.extent() * a;
+            at[k] = beat;
+            float ext = v.extentAt(beat);
+            reach[k] = ext + margin;
+            float weight = ext * ext * a;
             if (weight > best) {
                 best = weight;
                 clip = k;
@@ -1037,6 +1068,7 @@ public final class VeilRenderer implements Disposable {
     private void room(int n) {
         if (ref.length >= n) return;
         ref = new Veil[n];
+        at = new float[n];
         cx = new float[n];
         cy = new float[n];
         cos = new float[n];
@@ -2234,11 +2266,11 @@ public final class VeilRenderer implements Disposable {
         s.setUniformf(veilLoc[AN], Field.kx(), Field.ky(), 0f, 0f);
         s.setUniformf(veilLoc[ROT], cos[k], sin[k], pxX, pxY);
         int n = v.shape() == Veil.Shape.CIRCLE ? 0 : v.pointCount();
-        s.setUniformf(veilLoc[SHAPE], n == 0 ? 0f : 1f, v.radius(), n, alpha[k]);
+        s.setUniformf(veilLoc[SHAPE], n == 0 ? 0f : 1f, n == 0 ? v.radiusAt(at[k]) : 0f, n, alpha[k]);
         if (n > 0) {
             for (int i = 0; i < n; i++) {
-                pts[2 * i] = v.pointX(i);
-                pts[2 * i + 1] = v.pointY(i);
+                pts[2 * i] = v.pointXAt(i, at[k]);
+                pts[2 * i + 1] = v.pointYAt(i, at[k]);
             }
             pts[2 * n] = pts[0];
             pts[2 * n + 1] = pts[1];
@@ -2289,7 +2321,7 @@ public final class VeilRenderer implements Disposable {
             Veil v = ref[k];
             float a = alpha[k];
             if (v.shape() == Veil.Shape.CIRCLE) {
-                float r = v.radius() * scale;
+                float r = v.radiusAt(at[k]) * scale;
                 draw.disc(cx[k], cy[k], r, FILL, 0.55f * a);
                 draw.circle(cx[k], cy[k], r, 2.5f, EDGE, 0.8f * a);
                 continue;
@@ -2297,8 +2329,9 @@ public final class VeilRenderer implements Disposable {
             int n = v.pointCount();
             for (int i = 0; i < n; i++) {
                 int j = (i + 1) % n;
-                draw.line(px(k, v.pointX(i), v.pointY(i)), py(k, v.pointX(i), v.pointY(i)),
-                    px(k, v.pointX(j), v.pointY(j)), py(k, v.pointX(j), v.pointY(j)), 2.5f, EDGE, 0.8f * a);
+                float ax = v.pointXAt(i, at[k]), ay = v.pointYAt(i, at[k]);
+                float bx = v.pointXAt(j, at[k]), by = v.pointYAt(j, at[k]);
+                draw.line(px(k, ax, ay), py(k, ax, ay), px(k, bx, by), py(k, bx, by), 2.5f, EDGE, 0.8f * a);
             }
         }
     }

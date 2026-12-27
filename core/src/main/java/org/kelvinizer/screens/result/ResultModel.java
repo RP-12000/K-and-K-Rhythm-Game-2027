@@ -356,7 +356,6 @@ public final class ResultModel {
         }
         unlockUp = hasDepth && !unlocks.isEmpty();
         if (autoplay) stripNote = zh ? "AUTOPLAY  ·  不记录成绩" : "AUTOPLAY  ·  NOT RECORDED";
-        else if (tutorial) stripNote = zh ? "下一步  ·  在地图上选一首歌" : "NEXT  ·  PICK A SONG ON THE MAP";
         else stripNote = "";
 
         // offset hint (P1) ------------------------------------------------------------------

@@ -103,7 +103,7 @@
 | `NoteDistortion` | 一段扭曲（谱面的 `distortion` 键，音符和水帘都可以写多段，CHART_FORMAT_v4 §6.11）：起止拍、强度（0..4，可渐变）。0 不扭曲，1 是默认的水波晃动，2 是两倍；音符段外是 0（`NOTE_BASE`），水帘段外是 1（`VEIL_BASE`）。只影响画面。 |
 | `NoteGlitch` | 一个音符的一段故障效果（谱面的 `glitch` 键，可以写多段）：起止拍、强度（可渐变）、跳变速度、色散 / 错位 / 闪断的比重。只影响画面。 |
 | `NoteType` | 五种 JSON 类型 `tap` / `hold` / `mine` / `universal` / `tideMine` 及显示名：DROP 水滴、STREAM 水流、MINE 水雷、TIDE 浪花、TIDE MINE 浪花水雷，带时长的 LANE MINE 轨道水雷、TIDE STREAM 潮汐、TIDE STREAM MINE 潮汐水雷。`judged()`（水雷两种不判定）、`inLane()`（浪花两种没有轨道）。 |
-| `Veil` | 水帘和漩涡 VEIL 的形状（谱面顶层的 `curtains`、`veils`，CHART_FORMAT §6、§6.1）：圆形或多边形（最多 16 个点），中心、角度、透明度、模糊可以按事件变，存在的时间、故障和扭曲段。`blocksAt(beat)` 存在且透明度大于 0（即正在显示）；`contains(lx, ly)` 按准确的轮廓判断（在自己的坐标里）。`Veil.of` 修正非法值，从不抛异常。纯 Java，不可变。 |
+| `Veil` | 水帘和漩涡 VEIL 的形状（谱面顶层的 `curtains`、`veils`，CHART_FORMAT §6、§6.1）：圆形或多边形（最多 16 个点），中心、角度、透明度、模糊、每个顶点、圆的半径可以按事件变，另有故障和扭曲段。`shownAt(beat)` 在画面上（第一个事件到最后一个事件，和 `from`～`to` 合起来）；`blocksAt(beat)` 在 `from`～`to` 以内且透明度大于 0；`contains(lx, ly, beat)` 按那一拍准确的轮廓判断（在自己的坐标里）。`Veil.of` 修正非法值，从不抛异常。纯 Java，不可变。 |
 
 ### 4.4 `library`：曲库
 
@@ -114,8 +114,7 @@
 | `ChartHeaderReader` | 只读谱面开头的字段（v5：格式、谱师、定数；旧格式还有标题、曲师、画师、BPM、难度名），让曲库加载很快。v5 谱面的歌曲信息由 `SongLibrary` 从 `song.json` 读。 |
 | `Difficulty` | 四个难度 SURFACE / SHALLOW / DEEP / ABYSS，谱面文件 `fileName()` 是 `Shallow.json` / `Medium.json` / `Deep.json` / `Abyss.json`（2026-11-10 起和显示名一致）；旧命名 `oldFileName()` 是 `Surface.json` / `Shallow.json` / `Deep.json` / `Abyss.json`，照样认，文件夹里有 `Surface.json` 就是旧命名（`oldNames`）。名字也是存档的键，不要改。画面上显示的名字在 `ui/Theme.DIFFICULTY_NAMES`：2026-10-27 起是 SHALLOW / MEDIUM / DEEP / ABYSS。 |
 | `SongLibrary` | 曲库：读 manifest，在每个歌曲文件夹里找音乐、谱面、曲绘、背景图和结算音乐；按需加载完整谱面（`loadChart`）和曲绘；教程也作为一首“伪歌曲”放在这里。玩家导入的歌（`setImports`，`KandKGame/Charts`）也在这里读：新歌进单曲，自带歌的副本只补空的难度（`copyOf`，CHANGES §8.98）。 |
-| `SongImporter` | 「导入谱面」：把 zip 或文件夹里的歌复制进 `KandKGame/Charts`，同名的就是更新。规则同制谱器的 `ChartPackImporter`。 |
-| `ChartPicker` | 选谱面包的平台接口；电脑 `DesktopChartPicker`（Swing），安卓 `AndroidChartPicker`（系统文件选择器）。 |
+| `SongImporter` | 「同步到游戏」：把制谱器送来的歌或一张谱放进 `KandKGame/Charts`，同名的就是更新；`clear` 给设置里的「一键恢复」用。 |
 | `SongMeta` | 一首歌的头信息：id（= 文件夹名，也是存档的键）、各难度的定数（精确值、谱面里写的文字、显示用的整数和上标）、文件、试听起点、结算音乐起点、地图上的位置微调、曲绘取景（`jacket16x9`、`jacketCircle`，`crop` 和 `circleSquare` 算裁剪）。 |
 
 ### 4.5 `play`：判定和计分

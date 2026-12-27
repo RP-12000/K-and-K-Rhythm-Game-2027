@@ -1,5 +1,5 @@
 {
-  "format": "4.1",
+  "format": "4.2",
   "charter": "欢迎回到K&K！",
   "constant": 2.5,
   "lanes": [
@@ -13,13 +13,30 @@
     {"id": 3.5}
   ],
   "curtains": [
-    {"shape": "polygon", "points": [[-1000, -660], [1000, -660], [1000, 660], [-1000, 660]], "from": 280, "to": 304, "yEvents": [{"beats": [280, 296], "values": [1860, 600]}], "opacityEvents": [{"beats": [296, 304], "values": [1, 0]}], "blurEvents": [{"beats": [296, 304], "values": [16, 0]}]}
+    {"shape": "polygon", "points": [[-1000, -660], [1000, -660], [1000, 660], [-1000, 660]], "from": 280, "to": 320, "yEvents": [{"beats": [280, 296], "values": [1860, 600]}], "opacityEvents": [{"beats": [316, 320], "values": [1, 0]}], "blurEvents": [{"beats": [316, 320], "values": [16, 0]}]}
   ],
   "vjudge": [
     {"beat": 193.75, "on": false},
     {"beat": 280, "on": true}
   ],
   "notes": [
+    {"type": "tap", "fake": true, "line": "upper", "lane": -2.5417, "beat": 70.5, "positionEvents": [{"beats": [64, 70.0], "values": [290, 290]}], "opacityEvents": [{"beats": [64, 64.5], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "hold", "fake": true, "line": "upper", "lane": -1.2708, "beat": 70.5, "duration": 1, "height": 170, "positionEvents": [{"beats": [64.5, 70.0], "values": [205.0, 205.0]}], "opacityEvents": [{"beats": [64.5, 65.0], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "line": "upper", "x": 0, "width": 280, "beat": 70.5, "positionEvents": [{"beats": [65, 70.0], "values": [290, 290]}], "opacityEvents": [{"beats": [65, 65.5], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "line": "upper", "x": 305, "width": 280, "beat": 70.5, "duration": 1, "height": 170, "positionEvents": [{"beats": [65.5, 70.0], "values": [205.0, 205.0]}], "opacityEvents": [{"beats": [65.5, 66.0], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "tap", "fake": true, "lane": -2.5417, "beat": 70.5, "positionEvents": [{"beats": [64, 70.0], "values": [290, 290]}], "opacityEvents": [{"beats": [64, 64.5], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "hold", "fake": true, "lane": -1.2708, "beat": 70.5, "duration": 1, "height": 170, "positionEvents": [{"beats": [64.5, 70.0], "values": [205.0, 205.0]}], "opacityEvents": [{"beats": [64.5, 65.0], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "x": 0, "width": 280, "beat": 70.5, "positionEvents": [{"beats": [65, 70.0], "values": [290, 290]}], "opacityEvents": [{"beats": [65, 65.5], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "x": 305, "width": 280, "beat": 70.5, "duration": 1, "height": 170, "positionEvents": [{"beats": [65.5, 70.0], "values": [205.0, 205.0]}], "opacityEvents": [{"beats": [65.5, 66.0], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "drag", "fake": true, "lane": 2.625, "beat": 70.5, "positionEvents": [{"beats": [66, 70.0], "values": [480, 480]}], "opacityEvents": [{"beats": [66, 66.5], "values": [0, 1]}, {"beats": [69.5, 70.0], "values": [1, 0]}, {"beats": [70.0, 71.5], "values": [0, 0]}]},
+    {"type": "tap", "fake": true, "lane": 2.0, "beat": 75, "positionEvents": [{"beats": [70.5, 74.5], "values": [760, 760]}], "opacityEvents": [{"beats": [70.5, 71.0], "values": [0, 1]}, {"beats": [74, 74.5], "values": [1, 0]}, {"beats": [74.5, 76], "values": [0, 0]}]},
+    {"type": "tap", "fake": true, "line": "upper", "lane": 2.0, "beat": 88.5, "positionEvents": [{"beats": [80.5, 88.0], "values": [200, 200]}], "opacityEvents": [{"beats": [80.5, 81.0], "values": [0, 1]}, {"beats": [87.5, 88.0], "values": [1, 0]}, {"beats": [88.0, 89.5], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "x": 340, "width": 240, "beat": 94.5, "positionEvents": [{"beats": [88.5, 94.0], "values": [760, 760]}], "opacityEvents": [{"beats": [88.5, 89.0], "values": [0, 1]}, {"beats": [93.5, 94.0], "values": [1, 0]}, {"beats": [94.0, 95.5], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "line": "upper", "x": 620, "width": 240, "beat": 94.5, "positionEvents": [{"beats": [88.5, 94.0], "values": [200, 200]}], "opacityEvents": [{"beats": [88.5, 89.0], "values": [0, 1]}, {"beats": [93.5, 94.0], "values": [1, 0]}, {"beats": [94.0, 95.5], "values": [0, 0]}]},
+    {"type": "hold", "fake": true, "lane": 2.9375, "beat": 110.5, "duration": 1, "height": 130, "positionEvents": [{"beats": [104.5, 110.0], "values": [695, 695]}], "opacityEvents": [{"beats": [104.5, 105.0], "values": [0, 1]}, {"beats": [109.5, 110.0], "values": [1, 0]}, {"beats": [110.0, 111.5], "values": [0, 0]}]},
+    {"type": "hold", "fake": true, "line": "upper", "lane": 2.9375, "beat": 120, "duration": 1, "height": 130, "positionEvents": [{"beats": [112.5, 119.5], "values": [135, 135]}], "opacityEvents": [{"beats": [112.5, 113.0], "values": [0, 1]}, {"beats": [119, 119.5], "values": [1, 0]}, {"beats": [119.5, 121], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "x": 480, "width": 300, "beat": 127, "duration": 1, "height": 90, "positionEvents": [{"beats": [120, 126.5], "values": [680, 680]}], "opacityEvents": [{"beats": [120, 120.5], "values": [0, 1]}, {"beats": [126, 126.5], "values": [1, 0]}, {"beats": [126.5, 128], "values": [0, 0]}]},
+    {"type": "universal", "fake": true, "line": "upper", "x": 480, "width": 300, "beat": 127, "duration": 1, "height": 90, "positionEvents": [{"beats": [120, 126.5], "values": [80, 80]}], "opacityEvents": [{"beats": [120, 120.5], "values": [0, 1]}, {"beats": [126, 126.5], "values": [1, 0]}, {"beats": [126.5, 128], "values": [0, 0]}]},
     {"type": "tap", "lane": 1.5, "beat": 76, "positionEvents": [{"beats": [74.51577, 76], "values": [1080, 0], "flow": 2}]},
     {"type": "tap", "lane": 0.5, "beat": 78, "positionEvents": [{"beats": [76.51577, 78], "values": [1080, 0], "flow": 2}]},
     {"type": "tap", "lane": -1.5, "beat": 80, "positionEvents": [{"beats": [78.51577, 80], "values": [1080, 0], "flow": 2}]},

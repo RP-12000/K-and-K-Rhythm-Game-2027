@@ -101,7 +101,8 @@
 
 * 曲库在 `assets/Charts/`：每首歌一个文件夹，**文件夹名就是歌曲 id**（也是存档里的键，不要改名）。里面是谱面（`Shallow.json`、`Medium.json`、`Deep.json`、`Abyss.json`，有几个放几个；旧命名 `Surface.json` 等也认）、曲绘图片和音乐。
 * 章节、歌曲顺序和教程文件夹写在 `assets/Charts/index.json`；每张地图上哪首歌在哪里写在 `assets/maps/*.json`（见 `docs/MAP_FORMAT.md`）。没放进任何地图的歌会自动排进单曲层的空位。
-* 玩家自己导入的歌不在 `assets/` 里，在 `KandKGame/Charts/`（电脑在用户文件夹下，安卓在 `Android/data/org.kelvinizer/files/` 下）：设置 → 其他 → 导入谱面 选 zip（电脑也可以选文件夹），比如制谱器「分享」出来的；自己往里放了文件夹就按「重新读取」。规则见 `docs/CHANGES.md` §8.98。
+* 制谱器「同步到游戏」送来的谱面不在 `assets/` 里，在 `KandKGame/Charts/`（电脑在用户文件夹下，安卓在 `Android/data/org.kelvinizer/files/` 下）。设置 → 其他 → 一键恢复 会把它们和在它们上面打的成绩删掉，回到游戏自带的版本。规则见 `docs/CHANGES.md` §8.113、§8.146。
+* 打出来的包里只带各首歌的 Deep 和 Abyss（氷点 Deep 除外），其他难度在包里是空谱，可以从制谱器同步进去。`assets/Charts/` 里的谱面都留着，制谱器和在 IDE 里直接运行用的是这里的。范围写在根目录 `build.gradle` 的 `packagedCharts`、`unpackagedCharts`，改了要同时改制谱器的 `GameSync.GAME_CHARTS`。见 `docs/CHANGES.md` §8.149。
 * 教程在 `assets/Introduction/`（谱面 `Shallow.json`，旧命名 `Surface.json`；音乐 `Introduction.wav`）。
 * **音乐文件不在 git 仓库里**（`.gitignore` 排除了下面这些位置的 `.mp3`、`.ogg`、`.wav`），拿到后按下面的路径放好：
 
@@ -110,6 +111,7 @@
 | 每首歌 | `assets/Charts/<歌曲 id>/<歌曲 id>.mp3`，比如 `assets/Charts/Confusion/Confusion.mp3` |
 | 教程 | `assets/Introduction/Introduction.wav` |
 | 菜单音乐 | `assets/background.wav` |
+| 结算音乐（所有歌共用） | `assets/Audio/result.mp3`（缺了就放教程音乐） |
 | 按钮、水滴、涟漪、浪花的音效 | `assets/Sounds/` 里的 `button.wav`、`hit_tap.wav`、`hit_drag.wav`、`hit_tide.wav`（缺了也能玩，见 `assets/Sounds/README.txt`） |
 
 * 文件名要和文件夹名一样；扩展名 `.mp3`、`.ogg`、`.wav` 都可以（菜单音乐也一样）。缺少某个文件时，游戏照样能运行，只是对应的歌曲、教程或菜单没有声音。
@@ -222,7 +224,7 @@
 - [ ] 打几局后关掉游戏再打开：成绩、贝壳、深度和设置都还在（桌面版在 `KandKGame/profiles/`）。
 - [ ] 设置 → 其他 → 备份存档 → 导出：得到一串 `KK1:` 开头的备份码；在 个人页 → PLAYER → 导入 能用它导回来。
 - [ ] 手机：`installDebug` 覆盖安装以后，成绩还在。
-- [ ] 设置 → 其他 → 导入谱面 → 导入：选制谱器「分享」的 zip，提示「导入了 1 首：……」，歌出现在单曲里、不用买；再导一次同一个 zip，歌不会变成两首。
+- [ ] 制谱器同步一张谱进来、打一局，再点 设置 → 其他 → 一键恢复 → 恢复：提示「谱面已恢复成游戏自带的版本」，那个难度回到游戏自带的（空的就还是空的），它的成绩没了，别的成绩、贝壳和制谱器里的谱面都还在；没有同步过的谱面时只提示，不弹确认框。
 
 ## 8. 许可证 License
 

@@ -6,6 +6,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.Screen;
 import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
 import org.kelvinizer.audio.AudioService;
 import org.kelvinizer.audio.HitOutput;
@@ -15,7 +16,6 @@ import org.kelvinizer.fx.HitFx;
 import org.kelvinizer.gameplay.GameplayScreen;
 import org.kelvinizer.gameplay.IntroductionScreen;
 import org.kelvinizer.library.ChapterMeta;
-import org.kelvinizer.library.ChartPicker;
 import org.kelvinizer.library.Difficulty;
 import org.kelvinizer.library.SongImporter;
 import org.kelvinizer.library.SongLibrary;
@@ -54,9 +54,6 @@ import org.kelvinizer.ui.Toast;
 import org.kelvinizer.ui.Ui;
 import org.kelvinizer.ui.UiKit;
 
-import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -104,8 +101,6 @@ public class Main extends Game implements KkServices {
     private AudioService audio;
     /** The platform's hit sound output (Android 8.0+), or null. */
     private final HitOutput hitOutput;
-    /** The platform's 导入谱面 picker, or null. */
-    private final ChartPicker chartPicker;
     private HitFx hitFx;
 
     private WelcomeScreen welcome;
@@ -175,8 +170,6 @@ public class Main extends Game implements KkServices {
     private Profile appliedProfile;
     private ExecutorService loader;
     private boolean disposed;
-    /** A pack is being copied into the imported songs. */
-    private boolean importing;
     /** Set by a song the Charter sent while the game was in the background (any thread); read on resume. */
     private static volatile boolean songsSynced;
     /** Set while the library waits to be read again ({@link #reloadLibrary}): what to run after it. */
@@ -184,15 +177,13 @@ public class Main extends Game implements KkServices {
 
     /** A game whose hit sounds go through libGDX {@code Sound} (desktop). */
     public Main() {
-        this(null, null);
+        this(null);
     }
 
     /**
-     * @param hitOutput   the platform's own hit sound output (Android 8.0+), or null
-     * @param chartPicker the platform's picker for {@link #importCharts()}, or null
+     * @param hitOutput the platform's own hit sound output (Android 8.0+), or null
      */
-    public Main(HitOutput hitOutput, ChartPicker chartPicker) {
-        this.chartPicker = chartPicker;
+    public Main(HitOutput hitOutput) {
         this.hitOutput = hitOutput;
     }
 
@@ -1000,145 +991,40 @@ public class Main extends Game implements KkServices {
     }
 
     /**
-     * The player's imported songs, one folder a song: {@code KandKGame/Charts} in the user's home, on Android in the
+     * The songs the Charter synced (同步到游戏), one folder a song: {@code KandKGame/Charts} in the user's home, on Android in the
      * app's own folder on the shared storage (a computer can open it, and it needs no permission).
      */
     private static FileHandle importFolder() {
         return Gdx.files.isExternalStorageAvailable() ? Gdx.files.external(IMPORTS) : Gdx.files.local(IMPORTS);
     }
 
+    /** @return true when there is a synced or imported song for {@link #restoreCharts()} to take out */
+    public boolean hasImports() {
+        return SongImporter.any(library.imports().file()) || SongImporter.any(oldSync().file());
+    }
+
+    /** Where the Android game kept the Charter's songs before §8.98; unread since then. */
+    private static FileHandle oldSync() {
+        return Gdx.files.local("CharterSongs");
+    }
+
     /**
-     * 导入谱面: lets the player pick a zip (on the desktop also a folder), copies its songs into the imported songs on
-     * a worker thread, reads the library again and says what happened in a toast.
+     * 一键恢复 (Kelvin 2026-12-27): every chart goes back to the game's own. Deletes the songs that came from the
+     * Charter or were imported, with every player's records on them (nobody else's records, and nothing of the
+     * Charter's), then reads the library again. The caller has asked first.
      */
-    public void importCharts() {
-        if (chartPicker == null) {
-            noPicker();
-            return;
-        }
-        if (importing) return;
-        chartPicker.pick(new ChartPicker.Listener() {
-            @Override
-            public void picked(final ChartPicker.Pack pack) {
-                Gdx.app.postRunnable(new Runnable() {
-                    @Override
-                    public void run() {
-                        startImport(pack);
-                    }
-                });
-            }
-
-            @Override
-            public void unavailable() {
-                Gdx.app.postRunnable(new Runnable() {
-                    @Override
-                    public void run() {
-                        noPicker();
-                    }
-                });
-            }
-        });
-    }
-
-    private void noPicker() {
-        ui.toasts().show(Lang.t("NO FILE PICKER ON THIS DEVICE", "这台设备没有文件选择器"), Theme.LOST);
-    }
-
-    private void startImport(final ChartPicker.Pack pack) {
-        if (disposed || importing) return;
-        importing = true;
-        ui.toasts().show(Lang.zh() ? "正在导入 " + pack.name() + " …" : "IMPORTING " + pack.name() + " …");
-        final File charts = library.imports().file();
-        Thread t = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                SongImporter.Result r = null;
-                Throwable error = null;
-                try {
-                    r = pack.importTo(charts);
-                } catch (Exception | OutOfMemoryError e) {
-                    error = e;
-                }
-                final SongImporter.Result done = r;
-                final Throwable failed = error;
-                Gdx.app.postRunnable(new Runnable() {
-                    @Override
-                    public void run() {
-                        imported(pack, done, failed);
-                    }
-                });
-            }
-        }, "kk-import");
-        t.setDaemon(true);
-        t.start();
-    }
-
-    private void imported(ChartPicker.Pack pack, final SongImporter.Result r, Throwable error) {
-        importing = false;
-        if (disposed) return;
-        if (r == null) {
-            Gdx.app.error(TAG, "import of " + pack.name() + " failed", error);
-            ui.toasts().show(error instanceof SongImporter.NoChartsException
-                ? Lang.t("NO CHARTS FOUND IN ", "里面没有谱面：") + pack.name()
-                : Lang.t("IMPORT FAILED: ", "导入失败：") + error.getMessage(), Theme.LOST);
-            return;
-        }
+    public void restoreCharts() {
+        audio.stopPreview(0f);                              // Windows does not delete a file that is open
+        boolean gone = SongImporter.clear(library.imports().file()) & SongImporter.clear(oldSync().file());
+        profiles.forgetCharts(library.importedCharts());
+        final String text = gone ? Lang.t("CHARTS RESTORED TO THE GAME'S OWN", "谱面已恢复成游戏自带的版本")
+            : Lang.t("SOME FILES ARE IN USE: RESTART THE GAME AND RESTORE AGAIN", "有文件正在使用，没删完：重开游戏再恢复一次");
+        final Color accent = gone ? Theme.GOLD : Theme.LOST;
         reloadLibrary(new Runnable() {
             @Override
             public void run() {
-                sayImported(r);
-            }
-        });
-    }
-
-    /** The new songs (and those without music), then what became of copies of the game's own songs. */
-    private void sayImported(SongImporter.Result r) {
-        List<String> fresh = new ArrayList<>(), silent = new ArrayList<>();
-        List<String> filled = new ArrayList<>(), unused = new ArrayList<>();
-        for (String name : r.songs) {
-            SongLibrary.Copy c = library.copyOf(name);
-            if (c == null) {
-                fresh.add(name);
-                if (r.noMusic.contains(name)) silent.add(name);
-            } else {
-                (c.charts > 0 ? filled : unused).add(name);
-            }
-        }
-        if (!fresh.isEmpty()) {
-            String text = (Lang.zh() ? "导入了 " + fresh.size() + " 首：" : "IMPORTED " + fresh.size() + ": ")
-                + names(fresh);
-            if (!silent.isEmpty()) {
-                text += Lang.zh() ? "（" + names(silent) + " 没有音乐）"
-                    : " (NO MUSIC: " + names(silent) + ")";
-            }
-            ui.toasts().show(text, silent.isEmpty() ? Theme.GOLD : Theme.LOST);
-        }
-        if (!filled.isEmpty()) {
-            ui.toasts().show(Lang.t("CHARTS ADDED TO THE GAME'S OWN: ", "游戏自带的歌，补上了导入的谱面：")
-                + names(filled), Theme.GOLD);
-        }
-        if (!unused.isEmpty()) {
-            ui.toasts().show(Lang.t("ALREADY IN THE GAME, NOTHING TO ADD: ", "游戏自带的歌，没有空的难度可补：")
-                + names(unused), Theme.AUTO);
-        }
-    }
-
-    /** The first few names for a toast. */
-    private static String names(List<String> list) {
-        int n = Math.min(list.size(), 4);
-        return String.join(Lang.t(", ", "、"), list.subList(0, n)) + (n < list.size() ? " …" : "");
-    }
-
-    /** 重新读取: reads the library again, for songs put into (or taken out of) the import folder by hand. */
-    public void rereadCharts() {
-        if (importing) return;
-        library.imports().mkdirs();
-        reloadLibrary(new Runnable() {
-            @Override
-            public void run() {
-                int n = 0;
-                for (SongMeta s : library.songs()) if (s.external()) n++;
-                ui.toasts().show(Lang.zh() ? "已重新读取，导入的歌有 " + n + " 首" : "READ AGAIN · IMPORTED SONGS: " + n);
+                profiles.save();                            // the depths without those records
+                ui.toasts().show(text, accent);
             }
         });
     }

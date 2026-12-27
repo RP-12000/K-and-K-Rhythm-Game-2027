@@ -1,8 +1,8 @@
 K & K - result music slot (assets/Audio/)
 =========================================
 
-No result music ships with the game. This folder reserves the global result
-track (DESIGN 6.7; ARCHITECTURE 6: AudioService "RESULT"). Owner docs in
+result.mp3 is the global result track (chosen by Kelvin, 2026-12-27). Music is not
+in the git repository (.gitignore): copy it here by hand. See also (DESIGN 6.7; ARCHITECTURE 6: AudioService "RESULT"). Owner docs in
 Simplified Chinese: docs/ASSET_SLOTS.md (section 1.2) and
 docs/CHART_FORMAT.md (section 12.2).
 

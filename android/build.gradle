@@ -118,6 +118,11 @@ tasks.matching { it.name.contains("merge") && it.name.contains("JniLibFolders") 
   packageTask.dependsOn 'copyAndroidNatives'
 }
 
+// the APK carries only the charts that the game brings itself (root build.gradle)
+tasks.matching { it.name ==~ /merge.*Assets/ && it.hasProperty('outputDir') }.configureEach { mergeTask ->
+  mergeTask.doLast { rootProject.ext.blankCharts(mergeTask.outputDir.get().asFile) }
+}
+
 tasks.register('run', Exec) {
   def path
   def localProperties = project.file("../local.properties")

@@ -61,7 +61,7 @@ public final class IntroductionGuidelines {
     public static final float TIMING_START = 43.5f;
     /** The centre word shows ECHO with an EARLY or LATE tag every 1.5 s from here to GRADES_END. */
     public static final float EARLY_LATE_START = 44f;
-    /** NOTES FALL TO THE BOTTOM OR RISE TO THE SURFACE. */
+    /** NOTES FALL TO THE LOWER LINE OR RISE TO THE UPPER LINE. */
     public static final float LINES_START = 52.5f;
     /** Ghost DROP heads fall to the ground line and rise to the sky line (2-beat loop) ... */
     public static final float FALL_RISE_START = 53f;
@@ -71,6 +71,19 @@ public final class IntroductionGuidelines {
     public static final float ZONES_START = 58.5f;
     /** ... through the DROP, TIDE and STREAM lessons (the last sky STREAM ends at 123). */
     public static final float ZONES_END = 123f;
+
+    /** The nine kinds of notes on show; the fake notes of the chart fade with them. */
+    public static final float KINDS_START = 64f;
+    /** Every kind fully visible until here, gone half a beat later. */
+    public static final float KINDS_END = 69.5f;
+    /** The notes of the chart flash blue and red from here, one beat each ... */
+    public static final float FLASH_START = 200f;
+    /** ... half a beat each from here ... */
+    public static final float FLASH_FAST = 208f;
+    /** ... until here. */
+    public static final float FLASH_END = 212f;
+    /** The closing curtain covers the centre from here and blurs every caption after it. */
+    public static final float CURTAIN_START = 289f;
 
     /** The tour's pause label per PAUSE INPUT mode, in {@link Settings#pauseMode} order (hold, double tap, tap). */
     private static final String[] PAUSE_LABEL_EN = {
@@ -127,14 +140,14 @@ public final class IntroductionGuidelines {
         grade("— RIGHT ON THE BEAT (±66 ms)", "— 共鸣 · 正中节拍（±66 ms）", Judgement.RESONANCE, GRADES_START, 889f);
         grade("— CLOSE (±133 ms)", "— 回响 · 接近（±133 ms）", Judgement.ECHO, GRADES_START + 1f, 822f);
         grade("— MISSED", "— 迷失 · 未击中", Judgement.LOST, GRADES_START + 2f, 756f);
-        timing("— TOO SOON / TOO LATE", "— 点早了 / 点晚了", TIMING_START, 689f);
+        timing("— TOO SOON / TOO LATE", "— 过早 / 过晚", TIMING_START, 689f);
 
         // 52.5-64: the two lines (ghost notes fall and rise; labels at the lines)
-        add("NOTES FALL TO THE BOTTOM OR RISE TO THE SURFACE",
-            "音符会落向水底判定线，或升向水面判定线", LINES_START, 58f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
+        add("NOTES FALL TO THE LOWER LINE OR RISE TO THE UPPER LINE",
+            "音符会落向下判定线，或升向上判定线", LINES_START, 58f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
             Anchor.WORLD);
-        add("SURFACE JUDGEMENT", "水面判定线", 53f, 63f, 1f, 1f, 960f, -58f, 26f, Style.LABEL, Anchor.SKY);
-        add("BOTTOM JUDGEMENT", "水底判定线", 53f, 63f, 1f, 1f, 960f, 58f, 26f, Style.LABEL, Anchor.GROUND);
+        add("UPPER JUDGEMENT LINE", "上判定线", 53f, 63f, 1f, 1f, 960f, -58f, 26f, Style.LABEL, Anchor.SKY);
+        add("LOWER JUDGEMENT LINE", "下判定线", 53f, 63f, 1f, 1f, 960f, 58f, 26f, Style.LABEL, Anchor.GROUND);
 
         // 58.5-64: 垂判, on from the start of the chart to 193.75: a note's column counts at any height
         add("VERTICAL JUDGEMENT",
@@ -143,84 +156,118 @@ public final class IntroductionGuidelines {
             "点音符所在的那条轨道就行，高低不限", 58.5f, 63.5f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
             Anchor.WORLD);
 
-        // L1 Bottom DROPs: caption 64-73.5, notes 76-80 (first visible 74)
-        add("BOTTOM DROPS", "水底水滴", 64f, 73f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
-        add("TAP THEIR LANE WHEN THEY LAND",
-            "音符落到水底判定线时，点它的轨道", 64f, 73f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY, Anchor.WORLD);
+        // 64-70: the nine kinds of notes, shown by fake notes of the chart one kind after another (x 350 / 655 / 960 /
+        // 1265 / 1590; the surface row at 790, the bottom row at 410, the RIPPLE at 600)
+        add("NINE KINDS OF NOTES", "九种按键", KINDS_START, KINDS_END, 0.5f, 0.5f, 960f, 985f, 40f, Style.HEADING,
+            Anchor.WORLD);
+        add("UPPER", "上", KINDS_START, KINDS_END, 0.5f, 0.5f, 112f, 790f, 26f, Style.LABEL, Anchor.WORLD);
+        add("LOWER", "下", KINDS_START, KINDS_END, 0.5f, 0.5f, 112f, 410f, 26f, Style.LABEL, Anchor.WORLD);
+        kind("DROP", "水滴", 0, 350f, 600f);
+        kind("STREAM", "水流", 1, 655f, 600f);
+        kind("TIDE", "浪花", 2, 960f, 600f);
+        kind("TIDE STREAM", "潮汐", 3, 1265f, 600f);
+        kind("RIPPLE", "涟漪", 4, 1590f, 520f);
+        add("THE FIRST FOUR COME AS UPPER AND LOWER, PLUS THE RIPPLE",
+            "前四种都分上下，再加上涟漪", KINDS_START, KINDS_END, 0.5f, 0.5f, 960f, 235f, 30f, Style.BODY,
+            Anchor.WORLD);
 
-        // L2 Surface DROPs: caption 80.5-88 (side plate over lanes +2..+4), notes 84-88 rise in lanes +1, -1, -4 / -2
-        add("SURFACE DROPS", "水面水滴", 80.5f, 87.5f, 0.5f, 0.5f, -336f, 740f, 40f, Style.HEADING, Anchor.SAFE_RIGHT);
-        add("THEY RISE:\nTAP THEIR LANE",
-            "从下往上升：\n同样点它的轨道", 80.5f, 87.5f, 0.5f, 0.5f, -336f, 600f, 30f, Style.BODY, Anchor.SAFE_RIGHT);
-
-        // L5 TIDEs: caption 88.5-94, notes 96-104 (first visible 94)
-        add("TIDES", "浪花", 88.5f, 93.5f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
-        add("TAP ANYWHERE ON THE SCREEN",
-            "点屏幕上任意位置都行", 88.5f, 93.5f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY, Anchor.WORLD);
-
-        // L3 Bottom STREAM: caption 104.5-110 (left-half plate), note 108-112 in lane 1.5
-        add("BOTTOM STREAMS", "水底水流", 104.5f, 109.5f, 0.5f, 0.5f, 480f, 740f, 40f, Style.HEADING, Anchor.WORLD);
-        add("KEEP THE SAME FINGER DOWN\nUNTIL THE STREAM ENDS",
-            "同一根手指按到底，中途不能换手", 104.5f, 109.5f, 0.5f, 0.5f, 480f, 600f, 30f, Style.BODY, Anchor.WORLD);
-
-        // L3b Surface STREAM: caption 112.5-119.5 (right-half plate, free once the bottom one ends at 112), note
-        // 116-120 in lane -1.5
-        add("SURFACE STREAMS", "水面水流", 112.5f, 119f, 0.5f, 0.5f, 1440f, 740f, 40f, Style.HEADING, Anchor.WORLD);
-        add("THEY RISE:\nHOLD THEM THE SAME WAY",
-            "从下往上升：\n同样用一根手指按到底", 112.5f, 119f, 0.5f, 0.5f, 1440f, 600f, 30f, Style.BODY, Anchor.WORLD);
+        // The lessons: a plate over the right four lanes (centre 1440) under a sample, a fake note of the chart around
+        // y 880. L1 Bottom DROPs: 70.5-74.5, notes 76-80 (first visible 74.5)
+        lesson("DROPS", "水滴", "WHEN THEY REACH\nTHE LOWER LINE,\nTAP THEIR LANE", "落到下判定线时，\n点击它的轨道",
+            70.5f, 74f, 1440f);
+        // L2 Surface DROPs: 80.5-88, notes 84-88 rise in lanes 0.5, -0.5, -2.5
+        lesson("DROPS", "水滴", "WHEN THEY REACH\nTHE UPPER LINE,\nTAP THEIR LANE", "升到上判定线时，\n点击它的轨道",
+            80.5f, 87.5f, 1440f);
+        // L5 TIDEs: 88.5-94, notes 96-104 (first visible 94.5)
+        lesson("TIDES", "浪花", "WHEN THEY REACH\nTHEIR LINE, TAP\nANYWHERE ON IT", "抵达判定线时，\n点击判定线任意位置都行",
+            88.5f, 93.5f, 1440f);
+        // L3 Bottom STREAM: 104.5-110, over the right two lanes only: the note itself falls in lane 1.5 (108-112)
+        lesson("STREAMS", "水流", "WHEN THEY REACH\nTHE LOWER LINE,\nHOLD TO THE END\nWITH ONE FINGER",
+            "落到下判定线时按住，\n同一根手指按到底", 104.5f, 109.5f, 1665f);
+        // L3b Surface STREAM: 112.5-119.5, note 116-120 in lane -1.5; over the right two lanes as well, for the reminder
+        lesson("STREAMS", "水流", "WHEN THEY REACH\nTHE UPPER LINE,\nHOLD TO THE END\nWITH ONE FINGER",
+            "升到上判定线时按住，\n同一根手指按到底", 112.5f, 119f, 1665f);
+        // the reminder stays through both lessons and both notes
+        add("DON'T SWAP\nFINGERS", "中途不能换手", 104.5f, 119.5f, 0.5f, 0.5f, 1665f, 400f, 40f, Style.HEADING,
+            Anchor.WORLD);
 
         // the sync notes (gold pearls) play without a caption: how to hit them is left implied
 
-        // L7 TIDE STREAMs: caption 120-126.5 (right-half plate), notes 128-135 and the held pair from 136
-        add("TIDE STREAMS", "潮汐", 120f, 126f, 0.5f, 0.5f, 1440f, 740f, 40f, Style.HEADING,
-            Anchor.WORLD);
-        add("KEEP ANY FINGER DOWN, ANYWHERE\n— SWAPPING IS FINE",
-            "屏幕上一直有手指按着就行，可以换手指", 120f, 126f, 0.5f, 0.5f, 1440f, 600f, 30f, Style.BODY,
+        // L7 TIDE STREAMs: 120-126.5, notes 128-135 and the held pair from 136
+        lesson("TIDE STREAMS", "潮汐", "WHEN THEY REACH\nTHEIR LINE, HOLD\nANYWHERE ON IT", "抵达判定线时，\n按住判定线任意位置",
+            120f, 126f, 1440f);
+        // the reminder stays until the last single note ends
+        add("SWAPPING FINGERS\nIS FINE", "中途可以换手", 120f, 135f, 0.5f, 0.5f, 1440f, 400f, 40f, Style.HEADING,
             Anchor.WORLD);
 
         // RIPPLEs: caption 137-142.5, centred over the held TIDE STREAM pair, notes from 144 (first visible 142.5)
         add("RIPPLES", "涟漪", 137f, 142f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
-        add("THEY COME IN A ROW: DON'T TAP,\nJUST SLIDE THROUGH WITH A FINGER DOWN",
-            "它们会接连出现：不用点，手指按着滑过去就行", 137f, 142f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
+        add("THEY USUALLY COME IN GREAT NUMBERS:\nJUST CATCH THEM AS THEY REACH THEIR LINE",
+            "它们一般会大量出现：\n落到对应判定线时接住即可", 137f, 142f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
             Anchor.WORLD);
 
-        // lane lines that move (lanes rise one after another 168-186): right-edge plate over lanes 2.5 / 3.5, free
+        // lane lines that move (lanes rise one after another 168-186): plate over lanes 2.5 / 3.5, free
         // from 166.5 on
         add("JUDGEMENT\nLINES MAY\nRISE, FALL\nOR TURN", "判定线可能会\n上升、下降，\n或者旋转", 167f, 175.5f, 0.5f, 0.5f,
-            -230f, 600f, 30f, Style.BODY, Anchor.SAFE_RIGHT);
+            1680f, 600f, 30f, Style.BODY, Anchor.WORLD);
 
-        // keys between two lanes (ground -2..0 184-187.5, sky 0..2 188-191.5): right-edge plate, gone before lane 2
+        // keys between two lanes (ground -2..0 184-187.5, sky 0..2 188-191.5): centred on the right three lanes
         add("KEYS DON'T ALWAYS\nSTAY INSIDE\nTHE LANES", "按键并不一定\n要出现在\n轨道内哦", 180.5f, 186f, 0.5f, 0.5f,
-            -230f, 600f, 30f, Style.BODY, Anchor.SAFE_RIGHT);
+            1560f, 600f, 30f, Style.BODY, Anchor.WORLD);
 
         // 垂判 off at 193.75: centred between the two arrows (255-340 from the centre, 191.75-194.75); no notes
         // until 200
-        add("WATCH THE ARROWS:\nPOINTING IN, TAP ONLY AT THE JUDGEMENT LINE;\nPOINTING OUT, THE WHOLE COLUMN COUNTS",
-            "注意观察垂判提示：\n向内的箭头表示只能点击判定线所在的位置，\n向外则表示垂判已开启", 191.75f, 199f, 0.5f, 0.5f,
+        add("WATCH THE ARROWS:\nPOINTING IN, TAP ONLY AT THE JUDGEMENT LINE;\nPOINTING OUT, VERTICAL JUDGEMENT IS ON:\nTAP AT ANY HEIGHT",
+            "注意观察垂判提示：\n向内的箭头表示只能点击判定线所在的位置，\n向外则表示垂判已开启，\n可点击垂直方向上任意一点", 191.75f, 199f, 0.5f, 0.5f,
             960f, 600f, 30f, Style.BODY, Anchor.WORLD);
 
-        // 200-212: over the flashing keys, the hint at what the red ones want (MINEs are not explained anywhere)
-        add("Those who betray you will flash with a red light.\nDo not hide from them. Face them, and strike them down.",
-            "背叛你的人会闪烁红色的光芒。\n与其躲避，不如正面迎敌，击溃他们。", 200f, 211.5f, 0.5f, 0.5f, 960f, 600f, 34f,
-            Style.NARRATIVE, Anchor.WORLD);
+        // 200-212: over the flashing keys, the hint at what the red ones want (MINEs are not explained anywhere);
+        // the words between the marks are red and flash with the notes (redAt)
+        add("THOSE WHO BETRAY YOU WILL FLASH\nWITH A *RED LIGHT*.\n"
+            + "INSTEAD OF ESCAPING FROM THE TRUTH,\nWHY NOT TRY FACING IT?",
+            "背叛你的人会闪烁*红色的光芒*。\n与其躲避，为何不尝试正面迎敌，击溃他们呢？", 200f, 211.5f, 0.5f, 0.5f, 960f, 600f, 34f,
+            Style.RED_LIGHT, Anchor.WORLD);
 
         // 216-247: TIDEs, DROPs and STREAMs with MINEs: no caption
 
         // TIDE as the line: two upright TIDEs at the sides carry keys 248-262; a narrow plate above the keys' way
-        add("SOMETIMES\nA TIDE CAN BE\nTHE LINE", "有时候\n浪花也可以\n充当判定线", 247f, 254.5f, 0.5f, 0.5f, 960f, 870f,
+        add("SOMETIMES A TIDE CAN BE THE LINE", "有时候浪花也可以充当判定线", 247f, 254.5f, 0.5f, 0.5f, 960f, 870f,
             30f, Style.BODY, Anchor.WORLD);
 
-        // 288-307: the requiem (at 136, later 200, until 2026-12-26), first centred, then left of the centre over the
-        // lanes that stay free after the STREAM in lane -1.5 ends (298)
-        add("Cherish the ones\nwho accompanied us today\nLet go the ones\ndetermined to stay away",
-            "珍惜今天陪伴我们的人\n放下那些执意离开的人", 287.5f, 294.5f, 0.5f, 0.5f, 960f, 600f, 34f, Style.NARRATIVE,
+        // 289-310.5: the closing lines, one passage above the combo and one below it, under the curtain that has come
+        // down there by 289 and stays to the end: it blurs them and the title on purpose (Kelvin 2026-12-27)
+        add("Cherish the ones who accompanied us today", "珍惜今天陪伴我们的人", CURTAIN_START, 309.5f, 1f, 1f, 960f, 880f, 40f,
+            Style.STILL, Anchor.WORLD);
+        add("Let go of the ones determined to stay away", "放下那些执意离开的人", CURTAIN_START + 1f, 309.5f, 1f, 1f, 960f, 790f,
+            40f, Style.STILL, Anchor.WORLD);
+        add("The land that you yearn to see", "你所向往的陆地", 299f, 309.5f, 1f, 1f, 960f, 410f, 40f, Style.STILL,
             Anchor.WORLD);
-        add("Pray that the requiem\nputs to rest\nThe most miserable heart\nThe most agonized chest",
-            "祈祷这首安魂曲\n抚平最悲惨的心\n安息最痛苦的胸膛", 298.5f, 306.5f, 0.5f, 0.5f, 720f, 600f, 34f,
-            Style.NARRATIVE, Anchor.WORLD);
+        add("Lies in the deepest abyss of the sea", "在海洋的最深处", 300f, 309.5f, 1f, 1f,
+            960f, 320f, 40f, Style.STILL, Anchor.WORLD);
 
         // 312-315: finale, the game's name
         add("K & K", "K & K", 312f, 315f, 0.25f, 1f, 960f, 667f, 140f, Style.FINALE, Anchor.WORLD);
+    }
+
+    /** A lesson's heading and plate, both centred on {@code x}; its sample is a fake note of the chart above them. */
+    private void lesson(String en, String zhText, String bodyEn, String bodyZh, float start, float end, float x) {
+        add(en, zhText, start, end, 0.5f, 0.5f, x, 740f, 40f, Style.HEADING, Anchor.WORLD);
+        add(bodyEn, bodyZh, start, end, 0.5f, 0.5f, x, 590f, 30f, Style.BODY, Anchor.WORLD);
+    }
+
+    /** The name of the {@code i}-th kind in the showcase, half a beat after the one before it. */
+    private void kind(String en, String zhText, int i, float x, float y) {
+        add(en, zhText, KINDS_START + 0.5f * i, KINDS_END, 0.5f, 0.5f, x, y, 26f, Style.LABEL, Anchor.WORLD);
+    }
+
+    /**
+     * How the notes of the chart flash behind the caption at 200: blue on the first beat, red on the next until
+     * {@link #FLASH_FAST}, then in half beats until {@link #FLASH_END}. @return true while they are red
+     */
+    static boolean redAt(float beat) {
+        if (beat < FLASH_START || beat >= FLASH_END) return false;
+        float in = beat < FLASH_FAST ? beat - FLASH_START : (beat - FLASH_FAST) * 2f;
+        return ((int) in & 1) == 1;
     }
 
     private void add(String en, String zhText, float start, float end, float fadeIn, float fadeOut, float x,

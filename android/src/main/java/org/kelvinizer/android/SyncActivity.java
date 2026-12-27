@@ -14,9 +14,9 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * 接收制谱器「同步到游戏」送来的一首歌：和「导入谱面」一样放进 {@code KandKGame/Charts}，然后关掉，不显示画面。只理制谱器。
+ * 接收制谱器「同步到游戏」送来的一首歌：放进 {@code KandKGame/Charts}，然后关掉，不显示画面。只理制谱器。
  *
- * <p>Takes one song (a zip) from the Charter's 同步到游戏 and puts it where 导入谱面 does (Kelvin 2026-12-23, §8.109). It
+ * <p>Takes one song (a zip) from the Charter's 同步到游戏 and puts it with the synced songs (Kelvin 2026-12-23, §8.109). It
  * draws nothing, answers {@code RESULT_OK} or an {@code error} text and closes; a game in the background reads its
  * library again when it comes back.
  */

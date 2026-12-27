@@ -3273,3 +3273,78 @@ English: The loading cover no longer stops for a chart with curtains. The whole 
 * 整理代码：去掉没用到的字段、局部变量和 import，行为不变。
 
 English: Chart files are version 4.1, to go with the Charter (4.1.1). The content is that of 4.0 and every "4.x" is read alike. The bundled charts are all converted; they look and judge as before. The game stays 0.4.0. The Charter's list of the game's own charts gains 氷点 Shallow. Unused fields, locals and imports are gone.
+
+
+### 8.141 谱面版本 4.2，制谱器 4.2（2026-12-27，Kelvin）
+
+* Kelvin：「本地制谱器版本和谱面版本都升格为4.2，游戏版本保持0.4.0，因为到时候发布出去就还是0.4.0」。谱面文件写 `"format": "4.2"`，自带的谱面都改了版本号，内容没有变。
+
+English: Chart files and the Charter are version 4.2; the game stays 0.4.0. The bundled charts only change their label.
+
+### 8.142 教程第二轮：九种按键、右侧说明、结尾的水帘（2026-12-27，Kelvin）
+
+* 64~70 拍先把九种按键展示一遍：水滴、水流、浪花、潮汐各分上下，再加涟漪。样本是谱面里的假键，64~126 拍一共 17 个。水雷仍然不明说。
+* 每种按键的说明放在右侧四轨，上面有一个样本；水流第一处只占最右两轨，因为那根长条落在旁边；涟漪仍然居中。
+* 中文标题只写「水滴」「水流」，说明用「上判定线 / 下判定线」，两条线的名字也跟着改。英文仍是 SURFACE / BOTTOM。
+* 「按键并不一定要出现在轨道内哦」居中在右侧三轨。
+* 200 拍的字幕只有「红色的光芒」（red light）是红的，跟着背景的按键一起闪；打开「减少闪烁」时不闪。英文第二句换成 "Instead of escaping from the truth, why not try facing it?"。
+* 结尾的水帘一直留到 316 拍，320 拍淡完。两段话一段在连击上面、一段在下面，和 K & K 一起被水帘糊住，留作悬念。
+
+English: The tutorial first shows the nine kinds of notes (beats 64-70), with fake notes of the chart as samples. Every lesson sits over the right four lanes under a sample, except RIPPLES, which stays centred, and the first STREAM lesson, which takes the right two because its note falls beside it. The Chinese captions name the lines 上判定线 and 下判定线. At 200 only the words "red light" are red, and they flash with the keys behind unless flashing is reduced. The closing curtain stays until 316 and fades by 320; the two last passages, one above the combo and one below it, and the title are blurred under it on purpose.
+
+### 8.143 水帘和漩涡的顶点、半径能按拍移动，制谱器用事件列编辑（2026-12-27，Kelvin）
+
+* Kelvin：「4.2版本的制谱器需要更新漩涡和水帘的编辑界面。这两个的顶点现在也能够移动，但是顶点个数一开始就是确定的…有一个原点+每个顶点相对于原点的坐标，每次最多只能显示两个顶点」「圆形的就和普通按键一样，最多显示3个并列的」。
+* 谱面新字段 `pointEvents`、`radiusEvents`（CHART_FORMAT §6）。漩涡挡手指的范围跟着变。自带的谱面没有用到，画面和判定不变。
+* 出现和消失由事件决定：从第一个事件开始到最后一个事件结束。漩涡另有「生效」「失效」两个时间点（文件里的 `from` / `to`），只管哪段时间挡手指；水帘没有。旧谱里有事件写在 `from`～`to` 之外的，现在那段也会画出来（自带的三块水帘都没有这种情况）。
+* 水帘的故障以前读了不画，现在画（错位、色散、闪断）。
+* 制谱器：选中一块水帘或漩涡，事件区就是它的事件列。多边形分「原点」（位置、透明、故障、扭曲，可以再开角度、模糊）和顶点（最多同时看两个）；圆形最多三列。顶点个数（3～16）在新建时选。预览里可以拖原点、顶点和圆的大小：没有事件时改基础位置，有事件时在播放头记关键帧。事件删光，整块就删掉，可以撤销。
+
+English: A curtain's or vortex's polygon points and a circle's radius can change by beat (`pointEvents`, `radiusEvents`). It is on screen from its first event to its last; a vortex's `from` / `to` only say when it blocks fingers. A curtain's glitch is drawn now. The bundled charts look and judge as before. The Charter edits both in the event area, as it does a judgement line: the origin's columns or one or two points' x and y, and at most three columns for a circle.
+
+### 8.144 教程文字定稿（2026-12-27，Kelvin）
+
+* 中文照 Kelvin 改过的「教程文字中英对照」，英文照中文重译。英文里两条线叫 UPPER / LOWER（取代 SURFACE / BOTTOM），标题只写按键名。
+* 「中途不能换手」单独一行大字，从 104.5 拍一直显示到两根水流都打完；潮汐的「中途可以换手」一直显示到 135 拍。第二处水流说明和它的样本挪到最右两轨，和第一处对齐。
+* 200 拍的英文全大写。结尾下面那段换成「你所向往的陆地 / 在海洋的最深处」。
+
+English: The tutorial's captions follow Kelvin's edited copy, with the English translated from the Chinese: the lines are UPPER and LOWER, and a heading only names the note. DON'T SWAP FINGERS stays up through both STREAM lessons and their notes, SWAPPING FINGERS IS FINE until beat 135. The second STREAM lesson moves over the right two lanes, like the first. The last passage is "The land that you yearn to see / Lies in the deepest abyss of the sea".
+
+### 8.145 教程结算去掉「下一步」（2026-12-27，Kelvin）
+
+* 教程结算画面左下角的「下一步 · 在地图上选一首歌」（英文 NEXT · PICK A SONG ON THE MAP）去掉，那里空着，和普通结算一样。自动播放的「不记录成绩」照旧。
+
+English: The tutorial's result no longer shows "NEXT · PICK A SONG ON THE MAP" at the bottom left. The AUTOPLAY note stays.
+
+### 8.146 设置里的「导入谱面」换成「一键恢复」（2026-12-27，Kelvin）
+
+* 设置 → 其他：去掉「导入谱面」和「重新读取」，换成「一键恢复」。点「恢复」先弹确认框（`RestoreDialog`），确认后所有谱面回到游戏自带的版本。没有同步或导入过的谱面时只提示一句。
+* 删掉的：`KandKGame/Charts` 里的全部歌（制谱器同步来的、以前导入的），安卓上 §8.98 以前留下的 `CharterSongs`；还有这台设备上所有玩家在这些谱面上的成绩和下潜记录，深度重新算。
+* 不动的：游戏自带谱面的成绩、贝壳、游玩次数，和制谱器的任何文件。自带谱面有音符、同步来的那份一直没用上的难度，成绩是在自带谱面上打的，也留着。
+* `SongImporter` 留给「同步到游戏」用；选文件的 `ChartPicker`、`DesktopChartPicker`、`AndroidChartPicker` 没有用了，去掉。同步时音乐不一样的提示改成先点「一键恢复」。
+
+English: Settings → OTHER has RESTORE CHARTS in the place of IMPORT CHARTS and READ AGAIN. After a confirmation it deletes every synced or imported song and every player's records on those charts, and the game is back on its own charts. Records on the game's own charts, shells and the Charter's files stay. The file pickers are gone; `SongImporter` still takes the Charter's syncs.
+
+### 8.147 结算音乐换成新的一首（2026-12-27，Kelvin）
+
+* 新的 `assets/Audio/result.mp3`（54 秒，循环）。所有歌和教程的结算都放它；以前没有这个文件，结算放的是教程音乐 `Introduction.wav`，教程本身的音乐不变。代码没有改。
+* 文件只去掉了内嵌的封面图和标签，声音没有动。音乐照旧不进 git 仓库。
+
+English: The result screen plays the new `assets/Audio/result.mp3` (54 s, looped) for every song and the tutorial; until now it fell back to the tutorial's music, which itself is unchanged. No code changed.
+
+### 8.148 谱面编辑器：位置和角度的事件可以一起多选（2026-12-27，Kelvin）
+
+* Kelvin：「事件复制怎么不能一边多选角度一边多选位置」。以前在位置列框选以后，再到角度列框选，前面选的就没了；点按钮换显示哪几列也会清掉。手机上一次只显示一列，换一类就清空，所以根本选不到两类；在空白处拖动走时间也会清空。
+* 现在按 Ctrl 框选是加选，几列、几次都加在一起；换列不会丢。手机、平板开着「多选」时，换事件类型、拖空白处、长按拖一段都保留已经选的。事件页写着每一列各选了几个。
+* 复制、剪切、粘贴、删除都管全部选中的；粘贴时每个事件回到自己那一列，前后间隔不变。不按 Ctrl 点空白处，或关掉事件页，全部放开。水帘、漩涡的列一样。
+
+English: In the chart editor, events of several columns (位置 and 角度, …) can be picked together: a Ctrl + drag adds to the picked events instead of replacing them, and showing other columns keeps them. On phones and tablets 多选 keeps the picked events while the event type is switched, time is dragged or a stretch is drawn. The event page counts the picked ones per column; a paste puts each back in its own column.
+
+### 8.149 游戏包只带 Deep 和 Abyss（2026-12-27，Kelvin）
+
+* Kelvin：「游戏自带谱面只包含那些除冰点deep以外的全部deep和abyss」「制谱器本身带的不动」。打出来的 jar 和 APK 里，所有 Shallow、Medium 和氷点 Deep 是空谱（定数照旧，谱师写 Unknown），可以用制谱器的「同步到游戏」放进去；「一键恢复」回到的也是这个范围。新手教程不变。
+* 只在打包时换（根目录 `build.gradle` 的 `blankCharts`，改的是 Gradle 的输出文件夹）。`assets/Charts` 一张谱都没动，制谱器照旧从那里拿；在 IDE 里直接运行也还是全部谱面。以前打包要手动把氷点 Shallow 换成空谱，现在不用了。
+* 在这些难度上打过的成绩更新后还在，定数没变，深度也不变。
+* 制谱器 `GameSync.GAME_CHARTS` 同样改了，两边要一起打包。
+
+English: The packaged game brings only the Deep and Abyss charts, without 氷点 Deep. The other difficulties are emptied in the Gradle output, never in `assets/Charts`, so the Charter's own charts and a run from the IDE are as before. They can be filled with the Charter's sync, and RESTORE CHARTS returns to this set. Old records on them stay and keep their depth. `GameSync.GAME_CHARTS` lists the same charts.

@@ -1,6 +1,6 @@
 {
-  "format": "4.1",
-  "charter": "零度的雪兔",
+  "format": "4.2",
+  "charter": "零度的雪兔 --- AAA水雷批发",
   "constant": 14.5,
   "lanes": [
     {"id": -3.5, "lowerEvents": [{"beats": [185, 186.5], "values": [0, 840], "ease": 2}]},

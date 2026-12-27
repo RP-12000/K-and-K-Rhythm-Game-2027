@@ -678,7 +678,7 @@ public class GameplayScreen extends KkScreen<Main> {
         if (veils == null) return Float.NaN;
         float best = Float.NaN;
         for (org.kelvinizer.elements.Veil v : veils) {
-            float from = v.startTime(), to = v.endTime();
+            float from = v.shownFrom(), to = v.shownTo();
             if (!Float.isNaN(best) && from >= best) continue;
             for (int i = 0; i < 256; i++) {
                 float beat = from + 0.25f * i;

@@ -6,6 +6,7 @@ import com.badlogic.gdx.utils.Align;
 import org.kelvinizer.play.Judgement;
 import org.kelvinizer.ui.Draw;
 import org.kelvinizer.ui.Fonts;
+import org.kelvinizer.ui.GlitchText;
 import org.kelvinizer.ui.Theme;
 import org.kelvinizer.ui.Ui;
 
@@ -55,6 +56,10 @@ public final class GuidingText {
          * then the description like a grade line.
          */
         TIMING,
+        /** The closing lines under the curtain: UI at the given cap in {@link Theme#INK1}, no plate. */
+        STILL,
+        /** NARRATIVE whose words between two {@code *} are red, brighter while the notes behind are red ({@code redAt}). */
+        RED_LIGHT,
         /** The finale: DISPLAY_SOFT with the LOGO glyph set. */
         FINALE
     }
@@ -94,7 +99,15 @@ public final class GuidingText {
     private static final String TAG_SLASH = " / ";
     private static final String LATE_TAG = "LATE";
 
+    /** Light red of the marked words of a RED_LIGHT caption: {@link Theme#MINE} is too dark over the red notes. */
+    private static final Color RED = new Color(1f, 0.33f, 0.36f, 1f);
+    /** Their alpha while the notes are blue. */
+    private static final float RED_DIM = 0.55f;
+
     private final String[] lines;
+    /** RED_LIGHT: the marked line (-1 for none) and its text before, inside and after the marks. */
+    private int redLine = -1;
+    private String[] redParts;
     private final float startBeat;
     private final float endBeat;
     private final float fadeInBeats;
@@ -132,7 +145,14 @@ public final class GuidingText {
     public GuidingText(String content, float startBeat, float endBeat, float fadeInBeats, float fadeOutBeats,
                        float x, float y, float cap, Style style, Anchor anchor, Judgement grade) {
         this.lines = content.split("\n");
-        for (int i = 0; i < lines.length; i++) lines[i] = lines[i].trim();
+        for (int i = 0; i < lines.length; i++) {
+            lines[i] = lines[i].trim();
+            if (style == Style.RED_LIGHT && lines[i].indexOf('*') >= 0) {
+                redLine = i;
+                redParts = lines[i].split("\\*", 3);
+                lines[i] = String.join("", redParts);
+            }
+        }
         this.placeholder = content.trim().isEmpty();
         this.startBeat = startBeat;
         this.endBeat = endBeat;
@@ -348,7 +368,8 @@ public final class GuidingText {
             float ph = total + c + 2f * PLATE_PAD_Y;
             draw.panel(cx - pw * 0.5f, cy - ph * 0.5f, pw, ph, 18f, 0.77f * a);
         }
-        Color color = style == Style.QUOTE ? Theme.INK1 : style == Style.NARRATIVE ? Theme.INK2 : Theme.INK1;
+        Color color = style == Style.QUOTE ? Theme.INK1 : style == Style.NARRATIVE || style == Style.RED_LIGHT
+            ? Theme.INK2 : Theme.INK1;
         if ((style == Style.GRADE && grade != null) || style == Style.TIMING) {
             float word = wordPartW();
             float left = cx - (word + WORD_GAP + widths[0]) * 0.5f;
@@ -378,6 +399,17 @@ public final class GuidingText {
         float r = rasterFor(role(), c);
         raster(fonts, c, r);
         for (int i = 0; i < lines.length; i++) {
+            if (i == redLine) {
+                float x = cx - widths[i] * 0.5f;
+                for (int k = 0; k < redParts.length; k++) {
+                    boolean red = k == 1;
+                    boolean dim = red && !GlitchText.reduceFlashing() && !IntroductionGuidelines.redAt(beat);
+                    fonts.draw(batch, role(), c, set(), redParts[k], x, top - i * lh, Align.left | Fonts.VCENTER,
+                        red ? RED : color, dim ? a * RED_DIM : a);
+                    x += fonts.width(role(), c, set(), redParts[k]);
+                }
+                continue;
+            }
             fonts.draw(batch, role(), c, set(), lines[i], cx, top - i * lh, Align.center | Fonts.VCENTER, color, a);
         }
         unraster(fonts, c, r);

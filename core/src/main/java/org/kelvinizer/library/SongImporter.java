@@ -19,7 +19,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * 导入谱面：把一个 zip 或文件夹里的歌曲文件夹（谱面、音乐、曲绘、song.json）复制进玩家的 {@code KandKGame/Charts}。
+ * 收下制谱器「同步到游戏」送来的谱面：把一个 zip 或文件夹里的歌曲文件夹（谱面、音乐、曲绘、song.json）复制进玩家的 {@code KandKGame/Charts}。
  * 凡是直接放着 Shallow/Medium/Deep/Abyss.json（或旧名 Surface.json）的文件夹都算一首歌，往下最多找 4 层；
  * 谱面直接放在最外层时，用 zip 或文件夹的名字当歌名。再导入同一首歌就是更新它，不会多出「名字 2」。
  * 制谱器单独同步的一张谱（旁边有 {@code Deep.song.json}）只换这一张，这首歌的其他难度、音乐和曲绘都不动。
@@ -29,7 +29,8 @@ import java.util.zip.ZipInputStream;
  * it: files of the same name are overwritten, and music, jacket or charts under another name that the new ones replace
  * are removed. A chart the Charter syncs alone (§8.113: the only chart of its folder, with its own
  * {@code Deep.song.json} beside it) replaces that chart and nothing else while the song has other charts with notes.
- * The songs are then read by {@link SongLibrary#setImports}. Plain Java, for a worker thread.
+ * The songs are then read by {@link SongLibrary#setImports}; {@link #clear} takes them all out again (Settings →
+ * 一键恢复, Kelvin 2026-12-27, which replaced the settings' own import). Plain Java, for a worker thread.
  */
 public final class SongImporter {
     /** Largest file taken out of a zip (a guard against broken or hostile archives). */
@@ -169,8 +170,8 @@ public final class SongImporter {
             if (isMusic(n)) {
                 if (music == null) out.add(f);
                 else if (!sameBytes(f, music)) {
-                    throw new IOException("音乐和游戏里这首歌的不一样，只换一张谱会让别的难度对不上。"
-                        + "请分享整首歌，在游戏的「导入谱面」里选它");
+                    throw new IOException("音乐和以前同步进游戏的不一样，只换一张谱会让别的难度对不上。"
+                        + "先在游戏 设置 → 其他 点「一键恢复」（会删掉同步过的谱面），再同步");
                 }
             } else if (isJacket(n) ? !jacket : n.equalsIgnoreCase(one.fileName())
                 || n.equalsIgnoreCase(ownName(one.fileName())) || !new File(dest, n).exists()) {
@@ -232,6 +233,35 @@ public final class SongImporter {
                 new File(dest, n).delete();
             }
         }
+    }
+
+    /** @return true when {@code charts} has anything in it */
+    public static boolean any(File charts) {
+        return !names(charts).isEmpty();
+    }
+
+    /**
+     * Deletes everything in {@code charts}. A link in it is only unlinked: what it points at is not the game's.
+     *
+     * @return false when something could not be deleted
+     */
+    public static boolean clear(File charts) {
+        boolean all = true;
+        File[] subs = charts.listFiles();
+        if (subs != null) for (File f : subs) all &= remove(f, charts);
+        return all;
+    }
+
+    private static boolean remove(File f, File root) {
+        boolean ours;
+        try {
+            ours = inside(f, root);
+        } catch (IOException e) {
+            return false;
+        }
+        File[] subs = ours ? f.listFiles() : null;
+        if (subs != null) for (File s : subs) remove(s, root);
+        return f.delete();
     }
 
     // ------------------------------------------------------------------ helpers

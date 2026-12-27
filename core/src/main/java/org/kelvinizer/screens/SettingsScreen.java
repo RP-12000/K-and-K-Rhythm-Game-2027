@@ -19,6 +19,7 @@ import org.kelvinizer.screens.shell.DiverActionsDialog;
 import org.kelvinizer.screens.shell.InfoRow;
 import org.kelvinizer.screens.shell.Licenses;
 import org.kelvinizer.screens.shell.ResetDialog;
+import org.kelvinizer.screens.shell.RestoreDialog;
 import org.kelvinizer.screens.shell.ScrollArea;
 import org.kelvinizer.screens.shell.SettingsPage;
 import org.kelvinizer.screens.shell.ShellScreen;
@@ -70,7 +71,7 @@ import java.util.List;
  *       with the in-dive hints (MULTI-PRESS ASSIST, TOO EARLY / TOO LATE HINT with a RESONANCE and
  *       an ECHO chip since 06:03, ms, hit error meter), then the pause input and haptics, and fits
  *       without scrolling. OTHER lists LANGUAGE, SAVE BACKUP (the backup-code EXPORT),
- *       RESET RECORDS, IMPORT CHARTS (2026-12-18), the tutorial and OPEN-SOURCE LICENSES with no section headers, then K &amp; K
+ *       RESET RECORDS, RESTORE CHARTS (2026-12-27), the tutorial and OPEN-SOURCE LICENSES with no section headers, then K &amp; K
  *       at the left and the version at the right in a row that takes the height left (05:58), so
  *       OTHER fits too (both within the limits of DESIGN §24.12; no NOTE GUIDE since 05:14). The
  *       licences page (the game's licence, music &amp; charts, typefaces and software, see
@@ -148,6 +149,7 @@ public class SettingsScreen extends ShellScreen {
     private Button exportButton;
     /** RESET RECORDS' confirmation (made on the first hold). */
     private ResetDialog resetDialog;
+    private RestoreDialog restoreDialog;
 
     private int tab = TAB_AUDIO;
     private boolean tall;
@@ -562,8 +564,8 @@ public class SettingsScreen extends ShellScreen {
     // ------------------------------------------------------------------ OTHER
     /**
      * ACCOUNT and ABOUT on one page (Kelvin 2026-10-18 02:27), as one list with no section headers
-     * since 03:25: LANGUAGE (from GAMEPLAY on 04:34), the backup-code export, RESET RECORDS, IMPORT CHARTS
-     * (2026-12-18), the tutorial, the licences and K &amp; K with the version (under the licences since 04:06; at the left and
+     * since 03:25: LANGUAGE (from GAMEPLAY on 04:34), the backup-code export, RESET RECORDS, RESTORE CHARTS
+     * (2026-12-27), the tutorial, the licences and K &amp; K with the version (under the licences since 04:06; at the left and
      * right of a row that takes the height left since 05:58). The NOTE GUIDE was the last row until 05:14.
      * Divers are switched on PROFILE.
      */
@@ -615,22 +617,20 @@ public class SettingsScreen extends ShellScreen {
                 openModal(resetDialog);
             }
         });
-        // songs from elsewhere (Kelvin 2026-12-18: 「直接在游戏包体里加“导入铺面”」)
-        ActionRow charts = p.add(new ActionRow(game, Lang.of("IMPORT CHARTS", "导入谱面"),
-            Lang.of("A ZIP OF SONGS, E.G. SHARED FROM THE CHARTER", "歌曲 zip，比如制谱器「分享」出来的"), false));
-        charts.setDescription2(importPath());
-        charts.add(new Button(game.draw(), game.fonts(), Button.Variant.SECONDARY, Lang.of("IMPORT", "导入")))
+        // in the place of IMPORT CHARTS (Kelvin 2026-12-27: 「换成“一键恢复”成原来的没有经过制谱器同步过的那个版本」)
+        ActionRow restore = p.add(new ActionRow(game, Lang.of("RESTORE CHARTS", "一键恢复"),
+            Lang.of("BACK TO THE CHARTS THAT CAME WITH THE GAME", "所有谱面回到游戏自带的版本"), false));
+        restore.setDescription2(Lang.of("DELETES SYNCED CHARTS AND THE SCORES ON THEM", "删掉制谱器同步过来的谱面和它们的成绩"));
+        restore.add(new Button(game.draw(), game.fonts(), Button.Variant.SECONDARY, Lang.of("RESTORE", "恢复")))
             .setOnTap(new Runnable() {
                 @Override
                 public void run() {
-                    game.importCharts();
-                }
-            });
-        charts.add(new Button(game.draw(), game.fonts(), Button.Variant.SECONDARY, Lang.of("READ AGAIN", "重新读取")))
-            .setOnTap(new Runnable() {
-                @Override
-                public void run() {
-                    game.rereadCharts();
+                    if (!game.hasImports()) {
+                        game.toasts().show(Lang.t("THE CHARTS ARE ALREADY THE GAME'S OWN", "谱面已经是游戏自带的版本"));
+                        return;
+                    }
+                    if (restoreDialog == null) restoreDialog = new RestoreDialog(game, SettingsScreen.this);
+                    openModal(restoreDialog);
                 }
             });
         // the tutorial lives here since the cave map (Kelvin 2026-10-12 22:04); first launch still plays it
@@ -656,13 +656,6 @@ public class SettingsScreen extends ShellScreen {
         // TWO SIGNALS · ONE DESCENT since 05:28; since 05:58 K & K left and the version right, sized by the height
         // the other rows leave, so OTHER fits wherever they leave the row's minimum (DESIGN §24.12)
         p.add(InfoRow.brand(game, "K & K", VERSION_LINE));
-    }
-
-    /** The folder of the imported songs as a computer shows it: without Android's storage root. */
-    private String importPath() {
-        String path = game.library().imports().file().getAbsolutePath();
-        int at = path.indexOf("/Android/data/");
-        return at >= 0 ? path.substring(at + 1) : path;
     }
 
     /**

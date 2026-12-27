@@ -380,7 +380,7 @@ public final class ProfileStore {
         if (anyDirty) saveNow();
     }
 
-    /** The library was read again (导入谱面): recomputes every player's depths from its charts. */
+    /** The library was read again (同步到游戏, 一键恢复): recomputes every player's depths from its charts. */
     public void libraryChanged() {
         for (Profile p : profiles.values()) refreshDepths(p);
         if (!dirtyProfiles.isEmpty()) anyDirty = true;
@@ -861,6 +861,38 @@ public final class ProfileStore {
         revision++;
         save();
         return true;
+    }
+
+    /**
+     * Takes the records on the given charts from every player (Settings → 一键恢复, Kelvin 2026-12-27): the best scores
+     * and the game log's lines. Shells and the play count stay, and the depths follow in {@link #libraryChanged()}. A
+     * chart whose file is still there keeps its records. Saves.
+     *
+     * @param charts song id → difficulties ({@link SongLibrary#importedCharts()})
+     */
+    public void forgetCharts(Map<String, Set<Difficulty>> charts) {
+        for (Profile p : profiles.values()) {
+            boolean changed = false;
+            for (Map.Entry<String, Set<Difficulty>> e : charts.entrySet()) {
+                SongMeta song = library.song(e.getKey());
+                Map<String, ChartRecord> bySong = p.records.get(e.getKey());
+                for (Difficulty d : e.getValue()) {
+                    if (song.chartFile(d).exists()) continue;
+                    if (bySong != null) changed |= bySong.remove(d.name()) != null;
+                    for (int i = p.recentPlays.size() - 1; i >= 0; i--) {
+                        Profile.RecentPlay r = p.recentPlays.get(i);
+                        if (!e.getKey().equals(r.songId) || !d.name().equals(r.difficulty)) continue;
+                        p.recentPlays.remove(i);
+                        changed = true;
+                    }
+                }
+                if (bySong != null && bySong.isEmpty()) p.records.remove(e.getKey());
+            }
+            if (changed) dirtyProfiles.add(p.id);
+        }
+        if (!dirtyProfiles.isEmpty()) anyDirty = true;
+        revision++;
+        save();
     }
 
     /**

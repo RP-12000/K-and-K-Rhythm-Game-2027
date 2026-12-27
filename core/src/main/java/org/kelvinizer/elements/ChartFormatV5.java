@@ -37,10 +37,10 @@ public final class ChartFormatV5 {
     static final int WRITTEN = 7;
     /**
      * The chart file version written as {@code "format"} (Kelvin 2026-12-11: 「谱面文件版本都改为3.0」; 2026-12-25
-     * 「谱面格式升到4.0」; 4.1 on 2026-12-27, to go with the Charter, the same content). A string {@code "4.x"} reads as {@link #WRITTEN}, {@code "3.x"} as {@link #CENTRED}; the
+     * 「谱面格式升到4.0」; 4.1 on 2026-12-27, to go with the Charter, the same content; 4.2 the same day). A string {@code "4.x"} reads as {@link #WRITTEN}, {@code "3.x"} as {@link #CENTRED}; the
      * numbers 5 and 6 still read as before. An older chart's eases below 1 keep their curve, so it needs no conversion.
      */
-    public static final String VERSION = "4.1";
+    public static final String VERSION = "4.2";
 
     private ChartFormatV5() {
     }
@@ -505,6 +505,8 @@ public final class ChartFormatV5 {
                     r.fixed |= !(r.blur >= 0f && r.blur <= Veil.MAX_BLUR);
                     break;
                 case "blurEvents": r.blurEvents = parseEvents(p, fv, null); break;
+                case "pointEvents": parsePointEvents(p, fv, r); break;
+                case "radiusEvents": r.radiusEvents = parseEvents(p, fv, null); break;
                 case "glitches": {
                     RawNote g = new RawNote();
                     parseGlitch(p, fv, g);
@@ -524,6 +526,32 @@ public final class ChartFormatV5 {
         }
         r.fixed |= r.startTime > r.endTime;
         return r;
+    }
+
+    /** Reads {@code pointEvents}: {@code {"point": n, "xEvents": […], "yEvents": […]}} objects, points counted from 1. */
+    private static void parsePointEvents(JsonParser p, JsonToken v, RawVeil r) throws IOException {
+        if (v != JsonToken.START_ARRAY) {
+            p.skipChildren();
+            return;
+        }
+        JsonToken t;
+        while ((t = p.nextToken()) != JsonToken.END_ARRAY && t != null) {
+            if (t != JsonToken.START_OBJECT) {
+                p.skipChildren();
+                continue;
+            }
+            float n = Float.NaN;
+            List<Events> x = null, y = null;
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
+                String name = p.currentName();
+                JsonToken fv = p.nextToken();
+                if (name.equals("point")) n = floatValue(p, fv, Float.NaN);
+                else if (name.equals("xEvents")) x = parseEvents(p, fv, null);
+                else if (name.equals("yEvents")) y = parseEvents(p, fv, null);
+                else p.skipChildren();
+            }
+            r.point(n, x, y);
+        }
     }
 
     /** Reads an event list; entries that are not objects are skipped. */
@@ -885,6 +913,19 @@ public final class ChartFormatV5 {
         writeEvents(g, "yEvents", v.yEvents(), extra);
         writeEvents(g, "rotationEvents", v.rotationEvents(), extra);
         writeEvents(g, "opacityEvents", v.opacityEvents(), extra);
+        writeEvents(g, "radiusEvents", v.radiusEvents(), extra);
+        boolean points = false;
+        for (int i = 0; i < v.pointCount(); i++) {
+            if (v.pointXEvents(i).isEmpty() && v.pointYEvents(i).isEmpty()) continue;
+            if (!points) g.writeArrayFieldStart("pointEvents");
+            points = true;
+            g.writeStartObject();
+            g.writeNumberField("point", i + 1);
+            writeEvents(g, "xEvents", v.pointXEvents(i), extra);
+            writeEvents(g, "yEvents", v.pointYEvents(i), extra);
+            g.writeEndObject();
+        }
+        if (points) g.writeEndArray();
         if (curtain && v.blur() != Veil.DEFAULT_BLUR) numField(g, "blur", v.blur());
         if (curtain) writeEvents(g, "blurEvents", v.blurEvents(), extra);
         writeGlitches(g, v.glitches());

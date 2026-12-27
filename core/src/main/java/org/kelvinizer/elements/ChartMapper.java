@@ -438,6 +438,9 @@ public final class ChartMapper {
             Veil v = r.dropped ? null : Veil.of(r.shape, r.radius, r.points, r.x, r.y, r.rotation, r.opacity,
                 r.startTime, r.endTime, r.xEvents, r.yEvents, r.rotationEvents, r.opacityEvents, r.glitches,
                 r.distortions);
+            if (v != null && (r.pointXEvents != null || r.radiusEvents != null)) {
+                v = v.withShape(r.pointXEvents, r.pointYEvents, r.radiusEvents);
+            }
             if (v != null && curtains) v = v.withBlur(r.blur, r.blurEvents);
             if (v == null || !v.isValid()) {
                 report.veilsDropped++;
@@ -769,6 +772,29 @@ public final class ChartMapper {
         List<NoteDistortion> distortions;
         float blur = Float.NaN;
         List<Events> blurEvents;
+        /** Each point's events, by point from 0 (null = none in the file), and a circle's radius events. */
+        List<List<Events>> pointXEvents;
+        List<List<Events>> pointYEvents;
+        List<Events> radiusEvents;
+
+        /** Files the x and y events of point {@code n} (1-based); a point that cannot be marks the veil as fixed. */
+        void point(float n, List<Events> x, List<Events> y) {
+            int i = Math.round(n) - 1;
+            if (!(n >= 1f) || i >= Veil.MAX_POINTS) {
+                fixed = true;
+                return;
+            }
+            if (pointXEvents == null) {
+                pointXEvents = new ArrayList<>();
+                pointYEvents = new ArrayList<>();
+            }
+            while (pointXEvents.size() <= i) {
+                pointXEvents.add(null);
+                pointYEvents.add(null);
+            }
+            pointXEvents.set(i, x);
+            pointYEvents.set(i, y);
+        }
     }
 
     static final class RawLane {

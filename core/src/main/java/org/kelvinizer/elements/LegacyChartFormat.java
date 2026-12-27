@@ -318,6 +318,8 @@ final class LegacyChartFormat {
                     r.fixed |= !(r.blur >= 0f && r.blur <= Veil.MAX_BLUR);
                     break;
                 case "blurEvents": r.blurEvents = parseEvents(p, fv); break;
+                case "pointEvents": parsePointEvents(p, fv, r); break;
+                case "radiusEvents": r.radiusEvents = parseEvents(p, fv); break;
                 default:
                     if (GLITCH_KEY.equalsIgnoreCase(name.trim())) {
                         RawNote g = new RawNote();
@@ -337,6 +339,32 @@ final class LegacyChartFormat {
         }
         r.fixed |= r.startTime > r.endTime;
         return r;
+    }
+
+    /** Reads {@code pointEvents}: {@code {"point": n, "xEvents": […], "yEvents": […]}} objects, points counted from 1. */
+    private static void parsePointEvents(JsonParser p, JsonToken v, RawVeil r) throws IOException {
+        if (v != JsonToken.START_ARRAY) {
+            p.skipChildren();
+            return;
+        }
+        JsonToken t;
+        while ((t = p.nextToken()) != JsonToken.END_ARRAY && t != null) {
+            if (t != JsonToken.START_OBJECT) {
+                p.skipChildren();
+                continue;
+            }
+            float n = Float.NaN;
+            List<Events> x = null, y = null;
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
+                String name = p.currentName();
+                JsonToken fv = p.nextToken();
+                if (name.equals("point")) n = floatValue(p, fv, Float.NaN);
+                else if (name.equals("xEvents")) x = parseEvents(p, fv);
+                else if (name.equals("yEvents")) y = parseEvents(p, fv);
+                else p.skipChildren();
+            }
+            r.point(n, x, y);
+        }
     }
 
     private static List<RawLane> parseLanes(JsonParser p, JsonToken v) throws IOException {

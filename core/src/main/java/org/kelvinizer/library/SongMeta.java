@@ -54,7 +54,7 @@ public final class SongMeta {
     float durationMs;
     float mapNudgeX;
     float mapNudgeY;
-    /** Imported by the player (导入谱面), not in the game: free in 单曲 (Kelvin 2026-12-18). */
+    /** Synced from the Charter or imported before 2026-12-27, not in the game: free in 单曲 (Kelvin 2026-12-18). */
     boolean external;
 
     SongMeta(String id, FileHandle folder) {

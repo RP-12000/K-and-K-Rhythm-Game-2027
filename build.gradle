@@ -26,6 +26,28 @@ allprojects {
   }
 }
 
+// 游戏包里自带的谱面只有 Deep 和 Abyss，氷点的 Deep 除外（Kelvin 2026-12-27）。
+// The charts with notes that the game's packages carry. The others go in without notes (same level, no charter), so
+// the player can fill them with the Charter's sync (同步到游戏). Only the packages change: assets/Charts keeps every
+// chart, for the Charter and for running from the IDE. The Charter's GameSync.GAME_CHARTS lists the same charts.
+ext.packagedCharts = ['Deep.json', 'Abyss.json']
+ext.unpackagedCharts = ['\u6c37\u70b9/Deep.json'] // 氷点
+
+// Empties the other charts in a packaging output directory (never call it on assets/ itself).
+ext.blankCharts = { File outputDir ->
+  def names = ['Surface.json', 'Shallow.json', 'Medium.json', 'Deep.json', 'Abyss.json']
+  new File(outputDir, 'Charts').listFiles()?.findAll { it.directory }?.each { song ->
+    names.each { name ->
+      def chart = new File(song, name)
+      if (!chart.file) return
+      if (name in packagedCharts && !("${song.name}/${name}".toString() in unpackagedCharts)) return
+      def json = new groovy.json.JsonSlurper().parse(chart, 'UTF-8')
+      chart.setText(groovy.json.JsonOutput.toJson(
+        [format: json.format, charter: 'Unknown', constant: json.constant, notes: []]), 'UTF-8')
+    }
+  }
+}
+
 configure(subprojects - project(':android')) {
   apply plugin: 'java-library'
   java.sourceCompatibility = 11

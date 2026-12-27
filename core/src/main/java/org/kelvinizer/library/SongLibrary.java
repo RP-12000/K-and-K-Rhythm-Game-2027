@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -101,10 +102,8 @@ public final class SongLibrary implements Disposable {
     private final Map<String, Texture> washes = new HashMap<>();
     /** Asset index from assets.txt: folder path relative to the root → file names. Null if absent. */
     private Map<String, List<String>> assetIndex;
-    /** The folder of the player's imported songs (导入谱面), or null; it may not exist yet. */
+    /** The folder of the songs the Charter synced (同步到游戏), or null; it may not exist yet. */
     private FileHandle imports;
-    /** What {@link #load()} did with every imported folder that is one of the game's own songs. */
-    private final Map<String, Copy> copies = new LinkedHashMap<>();
     private SongMeta tutorial;
     private boolean loaded;
     private long loadMillis;
@@ -123,21 +122,8 @@ public final class SongLibrary implements Disposable {
         this.root = chartsRoot.parent();
     }
 
-    /** An imported folder that is one of the game's own songs (or the tutorial): not listed as a song of its own. */
-    public static final class Copy {
-        /** The game's song. */
-        public final SongMeta of;
-        /** How many of its charts come from the imported folder. */
-        public final int charts;
-
-        Copy(SongMeta of, int charts) {
-            this.of = of;
-            this.charts = charts;
-        }
-    }
-
     /**
-     * 导入谱面（Kelvin 2026-12-18）: the folder the player's imported songs are in, one folder a song. New songs join
+     * The folder of the songs that came from elsewhere, i.e. the Charter's 同步到游戏, one folder a song. New songs join
      * 单曲 like any unlisted folder, free ({@link SongMeta#external()}). A copy of one of the game's own songs is not
      * listed: its charts only fill the difficulties the game's song has not or has empty, everything else stays the
      * game's; the tutorial's charts are replaced. Takes effect on the next {@link #load()}.
@@ -151,9 +137,18 @@ public final class SongLibrary implements Disposable {
         return imports;
     }
 
-    /** @return what became of the imported folder {@code folder} when it is one of the game's songs, else null */
-    public Copy copyOf(String folder) {
-        return copies.get(folder);
+    /** @return song id → the difficulties of it that are imported charts, not the game's own (empty when none are) */
+    public Map<String, Set<Difficulty>> importedCharts() {
+        Map<String, Set<Difficulty>> out = new HashMap<>();
+        for (SongMeta s : songs) {
+            Set<Difficulty> set = EnumSet.noneOf(Difficulty.class);
+            for (Difficulty d : Difficulty.values()) {
+                FileHandle f = s.chartFile(d);
+                if (f != null && (s.external() || !f.parent().equals(s.folder()))) set.add(d);
+            }
+            if (!set.isEmpty()) out.put(s.id(), set);
+        }
+        return out;
     }
 
     /**
@@ -166,7 +161,6 @@ public final class SongLibrary implements Disposable {
         songs.clear();
         byId.clear();
         tutorial = null;
-        copies.clear();
         assetIndex = readAssetIndex();
 
         String tutorialId = DEFAULT_TUTORIAL;
@@ -248,7 +242,6 @@ public final class SongLibrary implements Disposable {
             SongMeta of = tutorial != null && name.equals(tutorial.id()) ? tutorial : copied(name, song, own);
             if (of != null) {
                 int n = fill(of, song);
-                copies.put(name, new Copy(of, n));
                 log("Imported '" + name + "' is the game's '" + of.id() + "': " + n + " chart(s) used");
                 continue;
             }

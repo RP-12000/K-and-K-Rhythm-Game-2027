@@ -32,7 +32,7 @@ public class AndroidLauncher extends AndroidApplication {
         configuration.useCompass = false;
         configuration.useWakelock = true;         // keep the screen on (songs are played hands-busy)
         hits = AndroidHitOutput.create(this);
-        initialize(new Main(hits, new AndroidChartPicker(this)), configuration);
+        initialize(new Main(hits), configuration);
         capFrameRate();
     }
 

@@ -34,8 +34,8 @@
 详细规则写在 `assets/Audio/README.txt`。结算画面按下面的顺序找音乐，用第一个找到的：
 
 1. 这首歌自己的 `assets/Charts/<歌曲 id>/result.ogg` / `.mp3` / `.wav`。从 manifest 里这首歌的 `resultMusicStartMs`（毫秒，默认 0）开始播放。
-2. 全局的 `assets/Audio/result.ogg` / `.mp3` / `.wav`，从 0 开始。
-3. 临时备用：`assets/Introduction/Introduction.wav`（教程音乐），从 0 开始。
+2. 全局的 `assets/Audio/result.ogg` / `.mp3` / `.wav`，从 0 开始。现在是 `result.mp3`（2026-12-27，Kelvin 选的）。
+3. 备用：`assets/Introduction/Introduction.wav`（教程音乐），从 0 开始。
 4. 都没有：安静。
 
 播放方式：在升起（ASCENT）转场遮住画面时加载并静音开始，转场打开时用 1.2 s 淡入到“音乐音量 × 0.8”，循环播放；升级时短暂压低。按 CONTINUE 返回地图时 450 ms 淡出；按 RETRY 立即停止。
