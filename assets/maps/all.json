@@ -3,7 +3,6 @@
   "title": "ALL SONGS", "titleZh": "所有曲目", "route": "ROUTE", "routeZh": "航线",
   "parent": "hub", "depth": 30,
   "packs": [
-    {"title": "SINGLES", "titleZh": "单曲", "level": "singles"},
-    {"title": "CHAPTER 1", "titleZh": "第一章", "level": "main_c1"}
+    {"title": "SINGLES", "titleZh": "单曲", "level": "singles"}
   ]
 }

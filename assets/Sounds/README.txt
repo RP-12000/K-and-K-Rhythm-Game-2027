@@ -1,7 +1,9 @@
 K & K - reserved sound-effect slots (assets/Sounds/)
 =====================================================
 
-The game ships one sound here, hit.wav (Kelvin's own hit sound, 2026-10-26).
+The game ships hit.wav (Kelvin's own hit sound, 2026-10-26) and, since
+2026-12-24, hit_tap, hit_drag, hit_tide and button (chosen by Kelvin). Those four
+are not in the git repository (.gitignore): copy them here by hand.
 The other names are reserved so sounds can be dropped in later without code
 changes (DESIGN 5.14, 5.15; ARCHITECTURE: AudioService "HIT (reserved)"). Owner docs in Simplified
 Chinese: docs/ASSET_SLOTS.md (section 1.1).
@@ -19,6 +21,17 @@ Files
                                If this file is absent, the "Hit sound" slider
                                in Settings shows "NO HIT SOUND INSTALLED" and
                                is disabled.
+
+  hit_tap.wav | hit_tap.ogg    Played instead of hit.* for a DROP (tap) and the head
+                               of a STREAM (hold): a clap.
+  hit_drag.wav | hit_drag.ogg  Played instead of hit.* for a DRAG: a brush on paper.
+  hit_tide.wav | hit_tide.ogg  Played instead of hit.* for a TIDE: the cymbal of
+                               "Dash from my eyes" (beat 4), without its lows.
+                               A kind of note without its file uses hit.*. These
+                               win over hit_echo.
+
+  button.wav | button.ogg      The sound of every button, switch and option, at
+                               the "UI sound volume" setting.
 
   hit_echo.ogg | hit_echo.wav  Optional. Played instead of hit.* for ECHO
                                judgements. If absent, ECHO uses hit.*.
@@ -39,7 +52,7 @@ Rules
   * Phones (Android 8.0 and later): the hit sounds play through the game's
     own low-latency output, which reads only the .wav (16-bit PCM, any rate,
     mono or stereo). Each hit is heard at an exact moment there: a tap
-    sounds as it lands, the hits of a chord sound once, and autoplay's
+    sounds as it lands, the hits of a chord all sound together, and autoplay's
     hits land on their notes. Without a .wav the slot uses the
     older, slower SoundPool path.
   * Loading: hit, hit_echo, hold_end and mine are loaded together the first

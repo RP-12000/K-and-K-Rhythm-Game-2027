@@ -11,7 +11,7 @@ import java.util.List;
 
 /**
  * 教学关卡的全部定时字幕，英文和中文各一套，按语言设置选用；拍点和位置按 Kelvin 手写的谱面（2026-10-17）手工排好。
- * 最后一潜之后的四句对白暂时是空的占位（2026-10-21），以后补新文案；结尾的标题和游戏名一样是 K &amp; K。
+ * 2026-12-26 起 137 拍以后按 Kelvin 重写的谱面和文案重排：水雷不明说，只在 200 拍的字幕里暗示；原来的安魂曲挪到结尾。
  * The tutorial's timed captions (DESIGN §10.2, §17.3) for {@code Introduction/Shallow.json} ({@code Surface.json}
  * in the old file names): 120 BPM,
  * {@code offsetMs} 27. The chart is hand-charted by Kelvin (2026-10-17, 102 notes); the old v3 generator
@@ -20,19 +20,17 @@ import java.util.List;
  * shows. After changing the chart or a caption, check that no caption plate covers an unjudged
  * note at 16:9, 20:9 and 4:3, EN and 中文.
  *
+ * <p>Since 2026-12-26 the music has 32 s (64 beats) more at beat 136, Kelvin rewrote the chart, and every caption from
+ * beat 137 on is new or moved to fit it.
+ *
  * <p>Verse 1 has no notes: the HUD tour (corner HUD; the pause label follows PAUSE INPUT), the judgements
- * with EARLY / LATE, and the two lines. Then one lesson per mechanic: ground DROPs and TIDEs centred before their
- * notes; sky DROPs, STREAMs, TIDE STREAMs, MINEs and LANE MINEs on plates beside them; and a TIDE held in mid-air as
- * a judgement line (DROPs land on it and jump to the line as they are judged, Kelvin 2026-10-16). The gold sync
- * pearls, the chorus TIDEs with their TIDE + DROP joints and the STREAMs under DROPs play without a caption.
- * Afterimages and moving notes are not mentioned any more (their outro plate MORE TO DISCOVER went on Kelvin
- * 2026-10-20, gallery p.26: 「删了」; Kelvin 2026-10-12: basics only). The requiem plays over the held TIDE STREAM pair
- * of the break; story and requiem keep Kelvin's copy. The four dialogue lines after the final dive (224–247) are
- * {@link #PLACEHOLDER}s for now (Kelvin 2026-10-21 04:39: 「现在把introduction后半截的文案都去掉先，留着占位。我们后续会补更好的
- * 文案。」, 04:40: 「就是final dive 之后的文案吧，应该是。」): they keep their beats, places and styles for the new copy and
- * draw nothing. The closing title stays and reads {@code K & K} like the game's name (Kelvin 2026-10-21 04:57:
- * 「可以，但是中间的＆不见了。」; it was {@code K  and  K}, and the LOGO glyph set never had the lowercase letters); the
- * HUD combo under it gives way while it shows ({@link IntroductionScreen}).
+ * with EARLY / LATE, the two lines and 垂直判定 (whole columns, on until 193.75). Then one lesson per mechanic: bottom
+ * DROPs and TIDEs centred before their notes; surface DROPs, bottom and surface STREAMs and TIDE STREAMs on plates
+ * beside them; RIPPLEs, lane lines that move, keys between two lanes, the 垂判 arrows, and a TIDE as a judgement line.
+ * MINEs are never explained (Kelvin 2026-12-26: 「所有水雷相关的不要明说」): the caption over the flashing keys at 200 only hints that they are to be hit exactly, not avoided. The
+ * requiem, which used to play there, closes the song in place of the empty dialogue lines. The closing title reads
+ * {@code K & K} like the game's name (Kelvin 2026-10-21 04:57); the HUD combo under it gives way while it shows
+ * ({@link IntroductionScreen}).
  *
  * <p>{@code zh} picks the Chinese text of every caption (Language = 中文); positions and beats are the
  * same. Judgement words and the EARLY / LATE tags stay English, as in the HUD. Beat windows used by
@@ -69,41 +67,15 @@ public final class IntroductionGuidelines {
     public static final float FALL_RISE_START = 53f;
     /** ... until the line instruction fades. */
     public static final float FALL_RISE_END = 58f;
-    /** Zone hint pulse and forced stray dots from HALF THE SCREEN EACH ... */
+    /** VERTICAL JUDGEMENT; stray dots are forced on from here ... */
     public static final float ZONES_START = 58.5f;
     /** ... through the DROP, TIDE and STREAM lessons (the last sky STREAM ends at 123). */
     public static final float ZONES_END = 123f;
-    /** The zone hint pulses on for the TIDE STREAM lesson (from its caption) ... */
-    public static final float TIDE_ZONE_START = 120f;
-    /** ... until the break (the requiem plays over the held TIDE STREAM pair). */
-    public static final float TIDE_ZONE_END = 136f;
-    /** And again for the chorus TIDEs (152, 156 and the TIDE + DROP joints at 160 and 164) ... */
-    public static final float TIDE_ZONE2_START = 150f;
-    /** ... until the last of them. */
-    public static final float TIDE_ZONE2_END = 164f;
-    /** Demo mine beside the MINES heading, touched by a ghost finger every 1.6 s ... */
-    public static final float MINE_DEMO_START = 176.5f;
-    /** ... until the first real mine appears (183; the heading stays until 189.5). */
-    public static final float MINE_DEMO_END = 182.5f;
-    /** The closed lanes' outlines pulse from the LANE MINES caption (as the ground lane mine appears) ... */
-    public static final float LANE_MINE_HINT_START = 190f;
-    /** ... until the sky lane mine's block ends. */
-    public static final float LANE_MINE_HINT_END = 200f;
-    /** Judgement beat of the first lane mine the hint outlines (4 beats). */
-    public static final float LANE_MINE_BEAT = 192f;
-    /** Lane id of that lane mine (ground line). */
-    public static final int LANE_MINE_LANE = -2;
-    /** Judgement beat of the second lane mine the hint outlines (4 beats). */
-    public static final float LANE_MINE2_BEAT = 196f;
-    /** Lane id of that lane mine (sky line). */
-    public static final int LANE_MINE2_LANE = 2;
 
     /** The tour's pause label per PAUSE INPUT mode, in {@link Settings#pauseMode} order (hold, double tap, tap). */
     private static final String[] PAUSE_LABEL_EN = {
         "HOLD HERE TO PAUSE", "DOUBLE-TAP HERE TO PAUSE", "TAP HERE TO PAUSE"};
     private static final String[] PAUSE_LABEL_ZH = {"按住这里暂停", "双击这里暂停", "点击这里暂停"};
-    /** An empty caption: it keeps its beats and place until new copy is written, and {@link GuidingText} skips it. */
-    private static final String PLACEHOLDER = "";
 
     private final List<GuidingText> guidelines = new ArrayList<>();
     private final List<GuidingText> view = Collections.unmodifiableList(guidelines);
@@ -128,10 +100,10 @@ public final class IntroductionGuidelines {
     public IntroductionGuidelines(boolean zh, int pauseMode) {
         this.zh = zh;
         this.pauseMode = pauseMode >= 0 && pauseMode < PAUSE_LABEL_EN.length ? pauseMode : Settings.PAUSE_DOUBLE_TAP;
-        // 0-32: title and story (Kelvin's copy)
-        add("WELCOME TO", "欢迎来到", 0f, 31f, 1f, 1f, 960f, 889f, 40f, Style.HEADING, Anchor.WORLD);
+        // 0-32: title and story (Kelvin's copy); from 0.5, as the song may start a little past beat 0
+        add("WELCOME TO", "欢迎来到", 0.5f, 31f, 1f, 1f, 960f, 889f, 40f, Style.HEADING, Anchor.WORLD);
         add("Kelvinizer and Kathlina",
-            "Kelvinizer and Kathlina", 0f, 31f, 1f, 1f, 960f, 787f, 72f, Style.STORY, Anchor.WORLD);
+            "Kelvinizer and Kathlina", 0.5f, 31f, 1f, 1f, 960f, 787f, 72f, Style.STORY, Anchor.WORLD);
         add("Here lies the story of a boy and a girl, trapped in a dark world.",
             "这是一个男孩和一个女孩的故事，他们被困在一个黑暗的世界里。", 8f, 31f, 1f, 1f, 960f, 656f, 32f,
             Style.NARRATIVE, Anchor.WORLD);
@@ -164,90 +136,91 @@ public final class IntroductionGuidelines {
         add("SURFACE JUDGEMENT", "水面判定线", 53f, 63f, 1f, 1f, 960f, -58f, 26f, Style.LABEL, Anchor.SKY);
         add("BOTTOM JUDGEMENT", "水底判定线", 53f, 63f, 1f, 1f, 960f, 58f, 26f, Style.LABEL, Anchor.GROUND);
 
-        // 58.5-64: each line takes its half of the screen
-        add("HALF THE SCREEN EACH",
-            "上下各占半个屏幕", ZONES_START, 63.5f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
-        add("UPPER HALF: SURFACE JUDGEMENT · LOWER HALF: BOTTOM JUDGEMENT",
-            "上半屏是水面判定线，下半屏是水底判定线", 58.5f, 63.5f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
+        // 58.5-64: 垂判, on from the start of the chart to 193.75: a note's column counts at any height
+        add("VERTICAL JUDGEMENT",
+            "垂直判定", ZONES_START, 63.5f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
+        add("TAP ANYWHERE IN A NOTE'S LANE, AT ANY HEIGHT",
+            "点音符所在的那条轨道就行，高低不限", 58.5f, 63.5f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
             Anchor.WORLD);
 
-        // L1 Ground DROPs: caption 64-73.5, notes 76-80 (first visible 74)
-        add("GROUND DROPS", "地面水滴", 64f, 73f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
-        add("TAP THE LOWER HALF WHEN THEY LAND",
-            "音符落到水底判定线时，点下半屏", 64f, 73f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY, Anchor.WORLD);
+        // L1 Bottom DROPs: caption 64-73.5, notes 76-80 (first visible 74)
+        add("BOTTOM DROPS", "水底水滴", 64f, 73f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
+        add("TAP THEIR LANE WHEN THEY LAND",
+            "音符落到水底判定线时，点它的轨道", 64f, 73f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY, Anchor.WORLD);
 
-        // L2 Sky DROPs: caption 80.5-88 (side plate over lanes +2..+4), notes 84-88 rise in lanes +1, -1, -4 / -2
-        add("SKY DROPS", "天空水滴", 80.5f, 87.5f, 0.5f, 0.5f, -336f, 740f, 40f, Style.HEADING, Anchor.SAFE_RIGHT);
-        add("THEY RISE:\nTAP THE UPPER HALF",
-            "从下往上升：点上半屏", 80.5f, 87.5f, 0.5f, 0.5f, -336f, 600f, 30f, Style.BODY, Anchor.SAFE_RIGHT);
+        // L2 Surface DROPs: caption 80.5-88 (side plate over lanes +2..+4), notes 84-88 rise in lanes +1, -1, -4 / -2
+        add("SURFACE DROPS", "水面水滴", 80.5f, 87.5f, 0.5f, 0.5f, -336f, 740f, 40f, Style.HEADING, Anchor.SAFE_RIGHT);
+        add("THEY RISE:\nTAP THEIR LANE",
+            "从下往上升：\n同样点它的轨道", 80.5f, 87.5f, 0.5f, 0.5f, -336f, 600f, 30f, Style.BODY, Anchor.SAFE_RIGHT);
 
         // L5 TIDEs: caption 88.5-94, notes 96-104 (first visible 94)
         add("TIDES", "浪花", 88.5f, 93.5f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
-        add("TAP ANYWHERE IN ITS HALF OF THE SCREEN",
-            "在它那半屏的任意位置点", 88.5f, 93.5f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY, Anchor.WORLD);
+        add("TAP ANYWHERE ON THE SCREEN",
+            "点屏幕上任意位置都行", 88.5f, 93.5f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY, Anchor.WORLD);
 
-        // L3 STREAMs: caption 104.5-110 (left-half plate while the first two fall in lanes +3 / +2; gone before the
-        // lane -2 STREAM appears at 110), notes 108-123
-        add("STREAMS", "水流", 104.5f, 109.5f, 0.5f, 0.5f, 480f, 740f, 40f, Style.HEADING, Anchor.WORLD);
+        // L3 Bottom STREAM: caption 104.5-110 (left-half plate), note 108-112 in lane 1.5
+        add("BOTTOM STREAMS", "水底水流", 104.5f, 109.5f, 0.5f, 0.5f, 480f, 740f, 40f, Style.HEADING, Anchor.WORLD);
         add("KEEP THE SAME FINGER DOWN\nUNTIL THE STREAM ENDS",
             "同一根手指按到底，中途不能换手", 104.5f, 109.5f, 0.5f, 0.5f, 480f, 600f, 30f, Style.BODY, Anchor.WORLD);
 
+        // L3b Surface STREAM: caption 112.5-119.5 (right-half plate, free once the bottom one ends at 112), note
+        // 116-120 in lane -1.5
+        add("SURFACE STREAMS", "水面水流", 112.5f, 119f, 0.5f, 0.5f, 1440f, 740f, 40f, Style.HEADING, Anchor.WORLD);
+        add("THEY RISE:\nHOLD THEM THE SAME WAY",
+            "从下往上升：\n同样用一根手指按到底", 112.5f, 119f, 0.5f, 0.5f, 1440f, 600f, 30f, Style.BODY, Anchor.WORLD);
+
         // the sync notes (gold pearls) play without a caption: how to hit them is left implied
 
-        // L7 TIDE STREAMs: caption 120-126.5 (right-half plate while the sky STREAMs in lanes -4 / -2 are held), notes
-        // 128.25-150
-        add("TIDE STREAMS", "潮汐", TIDE_ZONE_START, 126f, 0.5f, 0.5f, 1440f, 740f, 40f, Style.HEADING,
+        // L7 TIDE STREAMs: caption 120-126.5 (right-half plate), notes 128-135 and the held pair from 136
+        add("TIDE STREAMS", "潮汐", 120f, 126f, 0.5f, 0.5f, 1440f, 740f, 40f, Style.HEADING,
             Anchor.WORLD);
-        add("KEEP ANY FINGER IN ITS HALF\n— SWAPPING IS FINE",
-            "这半屏一直有手指按着就行，可以换手指", 120f, 126f, 0.5f, 0.5f, 1440f, 600f, 30f, Style.BODY,
+        add("KEEP ANY FINGER DOWN, ANYWHERE\n— SWAPPING IS FINE",
+            "屏幕上一直有手指按着就行，可以换手指", 120f, 126f, 0.5f, 0.5f, 1440f, 600f, 30f, Style.BODY,
             Anchor.WORLD);
 
-        // 136-150: requiem over the held TIDE STREAM pair (break; the chorus TIDEs start at 152)
-        add("Cherish the ones who accompanied us today\nLet go the ones determined to stay away",
-            "珍惜今天陪伴我们的人\n放下那些执意离开的人", 136f, 142.5f, 0.5f, 0.5f, 960f, 622f, 34f, Style.NARRATIVE,
+        // RIPPLEs: caption 137-142.5, centred over the held TIDE STREAM pair, notes from 144 (first visible 142.5)
+        add("RIPPLES", "涟漪", 137f, 142f, 0.5f, 0.5f, 960f, 711f, 40f, Style.HEADING, Anchor.WORLD);
+        add("THEY COME IN A ROW: DON'T TAP,\nJUST SLIDE THROUGH WITH A FINGER DOWN",
+            "它们会接连出现：不用点，手指按着滑过去就行", 137f, 142f, 0.5f, 0.5f, 960f, 600f, 30f, Style.BODY,
             Anchor.WORLD);
-        add("Pray that the requiem puts to rest\nThe most miserable heart\nThe most agonized chest",
-            "祈祷这首安魂曲\n抚平最悲惨的心\n安息最痛苦的胸膛", 143f, 149.5f, 0.5f, 0.5f, 960f, 600f, 34f,
+
+        // lane lines that move (lanes rise one after another 168-186): right-edge plate over lanes 2.5 / 3.5, free
+        // from 166.5 on
+        add("JUDGEMENT\nLINES MAY\nRISE, FALL\nOR TURN", "判定线可能会\n上升、下降，\n或者旋转", 167f, 175.5f, 0.5f, 0.5f,
+            -230f, 600f, 30f, Style.BODY, Anchor.SAFE_RIGHT);
+
+        // keys between two lanes (ground -2..0 184-187.5, sky 0..2 188-191.5): right-edge plate, gone before lane 2
+        add("KEYS DON'T ALWAYS\nSTAY INSIDE\nTHE LANES", "按键并不一定\n要出现在\n轨道内哦", 180.5f, 186f, 0.5f, 0.5f,
+            -230f, 600f, 30f, Style.BODY, Anchor.SAFE_RIGHT);
+
+        // 垂判 off at 193.75: centred between the two arrows (255-340 from the centre, 191.75-194.75); no notes
+        // until 200
+        add("WATCH THE ARROWS:\nPOINTING IN, TAP ONLY AT THE JUDGEMENT LINE;\nPOINTING OUT, THE WHOLE COLUMN COUNTS",
+            "注意观察垂判提示：\n向内的箭头表示只能点击判定线所在的位置，\n向外则表示垂判已开启", 191.75f, 199f, 0.5f, 0.5f,
+            960f, 600f, 30f, Style.BODY, Anchor.WORLD);
+
+        // 200-212: over the flashing keys, the hint at what the red ones want (MINEs are not explained anywhere)
+        add("Those who betray you will flash with a red light.\nDo not hide from them. Face them, and strike them down.",
+            "背叛你的人会闪烁红色的光芒。\n与其躲避，不如正面迎敌，击溃他们。", 200f, 211.5f, 0.5f, 0.5f, 960f, 600f, 34f,
             Style.NARRATIVE, Anchor.WORLD);
 
-        // 152-182: chorus TIDEs, TIDE + DROP joints, STREAMs under DROPs: no caption
+        // 216-247: TIDEs, DROPs and STREAMs with MINEs: no caption
 
-        // L8 MINEs: caption 176.5-190 (right-edge plate over lanes +3 / +4, free 174-190), mines 185-189 between the
-        // DROPs 184-190; the demo mine sits left of the heading, in lane +3, until 183
-        add("MINES", "水雷", MINE_DEMO_START, 189.5f, 0.5f, 0.5f, -175f, 822f, 40f, Style.HEADING, Anchor.SAFE_RIGHT);
-        add("DON'T TAP:\nTHEY BREAK\nYOUR COMBO\nAND COST SCORE",
-            "别点：\n点到会断连击，\n还会扣分", 176.5f, 189.5f, 0.5f, 0.5f, -230f, 578f, 30f, Style.BODY,
-            Anchor.SAFE_RIGHT);
+        // TIDE as the line: two upright TIDEs at the sides carry keys 248-262; a narrow plate above the keys' way
+        add("SOMETIMES\nA TIDE CAN BE\nTHE LINE", "有时候\n浪花也可以\n充当判定线", 247f, 254.5f, 0.5f, 0.5f, 960f, 870f,
+            30f, Style.BODY, Anchor.WORLD);
 
-        // L8b LANE MINEs: caption 190-200 (left-edge plate over lanes -4 / -3), lane mines ground -2 192-196 and sky +2
-        // 196-200 with DROPs beside them
-        add("LANE MINES", "轨道水雷", LANE_MINE_HINT_START, 199.5f, 0.5f, 0.5f, 228f, 793f, 40f, Style.HEADING,
-            Anchor.SAFE_LEFT);
-        add("THEY CLOSE\nA WHOLE LANE.\nSTAY OUT\nWHILE IT'S RED",
-            "它会封住整条轨道，\n变红的时候别碰", 190f, 199.5f, 0.5f, 0.5f, 228f, 600f, 30f, Style.BODY,
-            Anchor.SAFE_LEFT);
+        // 288-307: the requiem (at 136, later 200, until 2026-12-26), first centred, then left of the centre over the
+        // lanes that stay free after the STREAM in lane -1.5 ends (298)
+        add("Cherish the ones\nwho accompanied us today\nLet go the ones\ndetermined to stay away",
+            "珍惜今天陪伴我们的人\n放下那些执意离开的人", 287.5f, 294.5f, 0.5f, 0.5f, 960f, 600f, 34f, Style.NARRATIVE,
+            Anchor.WORLD);
+        add("Pray that the requiem\nputs to rest\nThe most miserable heart\nThe most agonized chest",
+            "祈祷这首安魂曲\n抚平最悲惨的心\n安息最痛苦的胸膛", 298.5f, 306.5f, 0.5f, 0.5f, 720f, 600f, 34f,
+            Style.NARRATIVE, Anchor.WORLD);
 
-        // L12 TIDE line: caption 200.5-214 (left plate over lanes -4..-2, above the sky TIDEs), notes 202-214: ground
-        // TIDEs hover 300 above the line and DROPs in lane +1 land on them, then sky TIDEs 300 under the sky line with
-        // DROPs in lane -1 (Kelvin 2026-10-16)
-        add("A TIDE CAN BE THE LINE",
-            "浪花也能当判定线", 200.5f, 213.5f, 0.5f, 0.5f, 376f, 996f, 40f, Style.HEADING, Anchor.SAFE_LEFT);
-        add("TAP AS NOTES LAND ON IT:\nTHEY JUMP TO THE LINE",
-            "音符碰到浪花时就点，\n它会瞬移到判定线上", 200.5f, 213.5f, 0.5f, 0.5f, 376f, 867f, 30f, Style.BODY,
-            Anchor.SAFE_LEFT);
-
-        // 224-237: dialogue plates, placeholders for new copy (2026-10-21): his over lanes -3..-1 (only the held
-        // lane -2 STREAM passes under it), hers over lanes +2 / +3 (free 230-238)
-        add(PLACEHOLDER, PLACEHOLDER, 224f, 235f, 1f, 1f, 615f, 600f, 30f, Style.QUOTE, Anchor.WORLD);
-        add(PLACEHOLDER, PLACEHOLDER, 230f, 236f, 1f, 1f, 1440f, 600f, 30f, Style.QUOTE, Anchor.WORLD);
-
-        // 238-248: two lines over the closing chords, after the mines, placeholders for new copy (2026-10-21; the
-        // chords pass behind them)
-        add(PLACEHOLDER, PLACEHOLDER, 238f, 247f, 1f, 1f, 960f, 733f, 64f, Style.STORY, Anchor.WORLD);
-        add(PLACEHOLDER, PLACEHOLDER, 240.5f, 247f, 1f, 1f, 960f, 618f, 32f, Style.NARRATIVE, Anchor.WORLD);
-
-        // 248-251: finale, the game's name
-        add("K & K", "K & K", 248f, 251f, 0.25f, 1f, 960f, 667f, 140f, Style.FINALE, Anchor.WORLD);
+        // 312-315: finale, the game's name
+        add("K & K", "K & K", 312f, 315f, 0.25f, 1f, 960f, 667f, 140f, Style.FINALE, Anchor.WORLD);
     }
 
     private void add(String en, String zhText, float start, float end, float fadeIn, float fadeOut, float x,

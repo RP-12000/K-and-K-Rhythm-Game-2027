@@ -84,8 +84,10 @@ public final class TransitionLayer implements Disposable {
 
     /** Minimum time fully covered (s). */
     public static final float MIN_COVER = 0.25f;
-    /** Minimum DIVE cover (s) without cover art (tutorial, retry): the closed walls stay 1.5 s (Kelvin 2026-10-13). */
+    /** Minimum DIVE cover (s) without cover art (retry): the closed walls stay 1.5 s (Kelvin 2026-10-13). */
     public static final float DIVE_MIN_COVER = 1.5f;
+    /** Minimum DIVE cover (s) into the tutorial: there is nothing to read on it (§8.138). */
+    public static final float DIVE_TUTORIAL_COVER = 0.6f;
     /** Minimum DIVE cover (s) with cover art: the art and the credits stay 4.5 s (Kelvin 2026-10-16). */
     public static final float DIVE_ART_COVER = 4.5f;
     /** Minimum ASCENT cover (s): the spray settles before the walls part (no art to show). */
@@ -127,6 +129,8 @@ public final class TransitionLayer implements Disposable {
      */
     public static final float ART_R = 325f;
     private TextureRegion art;
+    /** Whether the DIVE goes into the tutorial ({@link #toTutorial}). */
+    private boolean toTutorial;
     private float artCell;
     private final StringBuilder artTitle = new StringBuilder(48), artArtist = new StringBuilder(48),
         artDiff = new StringBuilder(16), artDiffMark = new StringBuilder(2), artCharter = new StringBuilder(48),
@@ -295,8 +299,14 @@ public final class TransitionLayer implements Disposable {
         }
     }
 
+    /** Says whether the DIVE just started goes into the tutorial, which stays covered a shorter time. */
+    public void toTutorial(boolean on) {
+        toTutorial = on;
+    }
+
     /** Minimum time fully covered for the current style (s). */
     public float minCover() {
+        if (style == Style.DIVE && toTutorial) return DIVE_TUTORIAL_COVER;
         if (style == Style.DIVE) return art != null ? DIVE_ART_COVER : DIVE_MIN_COVER;
         return style == Style.ASCENT ? ASCENT_MIN_COVER : MIN_COVER;
     }

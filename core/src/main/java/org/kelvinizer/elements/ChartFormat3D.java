@@ -211,7 +211,7 @@ final class ChartFormat3D {
             if (t < ti) break;
             if (t >= tf || tf <= ti) { v = f(s, "xf"); continue; }
             float p = (t - ti) / (tf - ti);
-            v = f(s, "xi") + (f(s, "xf") - f(s, "xi")) * (float) Math.pow(p, e(s));
+            v = f(s, "xi") + (f(s, "xf") - f(s, "xi")) * (float) Events.eased(p, e(s));
         }
         return v;
     }
@@ -271,7 +271,7 @@ final class ChartFormat3D {
 
     private static float e(Map<String, Object> s) {
         Number n = num(s.get("e"));
-        return n == null ? 1f : n.floatValue();
+        return n == null ? 1f : Events.modernEase(n.floatValue());
     }
 
     private static boolean near(float a, float b) {

@@ -116,7 +116,7 @@ public final class Choreo {
             evT[i] = -1f;
             fired[i] = false;
         }
-        hasStamp = !m.tutorial;
+        hasStamp = m.grade != null;
         stripT = m.autoplay ? AUTO_STRIP_T : STRIP_T;
         float lastEnd = stripT + STRIP_D;
         depthT = -1f;
@@ -355,7 +355,7 @@ public final class Choreo {
         return skipDoneReal >= 0f && real >= skipDoneReal + SKIP_BUTTON_DELAY;
     }
 
-    /** True when the stamp is part of this result (not the tutorial). */
+    /** True when the stamp is part of this result (it has a grade). */
     public boolean hasStamp() {
         return hasStamp;
     }

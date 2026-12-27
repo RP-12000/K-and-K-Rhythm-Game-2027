@@ -6,6 +6,7 @@ import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.TimeUtils;
+import org.kelvinizer.elements.NoteType;
 import org.kelvinizer.library.SongMeta;
 import org.kelvinizer.play.Judgement;
 import org.kelvinizer.profile.DeviceSettings;
@@ -14,6 +15,7 @@ import org.kelvinizer.profile.Settings;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
  * 菜单这边的声音：菜单背景音乐、地图上的歌曲试听、结算音乐、可选的打击音效，以及校准时播放的节拍声。
@@ -32,7 +34,9 @@ import java.nio.ByteOrder;
  *   <li><b>RESULT</b>: song {@code result.*} → {@code Audio/result.*} →
  *       {@code Introduction/Introduction.wav} (temporary) → silence; 1.2 s fade-in to
  *       musicVolume × 0.8; loops.</li>
- *   <li><b>HIT</b> (reserved): {@code Sounds/hit.(ogg|wav)} if present, else silent.</li>
+ *   <li><b>HIT</b>: {@code Sounds/hit.(wav|ogg)}, and a sound of its own for a TAP (and a HOLD's head), DRAG
+ *       or TIDE ({@code hit_tap}, {@code hit_drag}, {@code hit_tide}) where that file is present.</li>
+ *   <li><b>BUTTON</b>: {@code Sounds/button.(wav|ogg)}, the sound of every button ({@link #playButton}).</li>
  *   <li><b>FILE</b>: {@link #playFile} for calibration, through a {@link SongClock} on the
  *       same Music path as songs.</li>
  * </ul>
@@ -56,6 +60,8 @@ public final class AudioService implements Disposable {
     /** Fade-in of menu slots after the app resumes (s). */
     public static final float RESUME_FADE = 0.3f;
 
+    /** Button sounds closer together than this (ns) play once. */
+    private static final long BUTTON_GAP_NS = 30_000_000L;
     private static final String[] AUDIO_EXT = {"ogg", "mp3", "wav"};
     private static final String[] SOUND_EXT = {"wav", "ogg"};
     private static final String TAG = "AudioService";
@@ -90,6 +96,17 @@ public final class AudioService implements Disposable {
     private int hitEchoId = -1;
     private int holdEndId = -1;
     private int mineId = -1;
+    private int buttonId = -1;
+    private Sound button;
+    private long buttonNanos;
+    /** Hit sounds by kind of note ({@link NoteType#ordinal()}): null / −1 where a kind has none and uses {@link #hit}. */
+    private final Sound[] typeHit = new Sound[NoteType.count()];
+    private final int[] typeHitId = new int[NoteType.count()];
+    /** Hits of one {@link Sound} within this many ns of the first are a chord ({@link #chordVolume}). */
+    private static final long CHORD_NS = 3_000_000L;
+    private final Sound[] chordSound = new Sound[8];
+    private final long[] chordNanos = new long[8];
+    private final float[] chordLevel = new float[8];
 
     private boolean appPaused;
 
@@ -99,6 +116,7 @@ public final class AudioService implements Disposable {
      */
     public AudioService(ProfileStore profiles) {
         this.profiles = profiles;
+        Arrays.fill(typeHitId, -1);
     }
 
     // ------------------------------------------------------------------ settings
@@ -113,6 +131,12 @@ public final class AudioService implements Disposable {
     public float sfxVolume() {
         DeviceSettings d = profiles != null ? profiles.device() : null;
         return d != null ? clamp01(d.sfxVolume) : 0.5f;
+    }
+
+    /** @return the device volume of menu and button sounds 0..1. */
+    public float uiVolume() {
+        DeviceSettings d = profiles != null ? profiles.device() : null;
+        return d != null ? clamp01(d.uiVolume) : 0.5f;
     }
 
     private Settings diver() {
@@ -363,7 +387,7 @@ public final class AudioService implements Disposable {
     /**
      * @return the hit sound loaded from {@code Sounds/hit.(wav|ogg)}, or null when not
      *         installed (not shipped now). Loaded and primed once, together with the other
-     *         reserved slots ({@code hit_echo}, {@code hold_end}, {@code mine}).
+     *         slots ({@code hit_echo}, {@code hold_end}, {@code mine}, {@code button}, the sounds by kind of note).
      */
     public Sound hitSound() {
         if (!hitLoaded) {
@@ -372,11 +396,22 @@ public final class AudioService implements Disposable {
             hitEcho = loadSound("hit_echo");
             holdEnd = loadSound("hold_end");
             mine = loadSound("mine");
+            button = loadSound("button");
+            typeHit[NoteType.TAP.ordinal()] = loadSound("hit_tap");
+            typeHit[NoteType.DRAG.ordinal()] = loadSound("hit_drag");
+            typeHit[NoteType.UNIVERSAL.ordinal()] = loadSound("hit_tide");
+            // a HOLD's head sounds as a TAP (Kelvin 2026-12-25)
+            typeHit[NoteType.HOLD.ordinal()] = typeHit[NoteType.TAP.ordinal()];
             if (hitOut != null) {
                 hitId = loadPcm("hit");
                 hitEchoId = loadPcm("hit_echo");
                 holdEndId = loadPcm("hold_end");
                 mineId = loadPcm("mine");
+                buttonId = loadPcm("button");
+                typeHitId[NoteType.TAP.ordinal()] = loadPcm("hit_tap");
+                typeHitId[NoteType.DRAG.ordinal()] = loadPcm("hit_drag");
+                typeHitId[NoteType.UNIVERSAL.ordinal()] = loadPcm("hit_tide");
+                typeHitId[NoteType.HOLD.ordinal()] = typeHitId[NoteType.TAP.ordinal()];
             }
             primeHit();
         }
@@ -394,6 +429,8 @@ public final class AudioService implements Disposable {
         if (hitEcho != null) hitEcho.play(0f);
         if (holdEnd != null) holdEnd.play(0f);
         if (mine != null) mine.play(0f);
+        if (button != null) button.play(0f);
+        for (Sound s : typeHit) if (s != null) s.play(0f);
     }
 
     /**
@@ -418,7 +455,7 @@ public final class AudioService implements Disposable {
         return musicOut;
     }
 
-    /** @return true when hit sounds can be {@link #playHit(Judgement, long) timed} (the platform output has one) */
+    /** @return true when hit sounds can be {@link #playHit(Judgement, NoteType, long) timed} (the platform output has one) */
     public boolean timesHits() {
         hitSound();
         return hitId >= 0;
@@ -427,20 +464,27 @@ public final class AudioService implements Disposable {
     /**
      * Plays the hit sound for a judgement now (call inside the input handler). No-op when no
      * sound is installed, for LOST, or at volume 0. Pass null for an "any zone tap" hit.
+     *
+     * @param type the kind of the note judged, or null for the plain hit sound
      */
-    public void playHit(Judgement j) {
-        playHit(j, TimeUtils.nanoTime());
+    public void playHit(Judgement j, NoteType type) {
+        playHit(j, type, TimeUtils.nanoTime());
     }
 
     /**
      * Plays the hit sound for a judgement so it is heard at {@code atNanos} ({@code System.nanoTime()} base;
-     * a past instant plays at once). Only the platform output keeps the time; {@link Sound} plays at once.
+     * a past instant plays at once). Only the platform output keeps the time; {@link Sound} plays at once. A kind of
+     * note with a sound of its own plays that, for either grade; the others play {@code hit}.
      */
-    public void playHit(Judgement j, long atNanos) {
+    public void playHit(Judgement j, NoteType type, long atNanos) {
         if (j == Judgement.LOST) return;
         Sound s = hitSound();
         int id = hitId;
-        if (j == Judgement.ECHO && hitEcho != null) {
+        int k = type != null ? type.ordinal() : -1;
+        if (k >= 0 && typeHit[k] != null) {
+            s = typeHit[k];
+            id = typeHitId[k];
+        } else if (j == Judgement.ECHO && hitEcho != null) {
             s = hitEcho;
             id = hitEchoId;
         }
@@ -472,11 +516,49 @@ public final class AudioService implements Disposable {
         play(mine, mineId, TimeUtils.nanoTime());
     }
 
+    /** @return true when a button sound file is installed. */
+    public boolean hasButtonSound() {
+        hitSound();
+        return button != null;
+    }
+
+    /** Plays the button sound now at the UI volume; one touch that fires two controls sounds once. */
+    public void playButton() {
+        long now = TimeUtils.nanoTime();
+        if (now - buttonNanos < BUTTON_GAP_NS && buttonNanos != 0L) return;
+        buttonNanos = now;
+        hitSound();
+        play(button, buttonId, now, uiVolume());
+    }
+
     private void play(Sound s, int id, long atNanos) {
-        float v = sfxVolume();
+        play(s, id, atNanos, sfxVolume());
+    }
+
+    private void play(Sound s, int id, long atNanos, float v) {
         if (!(v > 0f)) return;
         if (id >= 0) hitOut.play(id, v, atNanos);
-        else if (s != null) s.play(v);
+        else if (s != null) s.play(v * chordVolume(s));
+    }
+
+    /**
+     * The volume of one more hit of {@code s} through {@link Sound}, so that hits together are as loud as
+     * {@link HitMixer} makes them: its share of a chord, or {@link HitMixer#LATE_GAIN} a little after one.
+     */
+    private float chordVolume(Sound s) {
+        int k = 0;
+        while (k < chordSound.length - 1 && chordSound[k] != null && chordSound[k] != s) k++;
+        long now = TimeUtils.nanoTime();
+        long since = chordSound[k] == s ? now - chordNanos[k] : Long.MAX_VALUE;
+        if (since <= CHORD_NS) {
+            float before = chordLevel[k];
+            chordLevel[k] = Math.min(before + HitMixer.CHORD_STEP, HitMixer.CHORD_GAIN);
+            return chordLevel[k] - before;
+        }
+        chordSound[k] = s;
+        chordNanos[k] = now;
+        chordLevel[k] = since <= HitMixer.LATE_MS * 1e6 ? HitMixer.LATE_GAIN : 1f;
+        return chordLevel[k];
     }
 
     /**
@@ -577,7 +659,11 @@ public final class AudioService implements Disposable {
         if (hitEcho != null) hitEcho.dispose();
         if (holdEnd != null) holdEnd.dispose();
         if (mine != null) mine.dispose();
-        hit = hitEcho = holdEnd = mine = null;
+        if (button != null) button.dispose();
+        for (Sound s : typeHit) if (s != null) s.dispose();
+        hit = hitEcho = holdEnd = mine = button = null;
+        Arrays.fill(typeHit, null);
+        Arrays.fill(chordSound, null);
         hitLoaded = false;
     }
 

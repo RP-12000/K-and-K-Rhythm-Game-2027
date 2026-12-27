@@ -5,8 +5,6 @@ import com.badlogic.gdx.utils.Align;
 import org.kelvinizer.Main;
 import org.kelvinizer.elements.LaneLayout;
 import org.kelvinizer.elements.Line;
-import org.kelvinizer.elements.Note;
-import org.kelvinizer.elements.NoteType;
 import org.kelvinizer.fx.HitFx;
 import org.kelvinizer.play.Judgement;
 import org.kelvinizer.profile.Profile;
@@ -30,9 +28,8 @@ import java.util.List;
  * HOLD / DOUBLE-TAP / TAP HERE TO PAUSE, 按住 / 双击 / 点击这里暂停; the pause control's double-tap hint,
  * only in double-tap mode; a ghost combo),
  * demo hits beside the judgement lines and a demo ECHO with its EARLY / LATE tag, ghost notes falling to
- * the ground line and rising to the sky line, the zone hint pulse and forced stray dots, a demo
- * mine touched by a ghost finger (red LOST, no combo change) and the closed lanes' pulsing outlines in the
- * LANE MINE lesson. The HUD tour labels sit beside the corner elements {@link GameplayHud#element} names
+ * the ground line and rising to the sky line, and forced stray dots. The HUD tour labels
+ * sit beside the corner elements {@link GameplayHud#element} names
  * (below a top corner, above a bottom one). A SKIP pill (hold 0.6 s) sits centred under the bottom judgement line
  * (a touch there goes to the notes first and to SKIP when it judges nothing): after 10 s on
  * the first run, always on replays.
@@ -71,14 +68,6 @@ public class IntroductionScreen extends GameplayScreen {
     private static final float EARLY_LATE_SEC = 1.5f;
     /** Timing error of the demo ECHO words: inside the ECHO band, so the default EARLY/LATE setting shows it. */
     private static final float EARLY_LATE_MS = 100f;
-    /** Seconds between two ghost touches of the demo mine ... */
-    private static final float MINE_TOUCH_SEC = 1.6f;
-    /** ... from this beat (the MINES heading is fully visible). */
-    private static final float MINE_TOUCH_FROM = IntroductionGuidelines.MINE_DEMO_START + 1f;
-    /** Lane width the demo heads and the demo mine are drawn for (the chart's 240-unit lanes). */
-    private static final float DEMO_LANE_W = 240f;
-    /** The demo mine sits left of the MINES heading, this far from its first letter (EN: centre x ≈ 1520, lane +3). */
-    private static final float DEMO_MINE_GAP = 32f;
     /**
      * Ghost notes of the two-lines demo: a ground DROP falls in lane −4, a sky DROP rises in lane +4 (the outer
      * lanes, clear of the centred body line between them).
@@ -88,8 +77,6 @@ public class IntroductionScreen extends GameplayScreen {
     private static final float FALL_RISE_ALPHA = 0.45f;
     /** Approach distance of the ghost notes (the chart's default approach: 2 beats × 540 units). */
     private static final float FALL_RISE_UNITS = 1080f;
-    /** Stroke of the closed lane's outline. */
-    private static final float HINT_STROKE = 3f;
 
     private IntroductionGuidelines guidelines = new IntroductionGuidelines(false);
     private final float[] box = new float[4];
@@ -101,12 +88,6 @@ public class IntroductionScreen extends GameplayScreen {
     private float lastPauseDemo = -10f;
     private float lastEarlyLate = -10f;
     private boolean lateNext;
-    private float lastMineTouch = -10f;
-    /** Chart indices of the two lane mines the hint outlines (LANE_MINE and LANE_MINE2), or −1. */
-    private int laneMineNote = -1;
-    private int laneMine2Note = -1;
-    /** The MINES heading the demo mine sits beside (null if absent). */
-    private GuidingText mineHeading;
     /** The closing {@code K & K} (its fade-in starts the centre cover). */
     private GuidingText finale;
 
@@ -121,7 +102,7 @@ public class IntroductionScreen extends GameplayScreen {
     }
 
     /**
-     * {@inheritDoc} Also picks the caption language, finds the notes the demos follow, and {@link #warmMore} builds every
+     * {@inheritDoc} Also picks the caption language, finds the closing title, and {@link #warmMore} builds every
      * caption page and glyph (and the SKIP / ghost COMBO label page) under the cover, so no caption generates a
      * font mid-song.
      */
@@ -135,30 +116,42 @@ public class IntroductionScreen extends GameplayScreen {
         if (guidelines.zh() != zh || guidelines.pauseMode() != pauseMode) {
             guidelines = new IntroductionGuidelines(zh, pauseMode);
         }
-        laneMineNote = -1;
-        laneMine2Note = -1;
-        Note[] all = chart.notes();
-        for (int i = 0; i < all.length; i++) {
-            Note n = all[i];
-            if (n.type() != NoteType.MINE) continue;
-            if (laneMineNote < 0 && n.laneId() == IntroductionGuidelines.LANE_MINE_LANE
-                && n.judgement() == IntroductionGuidelines.LANE_MINE_BEAT) {
-                laneMineNote = i;
-            }
-            if (laneMine2Note < 0 && n.laneId() == IntroductionGuidelines.LANE_MINE2_LANE
-                && n.judgement() == IntroductionGuidelines.LANE_MINE2_BEAT) {
-                laneMine2Note = i;
-            }
-        }
         List<GuidingText> list = guidelines.getGuidelines();
-        mineHeading = null;
         finale = null;
+        warmNext = 0;
         for (int i = 0; i < list.size(); i++) {
             GuidingText g = list.get(i);
             if (g.style() == GuidingText.Style.FINALE) finale = g;
-            if (g.style() != GuidingText.Style.HEADING) continue;
-            if (g.startBeat() == IntroductionGuidelines.MINE_DEMO_START) mineHeading = g;
         }
+    }
+
+    /** Time a frame spends on {@link #warmPiece} (ns): one caption at least. */
+    private static final long WARM_NS = 4_000_000L;
+    /** The next caption of {@link #warmPiece}. */
+    private int warmNext;
+
+    /**
+     * {@inheritDoc} The captions' glyphs, a few captions a frame: Chinese ones are made one by one on the GL thread,
+     * and all in one frame they stopped the loading cover (§8.135).
+     */
+    @Override
+    protected boolean warmPiece() {
+        Fonts fonts = game.fonts();
+        List<GuidingText> list = guidelines.getGuidelines();
+        long from = System.nanoTime();
+        int depth = fonts.pixelScaleDepth();
+        fonts.beginDefer();
+        try {
+            while (warmNext < list.size()) {
+                list.get(warmNext++).prewarm(fonts);
+                if (System.nanoTime() - from >= WARM_NS) break;
+            }
+        } catch (RuntimeException e) {
+            fonts.restorePixelScale(depth); // measured on a stand-in page: warmMore goes over them all again
+        } finally {
+            fonts.endDefer();
+        }
+        return warmNext < list.size();
     }
 
     /** The caption pages and glyphs, with the run's other text (their font pages are made off the GL thread). */
@@ -182,24 +175,9 @@ public class IntroductionScreen extends GameplayScreen {
         lastPauseDemo = -10f;
         lastEarlyLate = -10f;
         lateNext = false;
-        lastMineTouch = -10f;
     }
 
     // ------------------------------------------------------------------ hooks
-
-    /**
-     * Zone hint: through the zone instructions and the DROP, TIDE, STREAM and TIDE STREAM lessons until the
-     * break, and again for the chorus TIDEs (with the TIDE + DROP joints).
-     */
-    @Override
-    protected float zoneHintPulse() {
-        float beat = engine.visualBeat();
-        float edge = Math.max(
-            window(beat, IntroductionGuidelines.ZONES_START, IntroductionGuidelines.ZONES_END, 1f),
-            Math.max(window(beat, IntroductionGuidelines.TIDE_ZONE_START, IntroductionGuidelines.TIDE_ZONE_END, 1f),
-                window(beat, IntroductionGuidelines.TIDE_ZONE2_START, IntroductionGuidelines.TIDE_ZONE2_END, 1f)));
-        return edge * (0.5f - 0.5f * MathUtils.cos(runTime * MathUtils.PI2));
-    }
 
     /** 0 outside [in, out + ramp], 1 from in + ramp to out, linear edges of {@code ramp} beats. */
     private static float window(float beat, float in, float out, float ramp) {
@@ -323,12 +301,6 @@ public class IntroductionScreen extends GameplayScreen {
             hud().demoJudgement(Judgement.ECHO, lateNext ? EARLY_LATE_MS : -EARLY_LATE_MS, runTime);
             lateNext = !lateNext;
         }
-        // MINES: a ghost finger touches the demo mine (red LOST and shock; combo and score untouched)
-        if (beat >= MINE_TOUCH_FROM && beat <= IntroductionGuidelines.MINE_DEMO_END
-            && runTime - lastMineTouch >= MINE_TOUCH_SEC && mineHeading != null) {
-            lastMineTouch = runTime;
-            demoMineTouch(demoMineX(), anchorY(mineHeading));
-        }
     }
 
     // ------------------------------------------------------------------ drawing
@@ -344,15 +316,17 @@ public class IntroductionScreen extends GameplayScreen {
         Draw draw = game.draw();
         DeferredBatch text = textBatch();
         text.start(batch);
-        drawGhostCombo(text, beat);
-        drawFallRise(beat);
-        drawDemoMine(beat);
-        drawLaneMineHint(draw, beat);
-        List<GuidingText> list = guidelines.getGuidelines();
-        for (int i = 0; i < list.size(); i++) {
-            GuidingText g = list.get(i);
-            if (g.alphaAt(beat) <= 0f) continue;
-            g.draw(text, fonts, draw, beat, anchorX(g), anchorY(g));
+        // nothing before the song starts: the clock waits at a beat a little past 0 when the chart runs ahead for the
+        // hit sounds, and the title stood there faintly through the countdown (Kelvin 2026-12-26)
+        if (!waiting()) {
+            drawGhostCombo(text, beat);
+            drawFallRise(beat);
+            List<GuidingText> list = guidelines.getGuidelines();
+            for (int i = 0; i < list.size(); i++) {
+                GuidingText g = list.get(i);
+                if (g.alphaAt(beat) <= 0f) continue;
+                g.draw(text, fonts, draw, beat, anchorX(g), anchorY(g));
+            }
         }
         drawSkip(text);
         text.replay();
@@ -473,56 +447,6 @@ public class IntroductionScreen extends GameplayScreen {
         float dist = Field.dist((1f - p) * FALL_RISE_UNITS);
         drawNoteDemo(lay.centre(gi), engine.lineY(Line.LOWER) + dist, lay.width(gi), false, alpha);
         drawNoteDemo(lay.centre(si), engine.lineY(Line.UPPER) - dist, lay.width(si), true, alpha);
-    }
-
-    /** Centre x of the demo mine: {@link #DEMO_MINE_GAP} left of the MINES heading. */
-    private float demoMineX() {
-        return anchorX(mineHeading) - mineHeading.width(game.fonts()) * 0.5f - DEMO_MINE_GAP
-            - DEMO_LANE_W * GameEngine.MINE_BOX * 0.5f;
-    }
-
-    /** MINE lesson: the demo mine beside the MINES heading (the ghost touches come from updateExtras). */
-    private void drawDemoMine(float beat) {
-        float a = window(beat, IntroductionGuidelines.MINE_DEMO_START, IntroductionGuidelines.MINE_DEMO_END, 0.5f);
-        if (a <= 0f || mineHeading == null) return;
-        drawMineDemo(demoMineX(), anchorY(mineHeading), DEMO_LANE_W, a);
-    }
-
-    /**
-     * LANE MINE lesson: a {@link Theme#MINE} outline pulsing at 2 Hz (α .25–.55) around each closed lane over
-     * its line's zone (where a touch meets the lane mine; the other line's zone stays open), from when the lane
-     * mine appears until its block ends: the ground one, then the sky one.
-     */
-    private void drawLaneMineHint(Draw d, float beat) {
-        if (window(beat, IntroductionGuidelines.LANE_MINE_HINT_START, IntroductionGuidelines.LANE_MINE_HINT_END,
-            0.5f) <= 0f) return;
-        float pulse = 0.40f + 0.15f * MathUtils.sin(runTime * MathUtils.PI2 * 2f);
-        laneMineOutline(d, beat, laneMineNote, pulse);
-        laneMineOutline(d, beat, laneMine2Note, pulse);
-    }
-
-    /** The pulsing outline of {@link #drawLaneMineHint} for the lane mine at chart index {@code i} (none for −1). */
-    private void laneMineOutline(Draw d, float beat, int i, float pulse) {
-        if (i < 0) return;
-        Note n = chart.note(i);
-        float a = window(beat, Math.max(IntroductionGuidelines.LANE_MINE_HINT_START, n.visibleFrom()),
-            Math.min(IntroductionGuidelines.LANE_MINE_HINT_END, n.endBeat()), 0.5f);
-        if (a <= 0f) return;
-        LaneLayout lay = engine.layout();
-        int li = n.laneIndex();
-        if (li < 0 || li >= lay.count() || !lay.active(li)) return;
-        float lineY = engine.lineY(n.line());
-        float zone = Field.zoneHalf();
-        float y0 = lineY - zone;
-        float y1 = lineY + zone;
-        float alpha = a * pulse;
-        float x0 = lay.left(li);
-        float w = lay.width(li);
-        float s = HINT_STROKE;
-        d.rect(x0, y0, s, y1 - y0, Theme.MINE, alpha);
-        d.rect(x0 + w - s, y0, s, y1 - y0, Theme.MINE, alpha);
-        d.rect(x0 + s, y0, w - 2f * s, s, Theme.MINE, alpha);
-        d.rect(x0 + s, y1 - s, w - 2f * s, s, Theme.MINE, alpha);
     }
 
     /** SKIP pill under the bottom judgement line (hold 0.6 s; the fill shows the hold). */

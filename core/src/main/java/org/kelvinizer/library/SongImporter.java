@@ -1,5 +1,8 @@
 package org.kelvinizer.library;
 
+import com.badlogic.gdx.files.FileHandle;
+import org.kelvinizer.elements.SongInfo;
+
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -19,11 +22,14 @@ import java.util.zip.ZipInputStream;
  * 导入谱面：把一个 zip 或文件夹里的歌曲文件夹（谱面、音乐、曲绘、song.json）复制进玩家的 {@code KandKGame/Charts}。
  * 凡是直接放着 Shallow/Medium/Deep/Abyss.json（或旧名 Surface.json）的文件夹都算一首歌，往下最多找 4 层；
  * 谱面直接放在最外层时，用 zip 或文件夹的名字当歌名。再导入同一首歌就是更新它，不会多出「名字 2」。
+ * 制谱器单独同步的一张谱（旁边有 {@code Deep.song.json}）只换这一张，这首歌的其他难度、音乐和曲绘都不动。
  *
  * <p>Copies the song folders of a zip or a folder into the player's imported songs (Kelvin 2026-12-18; the rules are
  * those of the Charter's own importer, and it reads the zips the Charter's 分享 makes). Importing a song again updates
  * it: files of the same name are overwritten, and music, jacket or charts under another name that the new ones replace
- * are removed. The songs are then read by {@link SongLibrary#setImports}. Plain Java, for a worker thread.
+ * are removed. A chart the Charter syncs alone (§8.113: the only chart of its folder, with its own
+ * {@code Deep.song.json} beside it) replaces that chart and nothing else while the song has other charts with notes.
+ * The songs are then read by {@link SongLibrary#setImports}. Plain Java, for a worker thread.
  */
 public final class SongImporter {
     /** Largest file taken out of a zip (a guard against broken or hostile archives). */
@@ -108,7 +114,10 @@ public final class SongImporter {
         File[] all = song.listFiles();
         if (all == null) throw new IOException("cannot read " + song.getName());
         for (File f : all) if (f.isFile() && !f.getName().startsWith(".")) files.add(f);
-        removeReplaced(files, dest);
+        Difficulty one = alone(files);
+        if (one != null) todaysNames(dest);
+        if (one != null && othersIn(dest, one)) files = chartOnly(files, dest, one);
+        else removeReplaced(files, dest);
         for (File f : files) {
             try (InputStream in = new FileInputStream(f)) {
                 copy(in, new File(dest, f.getName()));
@@ -118,9 +127,90 @@ public final class SongImporter {
         return true;
     }
 
+    /** @return the difficulty of a chart synced alone (with {@link SongInfo#OWN_EXT}), or null for a whole song */
+    private static Difficulty alone(List<File> files) {
+        Difficulty one = null;
+        boolean own = false;
+        for (File f : files) {
+            if (!isChart(f.getName())) continue;
+            if (one != null) return null;
+            for (Difficulty d : Difficulty.values()) if (f.getName().equalsIgnoreCase(d.fileName())) one = d;
+            if (one == null) return null;
+        }
+        if (one != null) for (File f : files) own |= f.getName().equalsIgnoreCase(ownName(one.fileName()));
+        return own ? one : null;
+    }
+
+    /** Whether the song has another chart with notes. */
+    private static boolean othersIn(File dest, Difficulty one) {
+        for (Difficulty d : Difficulty.values()) {
+            File f = new File(dest, d.fileName());
+            if (d != one && f.isFile() && ChartHeaderReader.notesIn(new FileHandle(f))) return true;
+        }
+        return false;
+    }
+
+    /**
+     * What goes in of a chart synced alone: the chart, its own song values, and only those of the music, jacket and
+     * {@code song.json} that the song lacks.
+     *
+     * @throws IOException when the music differs from the song's, which the other charts are written on
+     */
+    private static List<File> chartOnly(List<File> files, File dest, Difficulty one) throws IOException {
+        File music = null;
+        boolean jacket = false;
+        for (String n : names(dest)) {
+            if (isMusic(n)) music = new File(dest, n);
+            jacket |= isJacket(n);
+        }
+        List<File> out = new ArrayList<>();
+        for (File f : files) {
+            String n = f.getName();
+            if (isMusic(n)) {
+                if (music == null) out.add(f);
+                else if (!sameBytes(f, music)) {
+                    throw new IOException("音乐和游戏里这首歌的不一样，只换一张谱会让别的难度对不上。"
+                        + "请分享整首歌，在游戏的「导入谱面」里选它");
+                }
+            } else if (isJacket(n) ? !jacket : n.equalsIgnoreCase(one.fileName())
+                || n.equalsIgnoreCase(ownName(one.fileName())) || !new File(dest, n).exists()) {
+                out.add(f);
+            }
+        }
+        return out;
+    }
+
+    /** Gives charts under the old names (Surface.json …) today's, or a new Medium.json would stay unread. */
+    private static void todaysNames(File dest) throws IOException {
+        if (!Difficulty.oldNames(names(dest))) return;
+        Difficulty[] all = Difficulty.values();
+        for (int i = all.length - 1; i >= 0; i--) {         // Shallow → Medium before Surface → Shallow
+            File from = new File(dest, all[i].oldFileName()), to = new File(dest, all[i].fileName());
+            if (from.equals(to)) continue;
+            if (to.exists() && !to.delete() || from.exists() && !from.renameTo(to)) {
+                throw new IOException("cannot rename " + from.getName());
+            }
+        }
+    }
+
+    /** @return the name of the own song values of the chart file {@code chart} */
+    private static String ownName(String chart) {
+        return chart.substring(0, chart.length() - 5) + SongInfo.OWN_EXT;
+    }
+
+    private static boolean sameBytes(File a, File b) throws IOException {
+        if (a.length() != b.length()) return false;
+        try (InputStream x = new BufferedInputStream(new FileInputStream(a), 1 << 16);
+             InputStream y = new BufferedInputStream(new FileInputStream(b), 1 << 16)) {
+            for (int c; (c = x.read()) >= 0; ) if (c != y.read()) return false;
+        }
+        return true;
+    }
+
     /**
      * An update may bring its music or jacket under another name, or its charts in the other naming (the old
      * Surface.json one): the files they replace would otherwise still be found. Kinds the pack does not bring stay.
+     * The own song values of a chart that was synced alone go with that chart.
      */
     private static void removeReplaced(List<File> files, File dest) {
         boolean music = false, jacket = false, charts = false;
@@ -135,7 +225,12 @@ public final class SongImporter {
         List<String> old = names(dest);
         boolean renamed = charts && Difficulty.oldNames(names) != Difficulty.oldNames(old);
         for (String n : old) {
-            if (music && isMusic(n) || jacket && isJacket(n) || renamed && isChart(n)) new File(dest, n).delete();
+            boolean brought = false;
+            for (String f : names) brought |= isChart(f) && ownName(f).equalsIgnoreCase(n);
+            for (Difficulty d : Difficulty.values()) brought |= renamed && ownName(d.fileName()).equalsIgnoreCase(n);
+            if (music && isMusic(n) || jacket && isJacket(n) || renamed && isChart(n) || brought) {
+                new File(dest, n).delete();
+            }
         }
     }
 

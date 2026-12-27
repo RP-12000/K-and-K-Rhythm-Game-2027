@@ -123,7 +123,6 @@ public final class EdgeEntry {
     private float ky = Float.NaN;
     private float firstEntry = Float.POSITIVE_INFINITY;
     private float firstDraw = Float.POSITIVE_INFINITY;
-    private int entering;
     private int generation;
 
     /** Prepares a chart: the notes that may enter from the edge (load time, may allocate). */
@@ -216,7 +215,6 @@ public final class EdgeEntry {
         ky = Float.NaN;
         firstEntry = Float.POSITIVE_INFINITY;
         firstDraw = Float.POSITIVE_INFINITY;
-        entering = 0;
         generation++;
     }
 
@@ -249,17 +247,13 @@ public final class EdgeEntry {
         size = noteSize;
         firstEntry = Float.POSITIVE_INFINITY;
         firstDraw = Float.POSITIVE_INFINITY;
-        entering = 0;
         for (int i = 0; i < count; i++) {
             Note n = notes[i];
             float f = Float.isNaN(start[i]) ? Float.NaN : entryBeat(i, n);
             from[i] = f;
             drawFrom[i] = Float.isNaN(f) ? n.visibleFrom() : Math.min(n.visibleFrom(), f);
             if (drawFrom[i] < firstDraw) firstDraw = drawFrom[i];
-            if (!Float.isNaN(f)) {
-                entering++;
-                if (f < firstEntry) firstEntry = f;
-            }
+            if (!Float.isNaN(f) && f < firstEntry) firstEntry = f;
         }
         generation++;
         return true;

@@ -32,9 +32,8 @@ import java.util.regex.Pattern;
  * folder's {@code song.json}; any other file is an old chart (v1–v4) read by {@link LegacyChartFormat}, which moves it
  * into the current frame and lines. Both fill the same raw model, which {@link #build} turns into a {@link Chart}:
  * lanes (default, declared, inserted, deleted, filled for unlimited lanes), notes (sanitised; notes sharing a line,
- * lane and beat all stay since Kelvin 2026-11-02), the judgement lines and curtains. The writer always writes v6.
- * The removed keys {@code "veils"} (漩涡) and a note's {@code "tether"} and {@code "link"} (2026-12-12) are
- * skipped when read and never written.
+ * lane and beat all stay since Kelvin 2026-11-02), the judgement lines, veils and curtains. It always writes v6.
+ * The removed keys of a note, {@code "tether"} and {@code "link"} (2026-12-12), are skipped on load, never written.
  * Thread-safe; {@code Main} calls it on the chart loader thread.
  *
  * <p>Parsing uses the Jackson streaming API (no reflection, so it is ProGuard-safe and fast). Unknown keys are skipped.
@@ -46,7 +45,7 @@ public final class ChartMapper {
      * Chart format this loader writes and reads natively: v6, v5 with the lanes numbered from the centre line
      * (Kelvin 2026-12-11, {@link #laneFromFile}).
      */
-    public static final int FORMAT_VERSION = 6;
+    public static final int FORMAT_VERSION = 7;
     /** Format v4's stretch of the line heights about y 600: the gap between the lines, 960 / 933.33. */
     private static final double V4_STRETCH = 36.0 / 35.0;
     /** Default v2 lane ids when a chart declares no {@code lanes}. */
@@ -243,6 +242,19 @@ public final class ChartMapper {
             }
         }
 
+        RawLine rl = raw.line != null ? raw.line : new RawLine();
+        JudgementLine geometry = v1 ? v1Line(rl, report) : v2Line(rl, report, raw.hasLaneCount && raw.laneCount >= 1);
+        boolean unlimited = !v1 && !(raw.hasLaneCount && raw.laneCount >= 1);
+        // the lanes a key's curve can take it to, and whether a fake one may change its lane (LaneCurve)
+        Map<Integer, Lane> all = new LinkedHashMap<>(lanes);
+        if (unlimited) fillUnlimited(all, geometry);
+        float laneLo = 0f, laneHi = 0f;
+        for (int id : all.keySet()) {
+            laneLo = Math.min(laneLo, laneToFile(id));
+            laneHi = Math.max(laneHi, laneToFile(id));
+        }
+        boolean alike = LaneCurve.alike(lanes.values(), geometry);
+
         // Notes.
         List<Note> notes = new ArrayList<>(raw.notes.size());
         // the TIDEs that carry bound keys, by their binding id (Kelvin 2026-11-28)
@@ -267,6 +279,13 @@ public final class ChartMapper {
             int laneId = 0;
             boolean between = false;
             boolean free = false;
+            if (!v1) {
+                boolean tide = !type.inLane();
+                boolean sea = !tide && !r.hasLane && r.on > 0 && !bad(r.x);
+                if (tide || sea || r.hasLane && !r.laneInvalid && !bad(r.lanePos)) {
+                    LaneCurve.read(r, sea, tide, !r.fake || alike, laneLo, laneHi);
+                }
+            }
             if (v1 && type.inLane()) {
                 if (r.laneInvalid) {
                     report.invalidLanes++;
@@ -296,6 +315,11 @@ public final class ChartMapper {
                 if (free) {
                     laneId = 0;
                 } else if (between) {
+                    if (unlimited) {
+                        int below = (int) Math.floor(r.lanePos);
+                        if (below == 0 && !lanes.containsKey(0)) below = -1;
+                        if (all.containsKey(below)) laneOrImplicit(lanes, below);
+                    }
                     laneId = laneAtOrBelow(lanes, r.lanePos);
                 } else if (type.inLane()) {
                     if (!r.hasLane || r.laneInvalid || (r.lane == 0 && !lanes.containsKey(0))) {
@@ -303,6 +327,7 @@ public final class ChartMapper {
                         continue;
                     }
                     laneId = r.lane;
+                    if (unlimited && !bad(r.writtenAt) && all.containsKey(laneId)) laneOrImplicit(lanes, laneId);
                     if (!lanes.containsKey(laneId)) {
                         lanes.put(laneId, new Lane(laneId));
                         report.autoAddedLanes++;
@@ -359,6 +384,7 @@ public final class ChartMapper {
             Note note = new Note(type, line, laneId, r.appearance, r.judgement, r.duration, r.height,
                 movement, r.rotation, r.disappear, heights, trails, glitches, r.pivotX, r.pivotY, distortions,
                 r.waveSpeed, slides ? r.offsetX : 0f, slides ? r.offsetXEvents : null, orbit, r.fake);
+            note.writtenAt(r.writtenAt);
             if (tide && binds.contains(r.bind)) note.bind(r.bind);
             if (span) {
                 note.span(Float.isNaN(r.x) || Float.isInfinite(r.x) ? 0f : r.x, r.width);
@@ -370,9 +396,6 @@ public final class ChartMapper {
         }
         // Taps / holds sharing (line, lane id, beat) all stay since Kelvin 2026-11-02 (「现在我们要放开这个限制」): each
         // takes its own finger. Mines and TIDEs were never removed.
-
-        RawLine rl = raw.line != null ? raw.line : new RawLine();
-        JudgementLine geometry = v1 ? v1Line(rl, report) : v2Line(rl, report, raw.hasLaneCount && raw.laneCount >= 1);
 
         // Lane mode (Kelvin 2026-10-13): unlimited unless a v2 laneCount says finite.
         int laneLimit = 0;
@@ -394,9 +417,9 @@ public final class ChartMapper {
             raw.chartConstant, bpm, offsetMs, new ArrayList<>(lanes.values()), geometry, notes,
             tempo != null ? tempo[0] : null, tempo != null ? tempo[1] : null, laneLimit);
         chart.sourceFormat = report.sourceFormat;
-        if (raw.curtains != null) chart.setCurtains(curtains(raw.curtains, v1, report));
+        if (raw.veils != null) chart.setVeils(veils(raw.veils, v1, false, report));
+        if (raw.curtains != null) chart.setCurtains(veils(raw.curtains, v1, true, report));
         if (raw.vjudge != null && !v1) chart.setVJudge(raw.vjudge);
-        report.laneMineConflicts = chart.laneMineConflicts(Params.LANE_MINE_LEAD_MS);
         chart.report = report;
         if (!report.clean() && Gdx.app != null) {
             Gdx.app.log(TAG, source + ": " + report);
@@ -404,18 +427,18 @@ public final class ChartMapper {
         return chart;
     }
 
-    /** @return the usable curtains of a v2+ chart (counted in the report's curtain counts); none for v1. */
-    private static List<Veil> curtains(List<RawVeil> raw, boolean v1, Chart.LoadReport report) {
+    /** @return the usable veils (or curtains) of a v2+ chart (counted with the veils in the report); none for v1. */
+    private static List<Veil> veils(List<RawVeil> raw, boolean v1, boolean curtains, Chart.LoadReport report) {
         List<Veil> out = new ArrayList<>(raw.size());
         if (v1) {
-            if (!raw.isEmpty()) report.messages.add(raw.size() + " curtain(s) of a v1 chart ignored");
+            if (!raw.isEmpty()) report.messages.add(raw.size() + " veil(s) of a v1 chart ignored");
             return out;
         }
         for (RawVeil r : raw) {
             Veil v = r.dropped ? null : Veil.of(r.shape, r.radius, r.points, r.x, r.y, r.rotation, r.opacity,
                 r.startTime, r.endTime, r.xEvents, r.yEvents, r.rotationEvents, r.opacityEvents, r.glitches,
                 r.distortions);
-            if (v != null) v = v.withBlur(r.blur, r.blurEvents);
+            if (v != null && curtains) v = v.withBlur(r.blur, r.blurEvents);
             if (v == null || !v.isValid()) {
                 report.veilsDropped++;
                 continue;
@@ -575,9 +598,28 @@ public final class ChartMapper {
         float start = r.insStart > Float.NEGATIVE_INFINITY && r.insStart < Float.POSITIVE_INFINITY ? r.insStart : 0f;
         float end = r.insEnd >= start && r.insEnd < Float.POSITIVE_INFINITY ? r.insEnd : start;
         float initial = finiteWidth(r.insInitial);
-        float exponent = r.insExponent > 0f && r.insExponent < Float.POSITIVE_INFINITY ? r.insExponent : 1f;
+        float exponent = laneEase(r.insExponent);
         return new Lane(r.id, fin, r.opacity, r.widthEvents, r.opacityEvents,
             new Events(Events.TYPE.Width, start, end, initial, fin, exponent));
+    }
+
+    /** @return how many eases of a chart file are between 0 and 1, which reading it turns ({@link Events#modernEase}). */
+    public static int oldEases(InputStream in) throws IOException {
+        int n = 0;
+        try (JsonParser p = FACTORY.createParser(in)) {
+            for (JsonToken t = p.nextToken(); t != null; t = p.nextToken()) {
+                if (t != JsonToken.VALUE_NUMBER_FLOAT) continue;
+                String name = p.currentName();
+                float e = p.getFloatValue();
+                if (e > 0f && e < 1f && ("ease".equals(name) || "exponent".equals(name))) n++;
+            }
+        }
+        return n;
+    }
+
+    /** @return an insertion's or deletion's exponent: finite and not 0 (negative = reversed), else 1 */
+    private static float laneEase(float exponent) {
+        return exponent != 0f && Math.abs(exponent) < Float.POSITIVE_INFINITY ? exponent : 1f;
     }
 
     /**
@@ -599,7 +641,7 @@ public final class ChartMapper {
         float end = r.delEnd >= start && r.delEnd < Float.POSITIVE_INFINITY ? r.delEnd : start;
         float initial = r.delInitial >= 0f && r.delInitial < Float.POSITIVE_INFINITY ? r.delInitial
             : lane.widthAt(start);
-        float exponent = r.delExponent > 0f && r.delExponent < Float.POSITIVE_INFINITY ? r.delExponent : 1f;
+        float exponent = laneEase(r.delExponent);
         return new Lane(lane.id(), lane.baseWidth(), lane.baseOpacity(), lane.widthEvents(), lane.opacityEvents(),
             lane.insert(), new Events(Events.TYPE.Width, start, end, initial, finiteWidth(r.delFinal), exponent));
     }
@@ -701,6 +743,7 @@ public final class ChartMapper {
         List<RawLane> lanes;
         final List<RawNote> notes = new ArrayList<>();
         RawLine line;
+        List<RawVeil> veils;
         List<RawVeil> curtains;
         /** {@code vjudge} switches as read: {beat, 1 (垂判) or 0 (无垂判)} in file order (null = absent). */
         List<float[]> vjudge;
@@ -795,7 +838,12 @@ public final class ChartMapper {
         int bind;
         /** A TIDE drawn as a bar of its own length: the length (NaN when not written); its middle is {@link #x}. */
         float width = Float.NaN;
+        /** Sideways events: before 4.0 distances from the note's own lane, since then {@link #laneEvents}. */
         List<Events> offsetXEvents;
+        /** The note's lane number over time (null when not written, {@link LaneCurve}, Kelvin 2026-12-25). */
+        List<Events> laneEvents;
+        /** Where the file put a key that its curve has judged elsewhere (a lane id or an x), NaN for none. */
+        float writtenAt = Float.NaN;
         /** A TIDE's length and wave speed over time (null when not written, Kelvin 2026-12-20). */
         List<Events> widthEvents, waveSpeedEvents;
         boolean pivotFixed;
@@ -845,7 +893,7 @@ public final class ChartMapper {
 
     /**
      * Reads a polygon's {@code points}: an array of {@code [x, y]} pairs or {@code {"x", "y"}} objects. Entries
-     * that are not two finite numbers are left out and mark the curtain as fixed.
+     * that are not two finite numbers are left out and mark the veil as fixed.
      */
     static float[] parseVeilPoints(JsonParser p, JsonToken v, RawVeil r) throws IOException {
         if (v != JsonToken.START_ARRAY) {
@@ -1011,8 +1059,7 @@ public final class ChartMapper {
                 k++;
             }
         } else if (v == JsonToken.START_OBJECT) {
-            JsonToken t;
-            while ((t = p.nextToken()) == JsonToken.FIELD_NAME) {
+            while (p.nextToken() == JsonToken.FIELD_NAME) {
                 String name = p.currentName();
                 JsonToken fv = p.nextToken();
                 if ("x".equalsIgnoreCase(name)) x = floatValue(p, fv, Float.NaN);
@@ -1191,7 +1238,10 @@ public final class ChartMapper {
                     fixed |= Float.isNaN(intensityEnd) && !isNull;
                     break;
                 case "exponent":
-                case "ease": exponent = floatValue(p, fv, Float.NaN); fixed |= Float.isNaN(exponent); break;
+                case "ease":
+                    exponent = Events.modernEase(floatValue(p, fv, Float.NaN));
+                    fixed |= Float.isNaN(exponent);
+                    break;
                 case "rate": rate = floatValue(p, fv, Float.NaN); fixed |= Float.isNaN(rate); break;
                 case "split": split = floatValue(p, fv, Float.NaN); fixed |= Float.isNaN(split); break;
                 case "slice": slice = floatValue(p, fv, Float.NaN); fixed |= Float.isNaN(slice); break;
@@ -1215,7 +1265,7 @@ public final class ChartMapper {
         // values the sanitiser has to change
         if (intensity < 0f || intensity > 1f) fixed = true;
         if (intensityEnd < 0f || intensityEnd > 1f) fixed = true;
-        if (exponent < NoteGlitch.MIN_EXPONENT || exponent > NoteGlitch.MAX_EXPONENT) fixed = true;
+        if (exponent != NoteGlitch.ease(exponent)) fixed = true;
         if (rate < 0f || rate > NoteGlitch.MAX_RATE) fixed = true;
         if (split < 0f || split > NoteGlitch.MAX_WEIGHT) fixed = true;
         if (slice < 0f || slice > NoteGlitch.MAX_WEIGHT) fixed = true;
@@ -1283,7 +1333,10 @@ public final class ChartMapper {
                     fixed |= Float.isNaN(intensityEnd) && !isNull;
                     break;
                 case "exponent":
-                case "ease": exponent = floatValue(p, fv, Float.NaN); fixed |= Float.isNaN(exponent); break;
+                case "ease":
+                    exponent = Events.modernEase(floatValue(p, fv, Float.NaN));
+                    fixed |= Float.isNaN(exponent);
+                    break;
                 default: p.skipChildren(); break;
             }
         }
@@ -1302,7 +1355,7 @@ public final class ChartMapper {
         }
         float max = NoteDistortion.MAX_INTENSITY;
         if (intensity < 0f || intensity > max || intensityEnd < 0f || intensityEnd > max) fixed = true;
-        if (exponent < NoteGlitch.MIN_EXPONENT || exponent > NoteGlitch.MAX_EXPONENT) fixed = true;
+        if (exponent != NoteGlitch.ease(exponent)) fixed = true;
         if (from > to) fixed = true;
         if (fixed) n.distortionFixed = true;
         return NoteDistortion.of(from, to, intensity, intensityEnd, exponent);

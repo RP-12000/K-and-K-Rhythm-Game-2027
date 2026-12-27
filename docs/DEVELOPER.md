@@ -17,7 +17,7 @@
 | `android/src/main/java/org/kelvinizer/android/` | Android 启动器（`AndroidLauncher`）。清单文件 `AndroidManifest.xml` 和图标目录 `res/` 在 `android/` 目录下 |
 | `assets/` | 资源：谱面和曲绘（`Charts/`）、教程（`Introduction/`）、地图数据（`maps/`）、字体（`fonts/`）、开源许可证全文（`licenses/`）、粒子（`ParticleEffects/`）、音效和结算音乐槽位（`Sounds/`、`Audio/`）、背景图。桌面运行时它也是工作目录 |
 | `docs/` | 文档 |
-| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.3.3）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
+| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.4.0）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
 
 构建要点：
 
@@ -72,7 +72,7 @@
 |---|---|
 | `AudioService` | 菜单这边的声音：菜单音乐（循环、淡入、选歌时压低）、地图试听、结算音乐、打击音效槽位（`hit.*`、`hit_echo.*`、`hold_end.*`、`mine.*`）和校准时的播放。每帧调用 `update`。 |
 | `HitOutput` | 打击音的专用输出接口：每一下排到指定的时刻才响（`play(id, volume, atNanos)`），暂停时取消还没响的（`cancelPending`）。安卓 8.0 起由 `android/AndroidHitOutput` 提供，`AudioService.setHitOutput` 接上；没有时打击音照旧走 libGDX `Sound`。 |
-| `HitMixer` | `HitOutput` 的混音部分（纯 Java，可以在电脑上测试）：按输出线程给的时间戳（哪一帧在什么时刻放出来）把每一下放到对应的帧，来不及的立刻响；同一个声音 20 ms 以内的几下只响一下（`MERGE_MS`，多押合成一声）。安卓上歌曲也在这里混（`songOpen`、`songPlay`、`songPause`、`songSeek`、`songHeard`）：按段落放，每段从哪一帧开始放是算好的，暂停和跳转对到采样，各有 5 ms 淡出淡入，音乐和打击音加起来接近满幅时柔和压缩。 |
+| `HitMixer` | `HitOutput` 的混音部分（纯 Java，可以在电脑上测试）：按输出线程给的时间戳（哪一帧在什么时刻放出来）把每一下放到对应的帧，来不及的立刻响；每一下都响、互相叠加；同一个声音 3 ms 以内的几下（`CHORD_MS`）对齐到同一帧，两下响 1.75 倍，最多 2 倍（`CHORD_STEP`、`CHORD_GAIN`），晚 25 ms 以内的一下按 1.4 倍响（`LATE_GAIN`）。安卓上歌曲也在这里混（`songOpen`、`songPlay`、`songPause`、`songSeek`、`songHeard`）：按段落放，每段从哪一帧开始放是算好的，暂停和跳转对到采样，各有 5 ms 淡出淡入，音乐和打击音加起来接近满幅时柔和压缩。 |
 | `MusicOutput` | 平台自己的放歌输出接口（`open(file)` 返回一个 `Music`，`startDelayMs`）。安卓 8.0 起由 `android/AndroidHitOutput` 提供，`Main` 交给 `AudioService.setMusicOutput`，`GameplayScreen` 再交给 `SongClock.setMusicOutput`；打不开时照旧用 libGDX `Music`。 |
 | `MixerMusic` | 混在 `HitMixer` 里放的歌曲，套上 libGDX 的 `Music` 接口，`SongClock` 照旧用它；`getPosition` 是此刻真正放出来的那一采样。不支持循环和声像。 |
 | `PcmBuffer` | 解码出来的歌曲（16 位立体声，按 32768 帧一块存），解码线程往后加，混音线程同时读。 |
@@ -103,7 +103,7 @@
 | `NoteDistortion` | 一段扭曲（谱面的 `distortion` 键，音符和水帘都可以写多段，CHART_FORMAT_v4 §6.11）：起止拍、强度（0..4，可渐变）。0 不扭曲，1 是默认的水波晃动，2 是两倍；音符段外是 0（`NOTE_BASE`），水帘段外是 1（`VEIL_BASE`）。只影响画面。 |
 | `NoteGlitch` | 一个音符的一段故障效果（谱面的 `glitch` 键，可以写多段）：起止拍、强度（可渐变）、跳变速度、色散 / 错位 / 闪断的比重。只影响画面。 |
 | `NoteType` | 五种 JSON 类型 `tap` / `hold` / `mine` / `universal` / `tideMine` 及显示名：DROP 水滴、STREAM 水流、MINE 水雷、TIDE 浪花、TIDE MINE 浪花水雷，带时长的 LANE MINE 轨道水雷、TIDE STREAM 潮汐、TIDE STREAM MINE 潮汐水雷。`judged()`（水雷两种不判定）、`inLane()`（浪花两种没有轨道）。 |
-| `Veil` | 水帘的形状（谱面顶层的 `curtains`，CHART_FORMAT §6；类名沿用 2026-12-12 去掉的漩涡 VEIL）：圆形或多边形（最多 16 个点），中心、角度、透明度、模糊可以按事件变，存在的时间、故障和扭曲段。`blocksAt(beat)` 存在且透明度大于 0（即正在显示）；`contains(lx, ly)` 按准确的轮廓判断（在自己的坐标里）。`Veil.of` 修正非法值，从不抛异常。纯 Java，不可变。 |
+| `Veil` | 水帘和漩涡 VEIL 的形状（谱面顶层的 `curtains`、`veils`，CHART_FORMAT §6、§6.1）：圆形或多边形（最多 16 个点），中心、角度、透明度、模糊可以按事件变，存在的时间、故障和扭曲段。`blocksAt(beat)` 存在且透明度大于 0（即正在显示）；`contains(lx, ly)` 按准确的轮廓判断（在自己的坐标里）。`Veil.of` 修正非法值，从不抛异常。纯 Java，不可变。 |
 
 ### 4.4 `library`：曲库
 
@@ -159,7 +159,8 @@
 | `TrailGeometry` | 残影副本在某一时刻的位置和角度。纯 Java。`setShift` 让副本和活音符一样按目押校准挪。 |
 | `TrailPlan` | 残影的纯规则：哪些副本存在、多亮、超出预算时怎么稀疏。 |
 | `TrailRenderer` | 包内。画残影：在活音符之前画每个副本，最远的先画，用和活音符相同的画法。 |
-| `VeilRenderer` | 画水帘（CHART_FORMAT §6）：有水帘时整帧先画进和窗口一样大的缓冲（`sceneBegin` / `sceneEnd`），水帘从那里读，在半分辨率里做好模糊、软边和落下的水纹再贴上去。2026-12-12 起只画水帘（漩涡和 glitch 触点去掉了，着色器里漩涡的模式留着没用）。`wobbleX/Y` 是晃动的公式，音符的扭曲也用它。公开，谱面编辑器的预览可以直接用。 |
+| `VeilRenderer` | 画水帘（CHART_FORMAT §6）：有水帘时整帧先画进和窗口一样大的缓冲（`sceneBegin` / `sceneEnd`），水帘从那里读，在半分辨率里做好模糊、软边和落下的水纹再贴上去。`new VeilRenderer(draw)` 画漩涡和 glitch 触点（2026-12-22 加回），`(draw, true)` 画水帘；漩涡先画，在水帘下面。`wobbleX/Y` 是晃动的公式，音符的扭曲也用它。公开，谱面编辑器的预览可以直接用。 |
+| `Veils` | 漩涡在屏幕上的位置：中心和形状都跟着场地拉伸（横向乘 `Field.kx()`、纵向乘 `Field.ky()`，和其他事件一样）；`contains` / `containsAny` 按准确的轮廓判断一个点在不在漩涡里，引擎和渲染共用。纯 Java，不分配内存。 |
 
 ### 4.7 `fx`：打击特效
 
@@ -415,7 +416,7 @@
 教程的谱面 `assets/Introduction/Shallow.json`（旧命名 `Surface.json`）是 Kelvin 手写的（2026-10-17，102 个音符）；字幕类 `gameplay/IntroductionGuidelines` 里每条字幕的拍点和位置是按这份谱面手工排的。原来的生成脚本已经不用了。
 
 1. **改谱面**：直接改 `Shallow.json`（旧命名 `Surface.json`；或用谱面编辑器）。改了音符的拍点、轨道或线，就要看一遍附近的字幕：字幕（尤其是带底板的说明）不能挡住还没判定的音符。
-2. **改字幕**：在 `IntroductionGuidelines` 里改 `add(...)` 那一行（英文、中文、开始和结束拍、淡入淡出、位置、字号、样式、锚点），演示窗口改类里的常量（如 `MINE_DEMO_START`、`LANE_MINE_BEAT`）。居中的字幕要在它那一课的音符出现以前消失；来不及时放在一侧的底板上，压在这段时间里空着的轨道上。英文说明可以断成两到四行。
+2. **改字幕**：在 `IntroductionGuidelines` 里改 `add(...)` 那一行（英文、中文、开始和结束拍、淡入淡出、位置、字号、样式、锚点），演示窗口改类里的常量（如 `ZONES_START`、`TIDE_ZONE_END`）。居中的字幕要在它那一课的音符出现以前消失；来不及时放在一侧的底板上，压在这段时间里空着的轨道上。英文说明可以断成两到四行。
 3. **检查**：在 16:9、20:9 和 4:3 下各看一遍教程（英文和中文）：每条字幕不能挡住还没判定的音符、不能超出安全区、不能和别的字幕重叠。结尾两句没有底板的对白压在最后的和弦上可以接受（音符从字后面经过）。
 4. 演示动画、SKIP 按钮这些代码在 `gameplay/IntroductionScreen`，它读 `IntroductionGuidelines` 里的拍点常量。
 5. DESIGN §10.2 的课程表跟着改。

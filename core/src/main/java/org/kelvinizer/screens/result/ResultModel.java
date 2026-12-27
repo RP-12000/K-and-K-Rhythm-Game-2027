@@ -107,8 +107,8 @@ public final class ResultModel {
     public int perfect;
     /** Longest resonance chain ({@code m_r}). */
     public int maxChain;
-    /** Note count at the end of the chain line ({@code 1,693}) and the PERFECT label. */
-    public String notesText = "", perfectLabel = "PERFECT";
+    /** The PERFECT label. */
+    public String perfectLabel = "PERFECT";
     /**
      * Score breakdown (DESIGN §18.2 [P1], shown when the score is tapped): the accuracy part
      * {@code 100,000,000 · (r + 0.55e)/t}, the chain part {@code 10,000 · m_r/t} (the two add up
@@ -119,7 +119,7 @@ public final class ResultModel {
     public String breakdownMines = "";
     /** The breakdown total of a score below 0 (shown positive, {@code +263,286}); empty otherwise. */
     public String breakdownTotalPlus = "";
-    /** Grade string ("R+".."F") or null (tutorial). */
+    /** Grade string ("R+".."F"); the tutorial has one too (Kelvin 2026-12-26). */
     public String grade;
     /** Grade letter without "+" ("SS" for "SS+", "R" for R+). */
     public String gradeLetter = "";
@@ -241,7 +241,7 @@ public final class ResultModel {
         maxChain = r.maxChain();
         fillScoreCells(score);
 
-        grade = tutorial ? null : (o.grade() != null ? o.grade() : Grades.gradeOf(score, r.totalNotes()));
+        grade = o.grade() != null ? o.grade() : Grades.gradeOf(score, r.totalNotes());
         rPlus = "R+".equals(grade);
         if (grade != null) {
             gradePlus = grade.endsWith("+");
@@ -284,7 +284,6 @@ public final class ResultModel {
         lateResonance = r.lateResonance();
         earlyResonanceText = group(earlyResonance);
         lateResonanceText = group(lateResonance);
-        notesText = group(totalNotes);
         long chainPart = r.totalNotes() > 0 ? Judgement.chainScore(maxChain, totalNotes) : 0L;
         // the accuracy part is the rest of the base, so the two parts add up to it exactly
         // (floor(chain) + floor(accuracy) may be one short of floor(chain + accuracy))
@@ -342,7 +341,7 @@ public final class ResultModel {
         depthBefore = o.depthBefore();
         depthAfter = o.depthAfter();
         depthGain = depthAfter - depthBefore;
-        depthGainText = String.valueOf(Math.abs(depthGain)); // depths ungrouped (Anna 2026-12-21)
+        depthGainText = String.valueOf(Math.abs(depthGain)); // depths ungrouped (Kelvin 2026-12-21)
         // depths read negative (below the surface); DST 10 is the Profile tab's name in both languages
         depthRows.clear();
         depthRowValues.clear();

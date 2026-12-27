@@ -4,15 +4,19 @@ import java.util.Arrays;
 
 /**
  * 打击音混音器：按设备报告的“哪一帧在什么时刻放出来”，把每一下放到正好在要求的时刻响的那一帧；
- * 已经来不及的就在下一段立刻响。同一个声音 {@link #MERGE_MS} 以内的几下只响一下（多押不叠成两声）。
+ * 已经来不及的就在下一段立刻响。每一下都响，不同的声音直接叠加；同一个声音几乎同时（{@link #CHORD_MS} 以内）的几下
+ * 对齐到同一帧再叠加，两下比一下响一点，最多 {@link #CHORD_GAIN} 倍，所以多押是齐的，也不会爆音。
  * 歌曲也混在同一条流里（{@link #songOpen}），音乐和打击音用同一个时钟，暂停、继续、跳转都对到采样。
  *
  * <p>Mixes hit sounds into a 16-bit stereo stream for a platform output thread. That thread calls
  * {@link #setTimestamp} with a recent (frame, nanoTime) pair of what the device is presenting, then
  * {@link #mix} for each block it writes; a request starts at the frame that is heard at its instant, or at the
- * block being written when that frame is already gone. Requests of one sound whose starts lie within
- * {@link #MERGE_MS} play once, at the louder volume: the hits of a chord sound together, not as a flam
- * (Kelvin 2026-10-26 16:12).
+ * block being written when that frame is already gone. Every request sounds, over the others (Kelvin 2026-12-25;
+ * until then those of one sound within 20 ms played once). Requests of one sound whose starts lie within
+ * {@link #CHORD_MS}, none of them written yet, start on one frame, so a chord is no flam (Kelvin 2026-10-26
+ * 16:12); each adds {@link #CHORD_STEP} of a hit, up to {@link #CHORD_GAIN}, and one a little later (within
+ * {@link #LATE_MS}) starts on its own at {@link #LATE_GAIN}, so two together are heard to be louder than one
+ * (Kelvin 2026-12-25).
  *
  * <p>The song plays in the same stream ({@link #songOpen}, Kelvin 2026-10-26 20:43: after every pause the music
  * came back at a different place against the chart). It plays in segments: a {@link #songPlay play} starts one
@@ -28,11 +32,19 @@ import java.util.Arrays;
  * has grown, and reads the song's data outside the lock.
  */
 public class HitMixer implements HitOutput {
-    /** Requests of one sound starting within this many ms of each other play once. */
-    public static final float MERGE_MS = 20f;
+    /** Requests of one sound starting within this many ms of each other start together. */
+    public static final float CHORD_MS = 3f;
+    /** What each further hit of a chord of one sound adds to its volume, in single hits. */
+    public static final float CHORD_STEP = 0.75f;
+    /** The most a chord of one sound gains over a single hit (reached by three). */
+    public static final float CHORD_GAIN = 2f;
+    /** A hit starting this soon (ms) after one of the same sound belongs with it: two fingers never land as one. */
+    public static final float LATE_MS = 25f;
+    /** The volume of such a hit, in single hits. */
+    public static final float LATE_GAIN = 1.4f;
     private static final int MAX_SOUNDS = 8;
     private static final int MAX_REQUESTS = 64;
-    private static final int MAX_VOICES = 32;
+    private static final int MAX_VOICES = 64;
     /** A {@link #songPlay play} is heard this long after the call, when the stream allows (ms). */
     public static final float SONG_START_MS = 100f;
     /** A song segment fades in and out over this long (ms). */
@@ -308,7 +320,7 @@ public class HitMixer implements HitOutput {
             }
             for (int r = 0; r < rqCount; r++) {
                 long f = haveTimestamp ? frameAt(rqNanos[r]) : first;
-                addVoice(rqSound[r], rqVolume[r], Math.max(f, first));
+                addVoice(rqSound[r], rqVolume[r], Math.max(f, first), first);
             }
             rqCount = 0;
             p = songBlock(first, end);
@@ -370,15 +382,22 @@ public class HitMixer implements HitOutput {
         }
     }
 
-    private void addVoice(int sound, float volume, long start) {
-        long merge = (long) (MERGE_MS * rate / 1000f);
+    /** Starts a sound at stream frame {@code start}, or adds it to its chord if nothing of that is before {@code first}. */
+    private void addVoice(int sound, float volume, long start, long first) {
+        long chord = (long) (CHORD_MS * rate / 1000f);
+        long late = (long) (LATE_MS * rate / 1000f);
+        boolean together = false;
         for (int v = 0; v < vCount; v++) {
-            if (vSound[v] == sound && Math.abs(vStart[v] - start) <= merge) {
-                vVolume[v] = Math.max(vVolume[v], volume);
+            if (vSound[v] != sound) continue;
+            if (vStart[v] >= first && Math.abs(vStart[v] - start) <= chord) {
+                float sum = vVolume[v] + volume * CHORD_STEP;
+                vVolume[v] = Math.max(vVolume[v], Math.min(sum, volume * CHORD_GAIN));
                 return;
             }
+            together |= start >= vStart[v] && start - vStart[v] <= late;
         }
         if (vCount == MAX_VOICES) return;
+        if (together) volume *= LATE_GAIN;
         vSound[vCount] = sound;
         vVolume[vCount] = volume;
         vStart[vCount] = start;

@@ -1,5 +1,6 @@
 package org.kelvinizer;
 
+import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -39,6 +40,7 @@ import org.kelvinizer.transition.TransitionLayer;
 import org.kelvinizer.ui.ArtCache;
 import org.kelvinizer.ui.Avatar;
 import org.kelvinizer.ui.Backdrop;
+import org.kelvinizer.ui.ClickSound;
 import org.kelvinizer.ui.DepthCrest;
 import org.kelvinizer.ui.Draw;
 import org.kelvinizer.ui.FastCores;
@@ -175,6 +177,8 @@ public class Main extends Game implements KkServices {
     private boolean disposed;
     /** A pack is being copied into the imported songs. */
     private boolean importing;
+    /** Set by a song the Charter sent while the game was in the background (any thread); read on resume. */
+    private static volatile boolean songsSynced;
     /** Set while the library waits to be read again ({@link #reloadLibrary}): what to run after it. */
     private Runnable pendingReload;
 
@@ -201,8 +205,10 @@ public class Main extends Game implements KkServices {
         ui = new UiKit();
         ui.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         library = new SongLibrary();
+        songsSynced = false;                                            // read here with everything else
         library.setImports(importFolder());
         library.load();
+        noteVersion();
         profiles = new ProfileStore();
         profiles.load(library);
         audio = new AudioService(profiles);
@@ -211,6 +217,12 @@ public class Main extends Game implements KkServices {
         if (hitOutput instanceof MusicOutput) audio.setMusicOutput((MusicOutput) hitOutput);
         // the hit sounds are read and primed here, once, not under the first song's loading cover (§8.105)
         audio.hitSound();
+        ClickSound.setPlayer(new Runnable() {
+            @Override
+            public void run() {
+                audio.playButton();
+            }
+        });
         hitFx = new HitFx(ui.draw());
         hitFx.setOnAutoDrop(particlesAutoDropped);
         restoreAutoDrops();
@@ -237,6 +249,7 @@ public class Main extends Game implements KkServices {
         // built now, before anything moves: made on first use, they were an 85 ms and a 40 ms frame under the first
         // loading cover and the first result cover of a launch (§8.105)
         gameplay();
+        introduction();
         result();
         switchNow(welcome());
     }
@@ -296,6 +309,15 @@ public class Main extends Game implements KkServices {
         ui.resume();
         audio.resume();
         super.resume();
+        if (songsSynced) {
+            songsSynced = false;
+            reloadLibrary(new Runnable() {
+                @Override
+                public void run() {
+                    ui.toasts().show(Lang.t("CHARTS SYNCED FROM THE CHARTER", "制谱器同步的谱面已放进来"), Theme.GOLD);
+                }
+            });
+        }
     }
 
     /** Disposes every cached screen and service exactly once. */
@@ -623,6 +645,7 @@ public class Main extends Game implements KkServices {
             t.releaseOpen(job.token);
             return false;
         }
+        t.toTutorial(tutorial);
         load = job;
         job.source = claimPrefetch(song, diff, tutorial);
         audio.stopSlot(AudioService.Slot.MENU, 0.4f);
@@ -961,6 +984,21 @@ public class Main extends Game implements KkServices {
     }
 
     // ------------------------------------------------------------------ imported songs (Kelvin 2026-12-18)
+    /** Tells a running game that the Charter put songs into its import folder (同步到游戏, §8.109). */
+    public static void songsArrived() {
+        songsSynced = true;
+    }
+
+    /** Desktop: leaves the version where the Charter looks before 同步到游戏 (on Android it asks the system). */
+    private static void noteVersion() {
+        if (Gdx.app.getType() != Application.ApplicationType.Desktop) return;
+        try {
+            importFolder().sibling("version.txt").writeString(Params.VERSION + "\n", false, "UTF-8");
+        } catch (RuntimeException e) {
+            Gdx.app.error(TAG, "version.txt: " + e.getMessage());
+        }
+    }
+
     /**
      * The player's imported songs, one folder a song: {@code KandKGame/Charts} in the user's home, on Android in the
      * app's own folder on the shared storage (a computer can open it, and it needs no permission).

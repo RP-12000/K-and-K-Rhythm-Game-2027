@@ -96,7 +96,7 @@ final class MapHud {
     private static final float RISE_R = 70f;
 
     // geometry (per frame) ------------------------------------------------------------
-    private float mapRight, mapBottom, lensAlpha = 1f, hudAlpha = 1f, sortAlpha = 1f;
+    private float mapRight, lensAlpha = 1f, hudAlpha = 1f, sortAlpha = 1f;
     /** HUD scale of this frame ({@link MapUi#k()}). */
     private float k = 1f;
     /**
@@ -302,7 +302,7 @@ final class MapHud {
         int m = p.depthMeters();
         tier = Depth.crestTier(m);
         depthText.setLength(0);
-        depthText.append(-m).append(" m"); // depths read negative (below the surface), ungrouped
+        depthText.append(-m); // depths read negative (below the surface), ungrouped, no unit in the crest (Kelvin 2026-12-24)
         nameShown = p.mapNameShown;
         shells.set(p.shells);
         pearls.set(p.pearls);
@@ -358,7 +358,6 @@ final class MapHud {
      */
     void layout(float right, float bottom, float cardOpen, float alpha) {
         mapRight = right;
-        mapBottom = bottom;
         k = MapUi.k();
         float ex = Interpolation.pow2In.apply(exit);
         float off = 200f * ex;

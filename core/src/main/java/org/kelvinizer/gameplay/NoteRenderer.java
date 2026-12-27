@@ -335,6 +335,8 @@ final class NoteRenderer {
     /** Scratch of {@link #tideFrame}. */
     private final float[] tfMid = new float[2];
     private final float[] tfPiv = new float[2];
+    /** Scratch of {@link #drawTide}: a TIDE STREAM MINE's {@link #ownFrame}. */
+    private final float[] tideFr = new float[4];
     private int crests;
     private int crestPts;
     /** First hole of each glow in {@link #hlx} / {@link #hly} / {@link #hla}. */
@@ -972,14 +974,8 @@ final class NoteRenderer {
         int frame = (int) (now * 60f);
         collectSkyRibbons(e, beat);
         // TIDE heads first (T4 drops and TIDE STREAM heads): lane notes and mines read on top of them
-        for (int i = end - 1; i >= start; i--) {
-            Note n = notes[i];
-            if (n.type().inLane() || entry.drawFrom(i) > beat) continue;
-            boolean g = glitchBegin(e, i, n, beat);
-            drawTide(e, i, n, beat, frame);
-            if (g) glitchEnd();
-            tideTurnEnd();
-        }
+        tideHeads(e, beat, frame, false);
+        tideHeads(e, beat, frame, true);
         for (int i = end - 1; i >= start; i--) {
             Note n = notes[i];
             if (entry.drawFrom(i) > beat || !n.type().inLane()) continue;
@@ -991,6 +987,21 @@ final class NoteRenderer {
             tideTurnEnd();
         }
         batch.setColor(Color.WHITE);
+    }
+
+    /**
+     * The TIDE heads, or with {@code mines} the TIDE MINE ones: drawn after them, a TIDE MINE shows in front of a TIDE
+     * STREAM that began before it (Kelvin 2026-12-26).
+     */
+    private void tideHeads(GameEngine e, float beat, int frame, boolean mines) {
+        for (int i = end - 1; i >= start; i--) {
+            Note n = notes[i];
+            if (n.type().inLane() || n.isTideMine() != mines || entry.drawFrom(i) > beat) continue;
+            boolean g = glitchBegin(e, i, n, beat);
+            drawTide(e, i, n, beat, frame);
+            if (g) glitchEnd();
+            tideTurnEnd();
+        }
     }
 
     /**
@@ -2625,10 +2636,33 @@ final class NoteRenderer {
      * @return false (out unchanged) for an upright TIDE
      */
     boolean tideFrame(GameEngine e, Note n, float beat, float[] out) {
+        if (!NoteShapes.turned(n.angleAt(entry.look(n, beat)))) return false;
+        tideBarFrame(e, n, beat, out);
+        return true;
+    }
+
+    /**
+     * {@link #tideFrame} for the effects of a TIDE STREAM or TIDE STREAM MINE while it runs and as it ends (Kelvin
+     * 2026-12-26: 「结束的时候的那个特效永远在母线上」): where its bar lies when that is not the whole of its line, i.e. it is
+     * turned, has a length of its own or was moved off the line.
+     *
+     * @return false (out unchanged) for one that lies across its line: its effects go along the line
+     */
+    boolean ownFrame(GameEngine e, Note n, float beat, float[] out) {
+        float lb = entry.look(n, beat);
+        if (!NoteShapes.turned(n.angleAt(lb)) && !n.spanned()) {
+            float p = entry.position(n, beat);
+            if (parked(n, p) || Math.abs(p) <= 1f) return false;
+        }
+        tideBarFrame(e, n, beat, out);
+        return true;
+    }
+
+    /** Fills {@code out} as {@link #tideFrame} says, for a TIDE at any angle. */
+    private void tideBarFrame(GameEngine e, Note n, float beat, float[] out) {
         LaneLayout lay = e.layout();
         float lb = entry.look(n, beat);
         float deg = n.angleAt(lb);
-        if (!NoteShapes.turned(deg)) return false;
         float x0 = tideLeft(lay, n, lb);
         float x1 = tideRight(lay, n, lb);
         boolean up = n.isUpper();
@@ -2647,7 +2681,6 @@ final class NoteRenderer {
         // a TIDE without a length is drawn as if endless: wash across the window as it crosses it
         out[3] = span ? 0.5f * (x1 - x0)
             : 0.5f * (lay.windowRight() - lay.windowLeft()) / Math.max(Math.abs(c), NoteShapes.TIDE_TURN_MIN_COS);
-        return true;
     }
 
     /**
@@ -2686,9 +2719,16 @@ final class NoteRenderer {
         LaneLayout lay = e.layout();
         if (block && !n.fake()) {
             // as a LANE MINE's lane: the closed line glows across the window while it blocks (a fake one blocks
-            // nothing)
+            // nothing); one that is turned or has a length of its own glows along itself (2026-12-26)
             float b = NoteShapes.blockLook(e.judgeMs(), n.judgementMs(), n.endMs(), GameEngine.LANE_MINE_LEAD_MS);
-            if (b > 0f) {
+            if (b > 0f && ownFrame(e, n, beat, tideFr)) {
+                // its axis through the field's stretch, as tideTurn
+                float ux = MathUtils.cosDeg(tideFr[2]);
+                float uy = MathUtils.sinDeg(tideFr[2]) * Field.ky() / Field.kx();
+                addGlow(G_V, tideFr[0], tideFr[1], 2f * tideFr[3] * (float) Math.sqrt(ux * ux + uy * uy),
+                    NoteShapes.LANE_MINE_LINE_GLOW_H, MathUtils.atan2(uy, ux) * MathUtils.radiansToDegrees, Theme.MINE,
+                    NoteShapes.LANE_MINE_LINE_GLOW_A * b);
+            } else if (b > 0f) {
                 addGlow(G_V, (lay.windowLeft() + lay.windowRight()) * 0.5f, e.landY(n),
                     lay.windowRight() - lay.windowLeft(), NoteShapes.LANE_MINE_LINE_GLOW_H, 0f, Theme.MINE,
                     NoteShapes.LANE_MINE_LINE_GLOW_A * b);
@@ -2759,6 +2799,42 @@ final class NoteRenderer {
         mineTint = mine;
         tideDrop = !mine; // a TIDE STREAM's head in the drop's colours too (Kelvin 2026-12-11)
         float count = stacked(e, i, beat);
+        // cut where the pearls keep their places on a shorter piece
+        boolean cut = !mine && !tideTurned && (up ? lay.tiled() && skyBeads == 0 : lay.tiled() || !pearls);
+        paintHead(e, cut ? start : end, x0, x1, y, up, grey, jx, alpha, beat, lost, pearls, halo, count);
+        tideStack = 1f;
+        tideDrop = false;
+        mineTint = false;
+        wavePhase = 0f;
+        waveShift = 0f;
+        skyBeads = 0;
+    }
+
+    /**
+     * Paints the head {@link #drawTide} has set up over {@code [x0, x1]}, left out under every TIDE STREAM MINE from
+     * note {@code from} on that lies on it: the later mine is in front, and the head's glow, added last, would bleach
+     * it (Kelvin 2026-12-26).
+     */
+    private void paintHead(GameEngine e, int from, float x0, float x1, float y, boolean up, float grey, float jx,
+                           float alpha, float beat, boolean lost, boolean pearls, boolean halo, float count) {
+        if (x1 <= x0) return;
+        LaneLayout lay = e.layout();
+        for (int j = from; j < end; j++) {
+            Note m = notes[j];
+            if (!m.isBlockMine() || !m.isTideMine() || m.isUpper() != up || entry.drawFrom(j) > beat) continue;
+            float lb = entry.look(j, beat);
+            float pos = drawPos(j, m, beat);
+            if (Float.isNaN(pos) || NoteShapes.turned(m.angleAt(lb))) continue;
+            float lineY = e.landY(m);
+            if (Math.abs((up ? lineY - pos : lineY + pos) - y) > HEAD_CUT * noteSize) continue;
+            if (m.shownOpacityAt(lb) * NoteShapes.endFade(e.judgeMs(), m.endMs()) < 0.99f) continue;
+            float m0 = tideLeft(lay, m, lb);
+            float m1 = tideRight(lay, m, lb);
+            if (m1 <= x0 || m0 >= x1) continue;
+            paintHead(e, j + 1, x0, Math.min(m0, x1), y, up, grey, jx, alpha, beat, lost, pearls, halo, count);
+            paintHead(e, j + 1, Math.max(m1, x0), x1, y, up, grey, jx, alpha, beat, lost, pearls, halo, count);
+            return;
+        }
         float sec = NoteShapes.songSeconds(e);
         if (tideDrop && !up) {
             // a ground drop: one head for the stack, a multi-press one drop more, glowing at any effect quality
@@ -2773,13 +2849,10 @@ final class NoteRenderer {
                 paintTideT4(x0, x1, y, up, grey, jx, alpha * Math.min(count - 1f, 1f), lay, sec, shine, pearls, halo);
             }
         }
-        tideStack = 1f;
-        tideDrop = false;
-        mineTint = false;
-        wavePhase = 0f;
-        waveShift = 0f;
-        skyBeads = 0;
     }
+
+    /** How near (at size 1) a TIDE STREAM MINE's head lies to another TIDE's to cover it ({@link #paintHead}). */
+    private static final float HEAD_CUT = 12f;
 
     /** Pearls of the sky TIDE being drawn when it has its own length ({@link #skyBeadCount}), else 0. */
     private int skyBeads;
@@ -2869,7 +2942,8 @@ final class NoteRenderer {
     /**
      * Normal block B, before the trails and the notes: the band layer, beneath lane notes, mines
      * and afterimages (DESIGN §19.1 layering): the TIDE STREAM bands, the LANE MINE veils and
-     * columns, then every band's tail cap (on top, also inside an overlap). No allocation.
+     * columns, the bands' tail caps (on top, also inside an overlap), then the TIDE STREAM MINEs over them all (Kelvin
+     * 2026-12-26: 「后出现的潮汐水雷要画在先出现的潮汐前面」). No allocation.
      */
     void drawBands(GameEngine e, float now) {
         float beat = e.visualBeat();
@@ -2878,14 +2952,7 @@ final class NoteRenderer {
         glitchQuads = 0;
         glitchedNotes = 0;
         collectSkyBands(e, beat);
-        for (int i = end - 1; i >= start; i--) {
-            Note n = notes[i];
-            if (!n.hasTideBand() || entry.drawFrom(i) > beat) continue;
-            boolean g = glitchBegin(e, i, n, beat);
-            drawBand(e, i, n, beat, now, false);
-            if (g) glitchEnd();
-            tideTurnEnd();
-        }
+        tideBands(e, beat, now, false, false);
         int frame = (int) (now * 60f);
         for (int i = end - 1; i >= start; i--) {
             Note n = notes[i];
@@ -2894,23 +2961,33 @@ final class NoteRenderer {
             laneMineBody(e, i, n, beat, frame, false);
             if (g) glitchEnd();
         }
-        for (int i = end - 1; i >= start; i--) {
-            Note n = notes[i];
-            if (!n.hasTideBand() || entry.drawFrom(i) > beat) continue;
-            boolean g = glitchBegin(e, i, n, beat);
-            drawBand(e, i, n, beat, now, true);
-            if (g) glitchEnd();
-            tideTurnEnd();
-        }
+        tideBands(e, beat, now, false, true);
+        tideBands(e, beat, now, true, false);
+        tideBands(e, beat, now, true, true);
         batch.setColor(Color.WHITE);
     }
 
-    /** Collects the world rows of this frame's sky TIDE STREAM bands, for the ground bands' knock-out. */
+    /** The TIDE STREAMs' bands, or their tail caps ({@code cap}); the TIDE STREAM MINEs' with {@code mines}. */
+    private void tideBands(GameEngine e, float beat, float now, boolean mines, boolean cap) {
+        for (int i = end - 1; i >= start; i--) {
+            Note n = notes[i];
+            if (!n.hasTideBand() || n.isTideMine() != mines || entry.drawFrom(i) > beat) continue;
+            boolean g = glitchBegin(e, i, n, beat);
+            drawBand(e, i, n, beat, now, cap);
+            if (g) glitchEnd();
+            tideTurnEnd();
+        }
+    }
+
+    /**
+     * Collects the world rows of this frame's sky TIDE STREAM bands, for the ground bands' knock-out (a sky TIDE STREAM
+     * MINE cuts nothing out: it is drawn over them).
+     */
     private void collectSkyBands(GameEngine e, float beat) {
         skyBands = 0;
         for (int i = start; i < end && skyBands < MAX_SKY; i++) {
             Note n = notes[i];
-            if (!n.hasTideBand() || !n.isUpper() || entry.drawFrom(i) > beat) continue;
+            if (!n.hasTideBand() || !n.isUpper() || n.isTideMine() || entry.drawFrom(i) > beat) continue;
             if (n.fake() && beat >= n.endBeat()) continue; // as drawBand
             byte st = e.noteState(i);
             if (st == GameEngine.STATE_HIT || st == GameEngine.STATE_COMPLETED) continue;
@@ -2973,7 +3050,7 @@ final class NoteRenderer {
             return;
         }
         holes = 0;
-        if (!up && !turned) {
+        if (!up && !turned && !mineTint) { // a TIDE STREAM MINE is in front of the sky bands: no knock-out
             for (int k = 0; k < skyBands && holes < NoteShapes.MAX_HOLES; k++) {
                 if (!NoteShapes.overlapRows(y, 1f, tail, skyBandLo[k], skyBandHi[k], ov)) continue;
                 holeLo[holes] = ov[0];

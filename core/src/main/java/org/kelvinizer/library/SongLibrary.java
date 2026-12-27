@@ -491,8 +491,20 @@ public final class SongLibrary implements Disposable {
     public Chart loadChart(SongMeta song, Difficulty d) throws IOException {
         FileHandle f = song.chartFile(d);
         if (f == null) throw new IOException(song.id() + " has no " + d + " chart");
-        // the song's values from its own folder, also for a chart filled in from an imported copy (§8.96, §8.98)
-        return ChartMapper.read(f, song.music(), song.jacket(), SongInfo.in(song.folder()));
+        SongInfo info = SongInfo.in(song.folder());
+        SongInfo own = SongInfo.own(f);
+        if (own == null && !f.parent().equals(song.folder())) own = SongInfo.in(f.parent());
+        if (own != null) {
+            // a chart synced alone (§8.113) or filled in from an imported copy (§8.109) runs on the tempo it was
+            // written on, under the song's names; a copy without song.json takes the game's values (§8.96)
+            own.title = info != null && info.title != null ? info.title : song.title();
+            if (info != null) {
+                own.artist = info.artist;
+                own.illustrator = info.illustrator;
+            }
+            info = own;
+        }
+        return ChartMapper.read(f, song.music(), song.jacket(), info);
     }
 
     /** Parses the tutorial chart (its SURFACE chart). */

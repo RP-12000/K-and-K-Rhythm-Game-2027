@@ -27,6 +27,7 @@ import org.kelvinizer.transition.TransitionLayer;
 import org.kelvinizer.ui.Anim;
 import org.kelvinizer.ui.Backdrop;
 import org.kelvinizer.ui.Button;
+import org.kelvinizer.ui.ClickSound;
 import org.kelvinizer.ui.Fonts;
 import org.kelvinizer.ui.GlitchState;
 import org.kelvinizer.ui.GlitchText;
@@ -96,7 +97,7 @@ public class ResultScreen extends KkScreen<Main> {
     private final GlitchState titleState, stampState, alertState, g3State;
     private final Spring sheet = new Spring(Spring.Preset.SHEET, 0f);
     private final Spring popover = new Spring(Spring.Preset.SNAPPY, 0f);
-    private final Color accent = new Color(), stampColor = new Color(), tmp = new Color(), tmp2 = new Color();
+    private final Color accent = new Color(), stampColor = new Color(), tmp2 = new Color();
     private final float[] kickT = new float[MAX_KICKS], kickAmp = new float[MAX_KICKS], kickDur = new float[MAX_KICKS];
     private int kickNext;
 
@@ -381,7 +382,7 @@ public class ResultScreen extends KkScreen<Main> {
         cont.setLabelCap((model.zh ? ZH_BUTTON_CAP : Button.LABEL_CAP) * lk);
         depthPopW = rowsWidth(model.depthRows, model.depthRowValues);
         prewarm();
-        if (choreo.started() && t() >= Choreo.IMPACT_T && !model.tutorial) {
+        if (choreo.started() && t() >= Choreo.IMPACT_T && choreo.hasStamp()) {
             game.backdrop().setFocus(layout.stampX, layout.stampY);
         }
         if (isShown()) anchorToasts();
@@ -459,7 +460,7 @@ public class ResultScreen extends KkScreen<Main> {
         f.prewarm(Fonts.Role.NUMBER, sc, Fonts.GlyphSet.DIGITS);
         f.prewarm(Fonts.Role.DISPLAY, sc, Fonts.GlyphSet.DIGITS);
         f.prewarm(Fonts.Role.DISPLAY_SOFT, sc, Fonts.GlyphSet.DIGITS);
-        if (model.grade != null && !model.tutorial) {
+        if (model.grade != null) {
             float lc = stamp.letterCap();
             f.prewarm(Fonts.Role.DISPLAY, lc, Fonts.GlyphSet.GRADE);
             f.prewarm(Fonts.Role.NUMBER, lc, Fonts.GlyphSet.GRADE);
@@ -630,7 +631,7 @@ public class ResultScreen extends KkScreen<Main> {
         }
         // idle G2 on the stamp every 2.6–3.9 s (§6.3 idle); scheduled here because the resting
         // letter is drawn from the page-grouped glyph path, not by GlitchText
-        if (idleArmed && !model.autoplay && !model.tutorial && model.grade != null && nextStampBurst >= 0f
+        if (idleArmed && !model.autoplay && model.grade != null && nextStampBurst >= 0f
             && t >= nextStampBurst && !reduceMotion) {
             stampState.trigger("F".equals(model.grade) ? GlitchText.Level.G2_RED : GlitchText.Level.G2, t);
             nextStampBurst = t + STAMP_IDLE_INTERVAL * (0.8f + 0.4f * hash01(t));
@@ -1062,6 +1063,7 @@ public class ResultScreen extends KkScreen<Main> {
         popOpen = false;
         popover.setTarget(0f);
         Haptics.light();
+        ClickSound.play();
     }
 
     private void closeSheet() {
@@ -1099,7 +1101,7 @@ public class ResultScreen extends KkScreen<Main> {
     }
 
     private void restamp() {
-        if (model.tutorial || model.grade == null) return;
+        if (model.grade == null) return;
         float t = choreo.t();
         restampT = t;
         kick(t + GradeStamp.RESTAMP_D, 4f, 0.14f);
@@ -1204,7 +1206,7 @@ public class ResultScreen extends KkScreen<Main> {
     private void idleTap(float x, float y) {
         float dx = x - layout.stampX, dy = y - layout.stampY;
         float capGrow = Math.max(0f, (Ui.touchTarget() - layout.capsuleH) * 0.5f);
-        if (model.grade != null && !model.tutorial
+        if (model.grade != null
             && dx * dx + dy * dy <= (layout.stampR + 12f) * (layout.stampR + 12f)) {
             restamp();
         } else if (hitScore(x, y)) {
@@ -1213,6 +1215,7 @@ public class ResultScreen extends KkScreen<Main> {
         } else if (hud.hitAvatar(x, y)) {
             hud.toggleName();
             Haptics.light();
+            ClickSound.play();
         } else if (!model.depthRows.isEmpty() && hud.hitFrame(x, y, 8f)) {
             openPopover(POP_DEPTH);
         } else if (!model.shellRows.isEmpty() && hud.hitCapsule(x, y, capGrow)) {
@@ -1234,6 +1237,7 @@ public class ResultScreen extends KkScreen<Main> {
         popover.snap(0f);
         popover.setTarget(1f);
         Haptics.light();
+        ClickSound.play();
     }
 
     @Override

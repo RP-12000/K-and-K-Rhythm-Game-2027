@@ -15,6 +15,8 @@ import org.kelvinizer.ui.Anim;
 import org.kelvinizer.ui.Draw;
 import org.kelvinizer.ui.Theme;
 
+import java.util.Arrays;
+
 /**
  * 浪花命中效果：一整条柔和光带从判定线浮起、散开，被抬起的水退回淡出，并短暂变暗；潮汐按住时，细光带按
  * 固定节奏不断浮起。The TIDE hit effect, v3 (DESIGN §19.2, §20.3, §21.1, §21.6): a soft
@@ -50,7 +52,9 @@ import org.kelvinizer.ui.Theme;
  *       being the stream's head judgement time from the engine, so finger or key swaps never
  *       pause, restart or shift the bands (DESIGN §20.3). {@link #complete}: one rise/recede at
  *       30 % without veil; {@link #drain} (a break): the level drains to the line over 150 ms
- *       under a veil of α .12. Either way emission stops and the bands in flight finish.</li>
+ *       under a veil of α .12. Either way emission stops and the bands in flight finish. A stream that is
+ *       turned, has a length of its own or lies off its line ({@link NoteRenderer#ownFrame}) has all of these
+ *       along itself instead of on the line (Kelvin 2026-12-26).</li>
  *   <li>{@code reduceFlashing}: α × .5, no veil, reach at most 30 %. Particle quality Off keeps
  *       the rise and recede, without the dissolve widening, the line swell or the stream bands.</li>
  * </ul>
@@ -162,6 +166,8 @@ final class TideWash {
     private final Batch batch;
     private final Texture tex;
     private final FieldRenderer field;
+    /** Tells where a TIDE STREAM lies ({@link #follow}); null = every stream lies on its line. */
+    private NoteRenderer notes;
     private final float wu;
     private final float wv;
     private final float gu;
@@ -196,7 +202,7 @@ final class TideWash {
     private final float[] slReach = new float[MAX_SLANTS];
     private final boolean[] slEcho = new boolean[MAX_SLANTS];
     private final int[] slLine = new int[MAX_SLANTS];
-    /** While a slanted hit is drawn, {@link #quad} turns its local (along, away) frame onto the TIDE. */
+    /** While a slanted hit or stream is drawn, {@link #quad} turns its local (along, away) frame onto the TIDE. */
     private boolean turn;
     private float turnX, turnY, turnC, turnS, turnR = 1f;
     // tide level and drain per line
@@ -217,6 +223,10 @@ final class TideWash {
     private final double[] emFrom = new double[MAX_EMITTERS];
     /** ... and at or before this one (+∞ while the segment emits). */
     private final double[] emEnd = new double[MAX_EMITTERS];
+    /** True while the segment's stream does not lie across its line; its {@link NoteRenderer#ownFrame} then. */
+    private final boolean[] emOwn = new boolean[MAX_EMITTERS];
+    private final float[][] emFrame = new float[MAX_EMITTERS][4];
+    private final float[] frame = new float[4];
     // rate change scratch (no allocation)
     private final int[] reNote = new int[MAX_EMITTERS];
     private final int[] reLine = new int[MAX_EMITTERS];
@@ -251,6 +261,11 @@ final class TideWash {
         gv0 = glowV.getV();
         gv1 = glowV.getV2();
         clear();
+    }
+
+    /** Sets the renderer that knows where each TIDE STREAM is drawn, so its effects lie along it. */
+    void follow(NoteRenderer notes) {
+        this.notes = notes;
     }
 
     /** Clears every running effect, level, drain and stream band. */
@@ -334,16 +349,19 @@ final class TideWash {
      * @param half half the TIDE's length (world) along itself
      */
     void slant(Line line, boolean resonance, float now, float x, float y, float deg, float half) {
+        slant(line, resonance ? REACH_RESONANCE : REACH_ECHO, !resonance, now, x, y, deg, half);
+    }
+
+    private void slant(Line line, float reach, boolean echo, float now, float x, float y, float deg, float half) {
         if (line == null || !(half > 4f)) return;
         triggers++;
-        float reach = resonance ? REACH_RESONANCE : REACH_ECHO;
         int slot = 0;
         for (int k = 0; k < MAX_SLANTS; k++) {
             if (slT[k] == now && slLine[k] == line.ordinal() && Math.abs(slX[k] - x) < 1f && Math.abs(slY[k] - y) < 1f
                 && slDeg[k] == deg) { // the same TIDE twice in one frame: one wash, the larger reach
                 if (reach > slReach[k]) {
                     slReach[k] = reach;
-                    slEcho[k] = !resonance;
+                    slEcho[k] = echo;
                 }
                 return;
             }
@@ -355,13 +373,26 @@ final class TideWash {
         slDeg[slot] = deg;
         slHalf[slot] = half;
         slReach[slot] = reach;
-        slEcho[slot] = !resonance;
+        slEcho[slot] = echo;
         slLine[slot] = line.ordinal();
     }
 
-    /** A TIDE STREAM of {@code line} completed: one rise/recede at 30 % in its head's colour, no veil. */
-    void complete(Line line, boolean resonance, float now) {
+    /**
+     * TIDE STREAM n (null = unknown) of {@code line} completed: one rise/recede at 30 % in its head's colour, no veil,
+     * along the stream as it lies at its end (Kelvin 2026-12-26: it always rose from the line, whatever its angle).
+     */
+    void complete(Line line, boolean resonance, float now, GameEngine e, Note n) {
+        if (n != null && ownFrame(e, n, frame)) {
+            slant(line, REACH_COMPLETE, !resonance, now, frame[0], frame[1], frame[2], frame[3]);
+            return;
+        }
         start(line, REACH_COMPLETE, false, !resonance, now, Float.NaN, Float.NaN);
+    }
+
+    /** @return true when stream n does not lie across its line now (at its end once it is over): {@code out} says where */
+    private boolean ownFrame(GameEngine e, Note n, float[] out) {
+        if (notes == null) return false;
+        return notes.ownFrame(e, n, Math.min(Math.max(e.visualBeat(), n.judgement()), n.endBeat()), out);
     }
 
     /**
@@ -422,7 +453,7 @@ final class TideWash {
 
     /**
      * Per frame, after the events of the frame: eases each line's tide level toward "a TIDE
-     * STREAM of this line runs" and keeps one band emitter per running TIDE STREAM.
+     * STREAM lying across this line runs" and keeps one band emitter per running TIDE STREAM.
      *
      * @param dt  run delta (0 while paused)
      * @param now run seconds
@@ -431,7 +462,7 @@ final class TideWash {
         this.now = now;
         songMs = e.judgeMs();
         for (int l = 0; l < Line.COUNT; l++) {
-            if (e.tideRunning(Line.of(l))) {
+            if (lineStream(e, Line.of(l))) {
                 level[l] = Math.min(1f, level[l] + dt / LEVEL_RISE_SEC);
                 drainT[l] = -100f;
             } else if (level[l] > 0f) {
@@ -439,6 +470,16 @@ final class TideWash {
             }
         }
         updateEmitters(e);
+    }
+
+    /** @return true while a TIDE STREAM that lies across {@code line} runs */
+    private boolean lineStream(GameEngine e, Line line) {
+        if (notes == null || e.chart() == null) return e.tideRunning(line);
+        for (int k = 0; k < e.activeHoldCount(); k++) {
+            Note n = e.chart().note(e.activeHold(k));
+            if (n.isTideStream() && n.line() == line && !ownFrame(e, n, frame)) return true;
+        }
+        return false;
     }
 
     private void updateEmitters(GameEngine e) {
@@ -467,6 +508,7 @@ final class TideWash {
                 emEnd[s] = Float.isNaN(end) ? songMs : Math.min(songMs, end);
             }
             if (emEnd[s] != Double.POSITIVE_INFINITY && songMs - emEnd[s] >= STREAM_LIFE_MS) emActive[s] = false;
+            emOwn[s] = emActive[s] && chart != null && ownFrame(e, chart.note(emNote[s]), emFrame[s]);
         }
     }
 
@@ -551,7 +593,10 @@ final class TideWash {
             else if (level[l] > 0f) n += LEVEL_QUADS;
         }
         for (int s = 0; s < MAX_EMITTERS; s++) {
-            if (emActive[s] && !duplicate(s)) n += BAND_QUADS * (int) Math.max(0L, bandLast(s) - bandFirst(s) + 1);
+            if (emActive[s] && !duplicate(s)) {
+                n += BAND_QUADS * (int) Math.max(0L, bandLast(s) - bandFirst(s) + 1);
+                if (emOwn[s]) n += LEVEL_QUADS;
+            }
         }
         for (int k = 0; k < MAX_SLANTS; k++) {
             if (slantActive(k)) n += WATER_QUADS + BAND_QUADS;
@@ -560,7 +605,24 @@ final class TideWash {
     }
 
     private float levelAlpha(int l, float t) {
-        return (LEVEL_A + LEVEL_BREATH * MathUtils.sin(MathUtils.PI2 * LEVEL_HZ * t)) * level[l];
+        return levelAlpha(level[l], t);
+    }
+
+    private static float levelAlpha(float level, float t) {
+        return (LEVEL_A + LEVEL_BREATH * MathUtils.sin(MathUtils.PI2 * LEVEL_HZ * t)) * level;
+    }
+
+    /**
+     * @return the tide level (0..1) of segment {@code s}'s stream when it has its own frame: up from its head, down
+     *         from its end, as a line's; 0 for a segment that a later one of the same stream took over from
+     */
+    private float ownLevel(int s) {
+        for (int o = 0; o < MAX_EMITTERS; o++) {
+            if (o != s && emActive[o] && emNote[o] == emNote[s] && emEnd[o] > emEnd[s]) return 0f;
+        }
+        double end = Math.min(songMs, emEnd[s]);
+        double up = Math.min(1.0, (end - emOrigin[s]) / (1000.0 * LEVEL_RISE_SEC));
+        return (float) Math.max(0.0, up - (songMs - end) / (1000.0 * LEVEL_FALL_SEC));
     }
 
     /** Index of the oldest band of segment {@code s} still in flight (greater than {@link #bandLast} when none). */
@@ -580,11 +642,16 @@ final class TideWash {
     private boolean duplicate(int s) {
         for (int o = 0; o < s; o++) {
             if (emActive[o] && emLine[o] == emLine[s] && emOrigin[o] == emOrigin[s] && emPeriod[o] == emPeriod[s]
-                && emFrom[o] == emFrom[s] && emEnd[o] == emEnd[s] && emEcho[o] == emEcho[s]) {
+                && emFrom[o] == emFrom[s] && emEnd[o] == emEnd[s] && emEcho[o] == emEcho[s] && sameFrame(o, s)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** @return true when the streams of segments o and s lie in the same place */
+    private boolean sameFrame(int o, int s) {
+        return emOwn[o] == emOwn[s] && (!emOwn[o] || Arrays.equals(emFrame[o], emFrame[s]));
     }
 
     /** RESONANCE: {@code tide} (lower line) or {@code skyTide} (upper line); ECHO: {@code echo}. */
@@ -647,7 +714,7 @@ final class TideWash {
             levelWater(ly, dir, lh, la, tide);
             // light bands of the running (and just ended) TIDE STREAMs, over the level
             for (int s = 0; s < MAX_EMITTERS; s++) {
-                if (emActive[s] && emLine[s] == l && !duplicate(s)) streamBands(s, ly, dir, gap, am, lh, la);
+                if (emActive[s] && !emOwn[s] && emLine[s] == l && !duplicate(s)) streamBands(s, ly, dir, gap, am, lh, la);
             }
             // the hit: lifted water, then the band, under the TIDE's own length when it has one
             if (!effActive(l)) continue;
@@ -685,6 +752,7 @@ final class TideWash {
             }
             columns(x0, x1);
         }
+        drawOwnStreams(e, am);
         drawSlants(e, am, widen);
         columns(x0, x1);
         if (reduce) return;
@@ -700,6 +768,35 @@ final class TideWash {
             }
             columns(x0, x1);
         }
+    }
+
+    /** The level and light bands of the TIDE STREAMs that do not lie across their line, each along itself. */
+    private void drawOwnStreams(GameEngine e, float am) {
+        for (int s = 0; s < MAX_EMITTERS; s++) {
+            if (!emActive[s] || !emOwn[s] || duplicate(s)) continue;
+            float[] f = emFrame[s];
+            if (!columns(-f[3], f[3])) continue;
+            Line line = Line.of(emLine[s]);
+            float gap = gap(e, line);
+            float dir = line == Line.UPPER ? -1f : 1f;
+            float lv = ownLevel(s);
+            float lh = lv * LEVEL_REACH * gap;
+            float la = levelAlpha(lv, now) * am;
+            turnTo(f[0], f[1], f[2]);
+            levelWater(0f, dir, lh, la, drawColour(line, false));
+            streamBands(s, 0f, dir, gap, am, lh, la);
+            turn = false;
+        }
+    }
+
+    /** Turns what {@link #quad} draws from here on: (0, 0) lies at (x, y), its x axis at {@code deg}. */
+    private void turnTo(float x, float y, float deg) {
+        turn = true;
+        turnX = x;
+        turnY = y;
+        turnC = MathUtils.cosDeg(deg);
+        turnS = MathUtils.sinDeg(deg);
+        turnR = Field.ky() / Field.kx(); // through the field's stretch, as NoteRenderer.tideTurn
     }
 
     /**
@@ -735,12 +832,7 @@ final class TideWash {
                 if (widen) sigma *= 1f + (DISSOLVE_WIDEN - 1f) * p;
                 a *= 1f - p;
             }
-            turn = true;
-            turnX = slX[k];
-            turnY = slY[k];
-            turnC = MathUtils.cosDeg(slDeg[k]);
-            turnS = MathUtils.sinDeg(slDeg[k]);
-            turnR = Field.ky() / Field.kx(); // through the field's stretch, as NoteRenderer.tideTurn
+            turnTo(slX[k], slY[k], slDeg[k]);
             hitWater(0f, dir, top, wa * am * ek, c);
             if (t < DISSOLVE_TO_SEC) band(dir * centre, sigma, over(a * am * ek, waterAt(centre, top, wa * am * ek)), c);
             turn = false;

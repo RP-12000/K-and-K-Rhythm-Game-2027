@@ -18,6 +18,7 @@ import org.kelvinizer.screens.FirstRunScreen;
 import org.kelvinizer.transition.TransitionLayer;
 import org.kelvinizer.ui.Anim;
 import org.kelvinizer.ui.Backdrop;
+import org.kelvinizer.ui.ClickSound;
 import org.kelvinizer.ui.Fonts;
 import org.kelvinizer.ui.GlitchText;
 import org.kelvinizer.ui.Haptics;
@@ -1228,6 +1229,7 @@ public class MapScreen extends KkScreen<Main>
         if (longWater) return;
         MapNode n = pressedNode != null ? pressedNode : renderer.nodeAt(hx, hy);
         if (n != null) {
+            ClickSound.play(); // a song, story or way on the map is a button too
             tapSpot(n);
             return;
         }

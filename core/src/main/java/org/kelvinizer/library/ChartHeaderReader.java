@@ -4,6 +4,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import org.kelvinizer.elements.ChartFormatV5;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -98,10 +99,10 @@ public final class ChartHeaderReader {
                     case "chartConstant":
                     case "constant": h.chartConstant = text(p, v); break;
                     case "format":
-                        // 3D "2.x" reads as v5, the chart file version "3.x" (2026-12-11) as v6
+                        // 3D "2.x" reads as v5, "3.x" and "4.x" as ChartFormatV5 numbers them
                         h.format = v != null && v.isNumeric() ? p.getIntValue()
                                 : v == JsonToken.VALUE_STRING && p.getText().trim().startsWith("2") ? 5
-                                : v == JsonToken.VALUE_STRING && p.getText().trim().startsWith("3") ? 6 : 0;
+                                : v == JsonToken.VALUE_STRING ? ChartFormatV5.structure(p.getText()) : 0;
                         break;
                     case "level": h.level = text(p, v); break;
                     case "bpm":

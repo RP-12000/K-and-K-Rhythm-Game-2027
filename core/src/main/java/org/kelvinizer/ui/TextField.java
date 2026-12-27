@@ -368,6 +368,11 @@ public class TextField extends Pressable {
 
     // ------------------------------------------------------------------ input
     @Override
+    protected boolean clicks() {
+        return false; // focusing a field is not a button press
+    }
+
+    @Override
     protected void onFire() {
         beginEdit();
     }

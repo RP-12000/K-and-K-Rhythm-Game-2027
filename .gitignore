@@ -186,6 +186,13 @@ Thumbs.db
 /assets/background.ogg
 /assets/background.wav
 
+## Sounds cut from sound-site downloads and from a song: not in the repository either; without them the game plays hit.wav
+## for every note and no button sound
+/assets/Sounds/button.wav
+/assets/Sounds/hit_tap.wav
+/assets/Sounds/hit_drag.wav
+/assets/Sounds/hit_tide.wav
+
 /.docx_edit/
 /.docx_media/
 /backups/

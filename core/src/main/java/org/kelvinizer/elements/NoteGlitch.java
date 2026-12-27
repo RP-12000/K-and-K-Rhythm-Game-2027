@@ -79,7 +79,7 @@ public final class NoteGlitch {
      *   <li>{@code from} / {@code to}: NaN or ±∞ → unbounded; {@code from > to} → swapped;</li>
      *   <li>{@code intensity}: NaN → {@link #DEFAULT_INTENSITY}; {@code intensityEnd}: NaN → the
      *       intensity; both clamped to 0..1;</li>
-     *   <li>{@code exponent}: NaN → 1, clamped to {@link #MIN_EXPONENT}..{@link #MAX_EXPONENT};</li>
+     *   <li>{@code exponent}: NaN → 1, clamped to {@link #MIN_EXPONENT}..{@link #MAX_EXPONENT} ({@link #ease});</li>
      *   <li>{@code rate}: NaN or negative → {@link #DEFAULT_RATE}, at most {@link #MAX_RATE};</li>
      *   <li>{@code split}, {@code slice}, {@code flicker}: NaN → their defaults, clamped to
      *       0..{@link #MAX_WEIGHT}.</li>
@@ -96,10 +96,15 @@ public final class NoteGlitch {
         }
         float i0 = Float.isNaN(intensity) ? DEFAULT_INTENSITY : clamp(intensity, 0f, 1f);
         float i1 = Float.isNaN(intensityEnd) ? i0 : clamp(intensityEnd, 0f, 1f);
-        float ex = Float.isNaN(exponent) ? 1f : clamp(exponent, MIN_EXPONENT, MAX_EXPONENT);
+        float ex = ease(exponent);
         float r = Float.isNaN(rate) || rate < 0f ? DEFAULT_RATE : Math.min(rate, MAX_RATE);
         return new NoteGlitch(lo, hi, i0, i1, ex, r, weight(split, DEFAULT_SPLIT), weight(slice, DEFAULT_SLICE),
             weight(flicker, DEFAULT_FLICKER));
+    }
+
+    /** @return an easing exponent a ramp takes: NaN → 1, clamped, a reversed (negative) one to −{@link #MAX_EXPONENT}..−1 */
+    public static float ease(float exponent) {
+        return Float.isNaN(exponent) ? 1f : Events.clampEase(exponent, MIN_EXPONENT, MAX_EXPONENT);
     }
 
     private static float weight(float w, float def) {
@@ -140,7 +145,7 @@ public final class NoteGlitch {
 
     /**
      * @return the intensity at {@code beat}: 0 outside the segment; inside,
-     *         {@code intensity + (intensityEnd − intensity)·p^exponent} with
+     *         {@code intensity + (intensityEnd − intensity) · eased(p, exponent)} ({@link Events#eased}) with
      *         {@code p = (beat − from)/(to − from)} (a segment with an open end, or of zero
      *         length, keeps {@code intensity} / takes {@code intensityEnd})
      */
@@ -150,7 +155,7 @@ public final class NoteGlitch {
         float span = to - from;
         if (!(span > 0f)) return intensityEnd;
         float p = clamp((beat - from) / span, 0f, 1f);
-        return intensity + (intensityEnd - intensity) * (float) Math.pow(p, exponent);
+        return intensity + (intensityEnd - intensity) * (float) Events.eased(p, exponent);
     }
 
     /**

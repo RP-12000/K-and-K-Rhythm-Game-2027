@@ -119,7 +119,7 @@ final class CardRecord {
         firstDive = !played;
         if (played) {
             float max = song != null ? Depth.maxChartDepth(song.constant(d)) : 0f;
-            // depths read negative (below the surface), without grouping (Anna 2026-12-21): -4000 / -5760 m
+            // depths read negative (below the surface), without grouping (Kelvin 2026-12-21): -4000 / -5760 m
             depthText.append(-Depth.meters(Math.max(0f, r.bestDepth))).append(" / ");
             depthText.append(-Depth.meters(max)).append(" m");
         } else {

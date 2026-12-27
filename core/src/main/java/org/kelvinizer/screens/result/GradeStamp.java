@@ -7,19 +7,18 @@ import org.kelvinizer.ui.Anim;
 import org.kelvinizer.ui.Fonts;
 import org.kelvinizer.ui.GlitchState;
 import org.kelvinizer.ui.GlitchText;
-import org.kelvinizer.ui.Icons;
 import org.kelvinizer.ui.Theme;
 import org.kelvinizer.ui.Ui;
 
 /**
  * 结算画面的评级印章：评级字母旋转着砸下，
  * 冲击时按评级荡开光环、印章一列闪白、RGB 分离后回弹，R、SS+ 和 R+ 还有扫过的光泽。
- * 自动播放时是灰色的墨印，新手教程则显示打勾的 COMPLETE 印章；冲击时的火花、震屏和振动由画面触发。
+ * 自动播放时是灰色的墨印；冲击时的火花、震屏和振动由画面触发。
  *
  * <p>The grade stamp (DESIGN §6.2, §6.3, §12): slam in 2.00–2.22 (scale 2.6 → 1, rotation −12° →
  * −6°, {@code pow4In}), the 2.22 impact (rings per grade, column flash, RGB split decaying over
- * 250 ms, bouncy settle), the R / SS+ / R+ shimmer, the autoplay ink stamp and the tutorial check
- * seal. Sparks, kicks, haptics and the heartbeat are fired by the screen on the impact event.
+ * 250 ms, bouncy settle), the R / SS+ / R+ shimmer, the autoplay ink stamp. The tutorial has
+ * the same stamp as a song (Kelvin 2026-12-26). Sparks, kicks, haptics and the heartbeat are fired by the screen on the impact event.
  *
  * <p>Sizes animate by scaling geometry, never by regenerating font buckets. Outside glitch
  * bursts the rotated letter is drawn as glyph quads placed by hand ({@link GlyphQuads#setAffine})
@@ -90,10 +89,6 @@ public final class GradeStamp implements TextQueue.Deferred {
      * @param restampT timeline time of the last tap re-stamp, or a negative value
      */
     public void draw(ResultModel m, ResultLayout l, float t, GlitchState state, float restampT, float alpha) {
-        if (m.tutorial) {
-            drawSeal(l, t, alpha);
-            return;
-        }
         if (t < Choreo.STAMP_T || m.grade == null) return;
         float p = Anim.progress(t, Choreo.STAMP_T, Choreo.IMPACT_T - Choreo.STAMP_T);
         float e = Anim.POW4_IN.apply(p);
@@ -250,7 +245,7 @@ public final class GradeStamp implements TextQueue.Deferred {
 
     /** Impact rings (deterministic from t) and the re-stamp ring; draw additive, world space. */
     public void drawRings(ResultModel m, ResultLayout l, float t, float restampT, float alpha) {
-        if (m.tutorial || m.autoplay || m.grade == null) return;
+        if (m.autoplay || m.grade == null) return;
         color(m, t, col);
         boolean d = "F".equals(m.grade);
         for (int i = 0; i < m.stampRings; i++) {
@@ -271,31 +266,10 @@ public final class GradeStamp implements TextQueue.Deferred {
 
     /** The 90 ms flash over the stamp column at the impact (α .12, capped by reduce flashing). */
     public void drawFlash(ResultModel m, ResultLayout l, float t, float alpha) {
-        if (m.tutorial || m.autoplay || m.grade == null) return;
+        if (m.autoplay || m.grade == null) return;
         float u = t - Choreo.IMPACT_T;
         if (u < 0f || u >= 0.09f) return;
         float a = GlitchText.flashAlpha(0.12f) * (1f - u / 0.09f) * alpha;
         k.draw.rect(l.stampColX0, Ui.bottom(), l.stampColX1 - l.stampColX0, Ui.worldH(), Theme.WHITE, a);
-    }
-
-    private void drawSeal(ResultLayout l, float t, float alpha) {
-        if (t < Choreo.STAMP_T) return;
-        float p = Anim.progress(t, Choreo.STAMP_T, Anim.POP);
-        float s = Math.max(0.001f, Anim.POP_EASE.apply(p));
-        float a = alpha * Math.min(1f, p * 3f);
-        float R = l.stampR;
-        Color c = Theme.RESONANCE;
-        // upright check seal: at rest no transform (it batches with the other shapes)
-        boolean px = k.pushIf(l.stampX, l.stampY, 0f, s, s);
-        float x = k.ox, y = k.oy;
-        k.draw.disc(x, y, R - 2f, Theme.PANEL, 0.55f * a);
-        k.draw.disc(x, y, R - 2f, c, 0.06f * a);
-        k.draw.circle(x, y, R, 4f, c, a);
-        k.draw.circle(x, y, R - 12f, 2f, c, 0.7f * a);
-        Icons.draw(k.shapes, Icons.Icon.CHECK, x, y + R * 0.14f, R * 1.05f, c, a);
-        // 18 at round 7's r 84; scaled with the smaller round-8 rings so the word stays inside the seal
-        k.text.text(Fonts.Role.UI_LABEL, 18f * Math.min(1f, R / 84f), "COMPLETE", x, y - R * 0.42f,
-            Align.center | Fonts.VCENTER, c, a);
-        k.popIf(px);
     }
 }

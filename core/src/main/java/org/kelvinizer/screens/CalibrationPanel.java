@@ -129,7 +129,7 @@ final class CalibrationPanel {
     private float stateT, clock;
     private int resultKind, resultOffset, resultCount, candidate;
     private float resultMad;
-    private boolean applied, appliedResult;
+    private boolean appliedResult;
     private boolean interrupted;
     private boolean visible = true;
     private int rippleNext;
@@ -305,7 +305,6 @@ final class CalibrationPanel {
         a.stopSlot(AudioService.Slot.MENU, 0.3f);
         a.stopSlot(AudioService.Slot.PREVIEW, 0.2f);
         a.stopSlot(AudioService.Slot.RESULT, 0.3f);
-        applied = false;
         appliedResult = false;
         interrupted = false;
         output.select(device().activeOutput, false);
@@ -521,7 +520,6 @@ final class CalibrationPanel {
             store.markDirty();
         }
         store.save();
-        applied = true;
         appliedResult = true;
         resultOffset = offset;
         StringBuilder sb = new StringBuilder(40);

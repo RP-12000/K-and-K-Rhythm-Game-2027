@@ -265,6 +265,23 @@ final class FieldRenderer {
         return k * k;
     }
 
+    /**
+     * @return half the height of the band around {@code line}'s y that its core covers at {@code now} (world units):
+     *         the 2-unit half stroke, a TIDE swell's lift and thickening, the reach of its running ripples and one
+     *         unit of edge; a veil leaves this band as it is, so the line stays crisp above the water
+     *         (CHART_FORMAT_v4 §6.10)
+     */
+    float strokeHalf(Line line, float now) {
+        int l = line.ordinal();
+        float sw = swellEnvelope(l, now);
+        float reach = 0f;
+        for (int k = 0; k < MAX_RIPPLES; k++) {
+            float t = now - ripT[l][k];
+            if (t >= 0f && t < RIPPLE_SEC) reach += Math.abs(ripA[l][k]) * (1f - t / RIPPLE_SEC);
+        }
+        return 2f + (SWELL_LIFT + 0.5f * SWELL_THICKEN) * sw + reach + 1f;
+    }
+
     /** Flashes the line segment under a lane: LOST (#FF5C7A @ .40, 200 ms) or mine (@ .45, 220 ms). */
     void flash(Line line, int lane, boolean mine, float now) {
         if (line == null) return;
@@ -349,7 +366,7 @@ final class FieldRenderer {
             int i = e.activeHold(k);
             if (!e.isHoldHeld(i)) continue;
             Note note = chart.note(i);
-            int lane = note.laneIndex();
+            int lane = e.holdLane(i);
             if (lane < 0 || lane >= lanes) continue;
             int j = idx(note.line(), lane);
             held[j] = true;

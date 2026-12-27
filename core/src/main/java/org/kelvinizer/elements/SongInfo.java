@@ -25,6 +25,11 @@ import java.util.Set;
 public final class SongInfo {
     /** The song file's name in a song folder. */
     public static final String FILE_NAME = "song.json";
+    /**
+     * After a chart's name without {@code .json}: that one chart's own song values ({@code Deep.song.json}), written
+     * by the Charter's 同步到游戏 of a single chart (§8.113) so that its tempo leaves the song's other charts alone.
+     */
+    public static final String OWN_EXT = ".song.json";
 
     private static final JsonFactory FACTORY = new JsonFactory();
     private static final Set<String> KEYS = new HashSet<>(Arrays.asList(
@@ -50,16 +55,24 @@ public final class SongInfo {
         return in(chartFile.parent());
     }
 
+    /** @return the chart's own values ({@link #OWN_EXT}), or null when it has none or they cannot be read */
+    public static SongInfo own(FileHandle chartFile) {
+        return at(chartFile.sibling(chartFile.nameWithoutExtension() + OWN_EXT));
+    }
+
     /**
      * @return the values of a song folder's {@code song.json} (the title defaulting to the folder name), or null
      *         when there is none or it cannot be read
      */
     public static SongInfo in(FileHandle folder) {
-        FileHandle f = folder.child(FILE_NAME);
+        return at(folder.child(FILE_NAME));
+    }
+
+    private static SongInfo at(FileHandle f) {
         if (!f.exists()) return null;
         try (InputStream in = f.read()) {
             SongInfo s = read(in);
-            if (s.title == null) s.title = folder.name();
+            if (s.title == null) s.title = f.parent().name();
             return s;
         } catch (IOException | RuntimeException e) {
             return null;

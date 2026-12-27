@@ -1473,7 +1473,7 @@
 
 ### 7.127 DROP 和长条的打击特效改成水花（2026-10-26，Kelvin）
 
-* Kelvin 10-25 14:43：「有反馈说drop和hold的判定不够明显，跟设计那边说一下可能要修改一下」。设计串出了几版效果图，10-26 13:15 她选了水花：「水花，但是圆形的，不要椭圆。并且如果是resonance打中长条就一直以resonance的形式出现后面的打击特效」，13:25 又加了一条「如果hold击打后base发生了位移，则大细粒子效果始终生成在note的base」，13:36 要求拉开共鸣和回响的差别，13:41「可以，写代码吧」，13:42「水滴结开始和结束的时候可以飞的稍微近一点」。14:11 / 14:12 再改两种样子的分工：「drop的resonance就是一个水滴打击，echo就是三个紫色圆圈，象征echo。对于长条，resonance就是波纹+水滴打击，echo就只是波纹，不要水滴打击。长条的波纹设计不变」。
+* Kelvin 10-25 14:43：「有反馈说drop和hold的判定不够明显，跟设计那边说一下可能要修改一下」。设计串出了几版效果图，10-26 13:15 选定水花：「水花，但是圆形的，不要椭圆。并且如果是resonance打中长条就一直以resonance的形式出现后面的打击特效」，13:25 又加了一条「如果hold击打后base发生了位移，则大细粒子效果始终生成在note的base」，13:36 要求拉开共鸣和回响的差别，13:41「可以，写代码吧」，13:42「水滴结开始和结束的时候可以飞的稍微近一点」。14:11 / 14:12 再改两种样子的分工：「drop的resonance就是一个水滴打击，echo就是三个紫色圆圈，象征echo。对于长条，resonance就是波纹+水滴打击，echo就只是波纹，不要水滴打击。长条的波纹设计不变」。
 * 现在的样子（数字和公式见 DESIGN §5.9「Round splash」）：
   * 单点 DROP 共鸣：圆形闪光 + 16 滴溅起的水珠，没有圆圈；回响：三个紫色圆圈（半径 210 / 150 / 105 × 0.7，间隔 0.09 秒），不溅水珠。
   * 长条共鸣：头上圆圈两个 + 水珠，按住时 base 上闪动的光 + 每秒 46 滴的喷泉 + 每 0.11 秒一个圈，按到最后放开时 1.2 倍的水花；回响：头一个圈、每 0.33 秒一个圈、放开一个圈，加 base 上的光，不溅水珠。
@@ -1481,7 +1481,7 @@
   * 低画质：水珠和喷泉减半、共鸣少一个圈、没有水珠拖尾（回响的三个圈都保留）；关闭时没有特效。
   * 没动的：TIDE 和 TIDE STREAM 的潮水和光带（光带仍用 `HitFx.holdRate` 22 / 12）、手指接触环、判定线的涟漪、LOST 的红 ×、判定字、水雷。
 * 代码：新增 `fx/Splash`（水花本体，固定数组：1024 滴水珠、64 个闪光、16 条按住的长条，游玩时不分配内存）、`fx/SplashForm`（两种样子的全部数字，以后调差别只改这个文件）；`fx/WaterRings` 改成通用的圆波纹层（任意半径、寿命、线宽、颜色，线 + 0.35 的辉光副本）；`fx/HitFx` 瘦身成水花 + LOST（只再加载 `lost.p`，`resonance.p` / `echo.p` / `hold.p` 不再加载），新增 `head(...)`、`release(...)`，去掉 `ripple(...)`、`SEAL_SCALE`、`QUAD_BUDGET`、`RING_GUARD`；`ui/Draw` 加图集区域 `gauss_dot`；`gameplay/NoteRenderer.effectPoint(...)` 给出长条特效的出生点；`gameplay/GameplayScreen` 按这个点开始、移动和结束长条的特效，并在 `fx.update` 之前先移动。
-* 打击音：同时装上 Kelvin 自己录的打击音 `assets/Sounds/hit.ogg`（13:49「然后这个是打击特效。好像出现了两次，稍微修改一下，美化一下效果然后交给写代码的一起实现」，14:09 她选了 A 版）。`AudioService` 早就预留了这个槽位，代码不用改：进入游戏时加载并用音量 0 预播一次，判定后在触摸事件里立即播放，音量是设置里的「音符音量」（默认 80 %）；共鸣和回响用同一个声音。装上以后设置里原来禁用的那一行可以调了，点一下会试听。
+* 打击音：同时装上 Kelvin 自己录的打击音 `assets/Sounds/hit.ogg`（13:49「然后这个是打击特效。好像出现了两次，稍微修改一下，美化一下效果然后交给写代码的一起实现」，14:09 选定 A 版）。`AudioService` 早就预留了这个槽位，代码不用改：进入游戏时加载并用音量 0 预播一次，判定后在触摸事件里立即播放，音量是设置里的「音符音量」（默认 80 %）；共鸣和回响用同一个声音。装上以后设置里原来禁用的那一行可以调了，点一下会试听。
 * 怎么验证：编译通过；30 组自动测试全过；新加 `SplashTests` 261 项（数量、范围、方向、喷泉和圈的时刻、base 规则、放开和提前放开、低画质、暂停、绘制数、繁忙时 180 帧 0 字节分配）；在真游戏里按效果图的时刻截了 12 格实拍图比对。
 
 ### 7.128 单点共鸣加三个淡蓝圆圈；查打击音为什么听起来晚（2026-10-26，Kelvin）
@@ -1505,7 +1505,7 @@
 * 改法（安卓 8.0 起；更旧的手机和电脑照旧）：
   * 新的 `audio/HitOutput` 接口和 `audio/HitMixer` 混音器；安卓的 `AndroidHitOutput` 开一条低延迟 `AudioTrack`：设备自己的采样率，`PERFORMANCE_MODE_LOW_LATENCY`，队列两个设备缓冲，欠载时加一个。它一直放着（没有打击时放静音，输出不会休眠），在自己的高优先级线程里一块一块写。
   * 每一下按 `AudioTrack.getTimestamp` 换算成该在哪一帧响，所以正好在要求的那一刻响，不受画面帧和系统混音的影响。
-  * 打中音符时，打击音按手指点下的那一刻立刻响，不等拍子（Kelvin 16:56「等一下：如果打击到了音符，不用等音乐响起再响而是直接根据手指点击的时候响」；本来做的是提前按的共鸣等到拍子上再响，按她说的去掉了）。
+  * 打中音符时，打击音按手指点下的那一刻立刻响，不等拍子（Kelvin 16:56「等一下：如果打击到了音符，不用等音乐响起再响而是直接根据手指点击的时候响」；本来做的是提前按的共鸣等到拍子上再响，按这句去掉了）。
   * 同一个声音 20 ms 以内的几下只响一下（音量取大的）：多押的几根手指合成一声。
   * 自动播放提前 150 ms 把每个音符（水雷除外）的打击音交给输出，在音符的时刻响；判定的那一帧不再另外播放。暂停时还没响的全部取消，继续后从暂停的位置接着排。
   * App 切到后台时输出暂停，回来再继续。时间戳在拿到第一个之前每块都取，之后大约每秒取一次（安卓文档建议不要频繁取），从后台回来或欠载后马上重新取。
@@ -2237,7 +2237,7 @@ Kelvin 2026-11-27 01:48：「3D的反响不好……我们可能要转型回2D�
 
 ### 8.39 双押提示：金色发光的波纹，连线用按键的颜色（2026-12-06，Kelvin）
 
-* Kelvin 12-06：「我们现在的按键不再是标准的矩形，所以双押提示的边框要改。我想看一下能不能通过加亮中间的波浪纹里来创造双押提示，还是说外面边框好看」。用游戏实际渲染出了 8 版（加亮中间的波纹 4 版：白色加粗、白色发光、金色发光、两条波纹之间填亮；贴着切角的外框 4 版：细框、贴边框、双线框、四角括号），她选了金色发光的波纹：「用这个试一下。然后连线用按键的颜色」。
+* Kelvin 12-06：「我们现在的按键不再是标准的矩形，所以双押提示的边框要改。我想看一下能不能通过加亮中间的波浪纹里来创造双押提示，还是说外面边框好看」。用游戏实际渲染出了 8 版（加亮中间的波纹 4 版：白色加粗、白色发光、金色发光、两条波纹之间填亮；贴着切角的外框 4 版：细框、贴边框、双线框、四角括号），选定金色发光的波纹：「用这个试一下。然后连线用按键的颜色」。
 * 材质包能自己定双押的样子（格式见 `docs/SKINS.md`）：
   * 键多了 `sync` / `syncSky`（双押的键换用的一套图层）、`syncFrame`（双押的键外面的框：正常混合，用双押高亮的颜色上色，连线从框的外沿开始）、`syncHalo` 和 `syncGlow`（双押高亮颜色的光）。写了其中任何一个就不画内置的圆角双押框；设置里关掉双押提示时都不画。图层的 `tint` 多了 `sync`（双押高亮的颜色）。
   * 颜色多了 `linkSky` / `linkGround`（双押连线，`Theme.SYNC_LINK_SKY` / `SYNC_LINK`），不写就和原来一样（橙 / 白）。
@@ -2245,9 +2245,9 @@ Kelvin 2026-11-27 01:48：「3D的反响不好……我们可能要转型回2D�
 * starwave：双押的键两条 sin 换成金色 `FFD54A`、带金色的光（新图 `key_sync.png`、`key_sync_sky.png`），不加外框；连线 `linkSky` `80F0FF`、`linkGround` `5AA8FF`，和天键、地键一样。
 * 验证（云端 1920×1200）：`default` 和不带双押字段的包都和 8.38 逐像素相同；starwave 还放得进 1024×1024 的图集；双押的键和普通键一样是 2 层、每层 3 个四边形，不多画东西。测试谱和 Dash from my eyes Medium 的截图里天线、地线的双押键和连线都对过。
 
-### 8.40 Mate 9 帧率（水帘和面纱同屏）、andarium 准备、第一次进歌不卡（2026-12-06，Anna）
+### 8.40 Mate 9 帧率（水帘和面纱同屏）、andarium 准备、第一次进歌不卡（2026-12-06，Kelvin）
 
-* Anna 12-06：Mate 9「所有情况都要 60 帧，画面不能变」；「点进游戏的第一下，开头的那个加载界面会卡住然后再出现圆圈……有时候能卡住3~4秒」；在 andarium 上 My Soul Deep 开头的水帘「一开始卡了2秒多才正式加载，前面的几个音全部卡没了」，退出再进就不卡。
+* Kelvin 12-06：Mate 9「所有情况都要 60 帧，画面不能变」；「点进游戏的第一下，开头的那个加载界面会卡住然后再出现圆圈……有时候能卡住3~4秒」；在 andarium 上 My Soul Deep 开头的水帘「一开始卡了2秒多才正式加载，前面的几个音全部卡没了」，退出再进就不卡。
 * 面纱、水帘、glitch 触点读画面的方式（`gameplay/VeilRenderer`，画面不变）：
   * 面纱和触点不再把画好的一块贴回去：画到第二块窗口大小的缓冲里，框外的部分在同一遍里从第一块抄过去，画完两块对调。最后一个读画面的（没有水帘时是最后一块面纱，否则是水帘）直接画到屏幕上。
   * 叠起来的水帘在整帧贴到屏幕的同一遍里合成上去（新的合成着色器），不再单独多一遍。
@@ -2286,7 +2286,7 @@ Kelvin 2026-11-27 01:48：「3D的反响不好……我们可能要转型回2D�
 * 数据在 `core/build/kkcloud/probe837/` 和 `%TEMP%\kk837`。
 
 
-### 8.41 读三维版谱面（2.x）；氷点 Medium 换成二维格式（2026-12-08，Anna）
+### 8.41 读三维版谱面（2.x）；氷点 Medium 换成二维格式（2026-12-08，Kelvin）
 
 Kelvin 2026-12-08：「现在冰点medium谱面是旧版3D谱面做的，我要你像新的2D兼容」「顺手把制谱器的也写了兼容的」。
 
@@ -2294,7 +2294,7 @@ Kelvin 2026-12-08：「现在冰点medium谱面是旧版3D谱面做的，我要�
 * `elements/ChartFormat3D`（新文件，提交时要勾）：三维版谱面读进来时先换成 v5 再读，换法见 CHART_FORMAT §7。`ChartMapper.parse` 先看是不是三维谱面；`library/ChartHeaderReader` 把字符串的 `format` "2.x" 当 v5（歌名等在 `song.json`）。谱面编辑器 2D 编译游戏源码，所以它也能直接打开三维谱面，存盘写成 v5。
 
 
-### 8.42 游玩时分数不显示逗号（2026-12-09，Anna）
+### 8.42 游玩时分数不显示逗号（2026-12-09，Kelvin）
 
 Kelvin 2026-12-09：「游玩过程中的分数不要显示逗号，结算和选歌界面看成绩显示」。
 
@@ -2490,11 +2490,11 @@ Kelvin 2026-12-11：「按键还可以再薄一点，20像素看一下」「水�
 
 ### 8.66 按 iPad 上的毫米定尺寸：键 4 mm 高、双押外框 1 mm（2026-12-11，Kelvin）
 
-Kelvin 2026-12-11：「我们现在的20px高度在我ipad上是2.5ms，我需要一个4mm高的按键，外边框宽1mm，放大到32px是不是就有8px的外框？」——她 iPad 上 1 毫米 = 8 个画面单位（1920 × 1200 的那套坐标）。
+Kelvin 2026-12-11：「我们现在的20px高度在我ipad上是2.5ms，我需要一个4mm高的按键，外边框宽1mm，放大到32px是不是就有8px的外框？」——那台 iPad 上 1 毫米 = 8 个画面单位（1920 × 1200 的那套坐标）。
 
 * `NoteRenderer.NOTE_H` 20 → 32（4 mm），`MINE_H` 20 → 32（水雷仍和键一样高）。宽度、`GameEngine.MINE_BOX` 0.90 和碰雷判定范围都没动。
 * `starwave` 的 `key_sync_frame.png` 重画成 20 像素粗：材质包的键图是 400 × 80，画到 32 高时是乘 0.4，所以图上 20 像素正好是画面上的 8 个单位（1 mm）。框往外伸出图上 5 像素（画面上 2 个单位），其余压在键身上。
-* 没在云端渲染过这一版（云端那份编译用的代码比她文件夹旧了，缺 tether、连接组等），样子要在游戏里看。
+* 没渲染过这一版，样子要在游戏里看。
 
 ### 8.67 键的样子改回 8.44 那版（2026-12-11，Kelvin）
 
@@ -2544,7 +2544,7 @@ Kelvin 2026-12-12：「整理一遍游戏代码」。
 * 只改写法，玩法和画面都不变。删掉的代码，游戏和制谱器（K & K Rhythm Game Charter）都没有用到；制谱器用整理后的游戏代码照样能编译。除了删掉的部分，编译出来的字节码和整理前一样，只有判定水雷的 `GameEngine.onMine` / `onLaneMine` 多了一个局部变量（为了折行）。
 * 删掉没人用的：`Note.displayName` / `displayNameZh`；`JudgementLine.withNodes`（折点已经不编了）；`GameEngine` 的 `dragCaughtMs`、`pendingEvents`、`droppedEvents`、`noteDtMs`、`tideHeld`；`GameplayScreen.resumeCountdown`；`GameKeys.slotFor`；`EdgeEntry.firstEntryBeat` / `enteringCount`；`PauseControl.armedPointer`；`SongClock.isMusicStarted`；`TransitionLayer.isCovered`；`Backdrop.setAutoFallback`；`Depth.tierProgress`；`MapCamera.targetZoom`；`SettingsScreen.selectedTab`；`CornerHud.capsuleCenterY`；`StatsBlock.earlyLateWidth`；`NoteRenderer.HOLED_GLOW_QUADS`；`NoteShapes` 里轨道水雷斜纹的旧常量和函数（`STRIPE_PERIOD`、`STRIPE_WIDTH`、`STRIPE_A`、`LANE_MINE_FILL_A`、`STUD_STEP`、`LANE_MINE_CAP`、`stripeAxisPeriod`、`stripeAxisWidth`、`stripeOffset`）。现在的斜纹是 `NoteRenderer` 自己算的。
 * 没删的：文档里写明给测试用、给编辑器用或者特意留着的，都没动。包括 `MapScreen.selectedSong` / `isDescending` / `songHudPosition`、`ResultScreen.isChoreographyDone`、`SongClock.setReseekOnResume`、`PlayResult.Builder.resonanceEarlyLate`、`RecordOutcome.Builder.unlockList`、水花的 `describe` / `colourOf` / `describeDrop`、`ChartFormatV5.centredLanes`、`Ui.freeBandBottom`、`PauseControl.pausesAtOnce`、`TrailPlan.lastCopy`。
-* 超过 120 字的 55 行都折了行：注释接到下一行，代码在运算符处断开，行尾注释挪到上一行。`NoteRenderer` 去掉一个没用的 import；两处注释里的「Anna」改成 Kelvin。
+* 超过 120 字的 55 行都折了行：注释接到下一行，代码在运算符处断开，行尾注释挪到上一行。`NoteRenderer` 去掉一个没用的 import；两处注释里的「Kelvin」改成 Kelvin。
 
 ### 8.72 无垂判箭头改成向内位移淡出；去掉 tether、link 和漩涡（2026-12-12，Kelvin）
 
@@ -2680,7 +2680,7 @@ Kelvin 2026-12-13：「然后就叫制谱器和游戏整理一下代码，准备
 
 Kelvin 2026-12-13：「这个做一下」，后来又说：「是制谱器导入不是游戏导入」。游戏本身没改，曲库还是只读 `assets/Charts`。
 
-* 制谱器（3.1，版本号没升）：曲库顶栏「导入音频」左边加了 **导入谱面（zip / 文件夹）**。导进来的歌复制到它正在编辑的 Charts 文件夹（她电脑上就是游戏的 `assets/Charts`），导完重新读曲库，并选中第一首。电脑版可以选 zip 或文件夹，平板版只能选 zip。
+* 制谱器（3.1，版本号没升）：曲库顶栏「导入音频」左边加了 **导入谱面（zip / 文件夹）**。导进来的歌复制到它正在编辑的 Charts 文件夹（开发用的电脑上就是游戏的 `assets/Charts`），导完重新读曲库，并选中第一首。电脑版可以选 zip 或文件夹，平板版只能选 zip。
 * 新类 `charter/ChartPackImporter`：zip 先解到临时文件夹。名字按 UTF-8 解不出来时改用 GBK 再解一次（Windows 自带压缩的中文名）；会解到外面的条目直接跳过；单个文件最大 512 MB。
 * 凡是直接放着谱面文件（Shallow/Medium/Deep/Abyss.json，或旧的 Surface.json 命名）的文件夹都算一首歌，往下最多找 4 层，跳过 `__MACOSX`。谱面直接放在最外层时，用 zip 或文件夹的名字当歌名。
 * 只复制歌曲文件夹里的文件，不复制子文件夹。已有的歌从不覆盖，同名的改成 `名字 2`、`名字 3`……
@@ -2718,7 +2718,7 @@ Kelvin 2026-12-14：「加载界面上半部分的颜色还是太亮了，我们
 
 ### 8.85 浪花打击更明显、垂判箭头往中间挪、潮汐可短暂松手、选歌背景换成柔光斑和光点（2026-12-17，Kelvin）
 
-Kelvin 2026-12-17：「浪花的打击特效再明显一点，现在太淡了。同样要改的还有垂判提示，也往屏幕中间再挪一点。然后潮汐的判定稍微松一点，可以短暂松手而不断。」选歌背景的反馈：「主要是东西有点少」「那个纹路，扭动的有点僵硬…看久了，很瘆人」，效果图里她选了方案 B「柔光斑 + 虚化光点」。
+Kelvin 2026-12-17：「浪花的打击特效再明显一点，现在太淡了。同样要改的还有垂判提示，也往屏幕中间再挪一点。然后潮汐的判定稍微松一点，可以短暂松手而不断。」选歌背景的反馈：「主要是东西有点少」「那个纹路，扭动的有点僵硬…看久了，很瘆人」，效果图里选定方案 B「柔光斑 + 虚化光点」。
 
 * 浪花打击（`TideWash`）：光带亮度 `BAND_A` 0.30 → 0.60，宽度 `BAND_SIGMA` 30 → 42，浮起高度 `REACH_RESONANCE` 0.45 → 0.55（`REACH_ECHO` 0.30 → 0.36），抬起的水 `WATER_A` 0.15 → 0.30。打中时判定线的鼓起（`FieldRenderer.SWELL_THICKEN` 2 → 5、`SWELL_GLOW_A` 0.35 → 0.75）更像一次亮闪。
 * 垂判 / 无垂判箭头（`VJudgeArrows`）：离中线 345~430 → 255~340，线宽 9 → 12，光晕 34 → 48、亮度 0.35 → 0.55。
@@ -2830,9 +2830,9 @@ Kelvin 2026-12-18：「第一次打开以后，按照游戏包体-->本地-->制
 * 曲库（`SongLibrary`）：游戏自带的歌和新手教程仍读游戏的文件夹，`CharterSongs/<歌>/` 里有的谱面文件代替同名的那个难度；不是游戏自带的歌照旧整首读 `CharterSongs`。
 * 制谱器（安卓，`AndroidPlatform.refresh`）：同一台设备装了游戏时，任一边装好或更新后第一次打开先用游戏包体更新 `Charts`、`Introduction`（游戏有的文件盖掉本地的；游戏是空谱的难度和新手教程的谱面本地有就留着），再照旧用制谱器自带的补没有的歌。`SongsProvider` 也把改过的新手教程给游戏。
 
-### 8.96 新手教程又能开了、选歌卡片的曲绘整张淡入（2026-12-18，Anna）
+### 8.96 新手教程又能开了、选歌卡片的曲绘整张淡入（2026-12-18，Kelvin）
 
-Anna 2026-12-18（平板 2560×1600 录屏）：「bug非常非常多」。录屏里：设置 → 其他 → 新手教程 → 开始，水面转场后回到选歌，提示「这张谱面加载失败」；选歌卡片打开时曲绘先是一块灰，有时只画出上半张、下半张还是灰的（Devouring Loop、My Soul）。
+Kelvin 2026-12-18（平板 2560×1600 录屏）：「bug非常非常多」。录屏里：设置 → 其他 → 新手教程 → 开始，水面转场后回到选歌，提示「这张谱面加载失败」；选歌卡片打开时曲绘先是一块灰，有时只画出上半张、下半张还是灰的（Devouring Loop、My Soul）。
 
 * **新手教程加载失败**：§8.95 起新手教程（和游戏自带歌里空谱的难度）用的是制谱器那份谱面，放在 `CharterSongs/<歌>/`，但同步只收谱面文件，旁边没有 `song.json`。曲库读表头时用的是游戏自己文件夹的 `song.json`，所以列表里一切正常；真正开歌时 `ChartMapper.read` 却去谱面旁边找 `song.json`，找不到就没有 BPM，抛出 `missing or invalid bpm in song.json`，`Main.ChartLoad.failOrOpen` 弹出「这张谱面加载失败」。改法：新增 `ChartMapper.read(chartFile, music, jacket, SongInfo)`，`SongLibrary.loadChart` 传入 `SongInfo.in(song.folder())`，歌曲信息一律从歌曲自己的文件夹读（游戏自带歌和新手教程是游戏的文件夹，只在制谱器里的歌是 `CharterSongs` 里的）。原来的三参数 `read` 不变（照旧读谱面旁边的 `song.json`），制谱器照常编译。
 * **曲绘整张淡入**（`SongCard`）：以前曲绘到了以后在 420 ms 里从上往下扫出来，下面一直是灰的占位色；上传曲绘那几帧一卡，看起来就是「只画了上半张」。现在曲绘整张从 0 淡入到不透明（`JACKET_REVEAL` 还是 0.42 s），盖在占位色上，扫描线去掉；等待时占位色上的声呐扫线照旧。
@@ -2841,9 +2841,9 @@ Anna 2026-12-18（平板 2560×1600 录屏）：「bug非常非常多」。录�
 
 English: The tutorial (and a built-in song's empty difficulty taken from the Charter) failed to load: its chart now sits in `CharterSongs/` with no `song.json` beside it, and `ChartMapper.read` looked for one there. `SongLibrary.loadChart` now passes the song folder's `SongInfo` through a new `ChartMapper.read` overload. The song card's jacket fades in whole instead of a top-down scanline reveal, is requested as soon as the card opens (the 280 ms delay stays for ‹ › switching only), and is handed over before the rest of its wash is computed.
 
-### 8.97 同步规则：制谱器里游戏自带歌的副本不再当成新歌（2026-12-18，Anna）
+### 8.97 同步规则：制谱器里游戏自带歌的副本不再当成新歌（2026-12-18，Kelvin）
 
-Anna 2026-12-18：「这个规则改一下，现在反应说有大量重复的歌曲出现」。
+Kelvin 2026-12-18：「这个规则改一下，现在反应说有大量重复的歌曲出现」。
 
 * 原因：游戏只按文件夹名认歌。制谱器导入谱面（别人分享的 zip）时同名不覆盖，另存成「Confusion 2」「Confusion 3」……；这些文件夹不是制谱器自带的，会整首同步到游戏，游戏里没有叫这个名字的文件夹，就当成新歌放进单曲，歌名、曲绘都和原来那首一样。
 * 改法（`SongLibrary.copied`）：只在制谱器里有的歌，如果是游戏自带歌（或新手教程）的副本，就不列进曲库。怎么算副本：文件夹名（去掉结尾的「 2」「(1)」）或歌名和游戏那首的文件夹名或歌名一样，而且不是两个不同的曲师（有一边没写曲师也算）。比较时不管大小写、空格、标点和花体 / 全角字。`CharterSongs` 和制谱器里的文件都不删，只是不显示，日志里写 `Not listing the Charter's …`。
@@ -2874,9 +2874,9 @@ Kelvin 2026-12-18：「那个同步游玩先不要了，制谱器就是制谱器
 
 English: The automatic sync with the Charter is gone on both sides (old `CharterSongs` folders are left alone, unread). Settings → OTHER has IMPORT CHARTS instead: pick a zip (on the desktop also a folder), or put song folders into `KandKGame/Charts` and READ AGAIN. New songs are free and join SINGLES; importing one again updates it. A copy of one of the game's own songs only fills its missing or empty difficulties; the tutorial's charts can be replaced. Imported songs are kept out of Android's 25 MB cloud backup so that saves still fit.
 
-### 8.99 版本 0.3.2.1 / 制谱器 3.2.1（2026-12-18，Anna）
+### 8.99 版本 0.3.2.1 / 制谱器 3.2.1（2026-12-18，Kelvin）
 
-Anna 2026-12-18：「把版本改成0.3.2.1，制谱器版本改成3.2.1」。
+Kelvin 2026-12-18：「把版本改成0.3.2.1，制谱器版本改成3.2.1」。
 
 * 游戏版本 0.3.2 → **0.3.2.1**：`Params.VERSION`、`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 5 → 6），README、ARCHITECTURE、DEVELOPER 里的版本号。
 * 制谱器版本 3.2 → **3.2.1**：`CharterApp.VERSION`、`gradle.properties` 的 `projectVersion`（安卓 `versionName` 跟着它，`versionCode` 1 → 2），README。谱面文件的 `"format"` 不变。
@@ -2884,9 +2884,9 @@ Anna 2026-12-18：「把版本改成0.3.2.1，制谱器版本改成3.2.1」。
 
 English: Game 0.3.2.1 (versionCode 6) and Charter 3.2.1 (versionCode 2), with the changes of §8.96–§8.98.
 
-### 8.100 制谱器（安卓）：用游戏包体更新谱面前先备份（2026-12-20，Anna）
+### 8.100 制谱器（安卓）：用游戏包体更新谱面前先备份（2026-12-20，Kelvin）
 
-Anna 2026-12-19：「这次更新是会把原来写的谱子顶掉吗」；2026-12-20 选了「换之前先备份」。
+Kelvin 2026-12-19：「这次更新是会把原来写的谱子顶掉吗」；2026-12-20 选了「换之前先备份」。
 
 * 规则不变（§8.95、§8.98）：同一台设备装了游戏时，任一边装好或更新后第一次打开制谱器，游戏包体里的文件照旧换掉本地的（游戏是空谱的难度和新手教程的谱面留着）。
 * 新：要换掉的本地文件（谱面、`song.json`、音乐、曲绘）先复制到 `backups/<歌>/名字-yyyyMMdd-HHmmss.扩展名`；谱面用的是「回溯」认的名字，在「回溯」里能找回。复制失败的文件不换，这次更新停下，下次打开再试。
@@ -2905,9 +2905,9 @@ Kelvin 2026-12-20：「浪花…长度…作为可以改变的曲线参数出现
 
 English: A TIDE may carry `widthEvents` and `waveSpeedEvents`: its length and wave speed as curves (held after each event, the written values before the first). The wave phase integrates the speed so a change never makes the waves jump; bar ends, wave strips and sky beads follow the current length. Charts without them are unchanged.
 
-### 8.102 版本 0.3.3 / 制谱器 3.3（2026-12-20，Anna）
+### 8.102 版本 0.3.3 / 制谱器 3.3（2026-12-20，Kelvin）
 
-Anna 2026-12-20：「把游戏的版本号改成0.3.3，制谱器是3.3」。
+Kelvin 2026-12-20：「把游戏的版本号改成0.3.3，制谱器是3.3」。
 
 * 游戏版本 0.3.2.1 → **0.3.3**：`Params.VERSION`、`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 6 → 7），README、ARCHITECTURE、DEVELOPER 里的版本号。
 * 制谱器版本 3.2.1 → **3.3**：`CharterApp.VERSION`、`gradle.properties` 的 `projectVersion`（安卓 `versionName` 跟着它，`versionCode` 2 → 3），README；三份制谱器说明的版本行。谱面文件的 `"format"` 还是 3.0。
@@ -2915,18 +2915,18 @@ Anna 2026-12-20：「把游戏的版本号改成0.3.3，制谱器是3.3」。
 
 English: Game 0.3.3 (versionCode 7) and Charter 3.3 (versionCode 3), with §8.100, §8.101, §8.103 and the chart and Charter changes of 2026-12-19 to 21.
 
-### 8.103 松开事件丢失后轨道一直亮着（2026-12-21，Anna）
+### 8.103 松开事件丢失后轨道一直亮着（2026-12-21，Kelvin）
 
-Anna 2026-12-21：「为什么会偶尔出现这种选中一条轨道的情况？」「是真的能够选中一条轨道，这不是长条」。
+Kelvin 2026-12-21：「为什么会偶尔出现这种选中一条轨道的情况？」「是真的能够选中一条轨道，这不是长条」。
 
 * 原因：按着游戏键或鼠标时窗口失去焦点（切窗口、截图工具、输入法），松开的事件收不到，`GameEngine` 一直以为它还按着，那条轨道的光柱就一直亮，直到再按一次同一个键。
 * `GameplayScreen.dropLostInput`（每帧，只在电脑上）：引擎认为按着、系统说已经松开的键和鼠标，当场补一个松开。手机和平板不走这段。
 
 English: On the desktop a key or mouse press whose release was lost (focus change while down) is now released on the next frame, so its lane no longer stays lit.
 
-### 8.104 深度不再用逗号分组（2026-12-21，Anna）
+### 8.104 深度不再用逗号分组（2026-12-21，Kelvin）
 
-Anna 2026-12-21：「然后把深度值旁边的逗号都去掉」。
+Kelvin 2026-12-21：「然后把深度值旁边的逗号都去掉」。
 
 * 显示深度（米）的地方都不再用千位逗号：`-1,388 m` 现在写成 `-1388 m`。
   * 地图左上角（`MapHud`），选歌卡片的 `DEPTH -3396 / -10758 m` 和 `NEXT · -1400 m AT …` 的深度部分（`CardRecord`）。
@@ -2937,9 +2937,9 @@ Anna 2026-12-21：「然后把深度值旁边的逗号都去掉」。
 
 English: Depths in metres are no longer grouped with commas anywhere (map HUD, song card, result corner and depth rows, profile, DST 10 / OVERFLOW, dive chart, diver list, welcome); scores, shells and counts keep their grouping.
 
-### 8.105 加载动画和结算动画不再被加载卡住（2026-12-21，Anna）
+### 8.105 加载动画和结算动画不再被加载卡住（2026-12-21，Kelvin）
 
-Anna 2026-12-21：「加载动画有时候会卡顿。我想要加载动画和实际加载分到不同的线程。实际加载的过程可以慢一点，但加载动画要流畅。结算动画有时候也有这个问题」。
+Kelvin 2026-12-21：「加载动画有时候会卡顿。我想要加载动画和实际加载分到不同的线程。实际加载的过程可以慢一点，但加载动画要流畅。结算动画有时候也有这个问题」。
 
 * 实测（电脑，Aleph-0 ABYSS）：卡顿几乎都来自字体。每种字号第一次用到时要在渲染线程上生成一页字形（每页 20 到 120 毫秒），进歌时遮罩下有 36 到 135 毫秒的帧，进结算时有一帧 390 毫秒。
 * 字体（`Fonts`）：新增后台线程 `kk-fonts`。`beginDefer` 到 `endDefer` 之间用到还没有的字号时，先拿一个现成的字号顶着，字形在后台线程生成；`pump`（`Main.render` 每帧调用）在渲染线程上只做上传贴图这一小步。不在这段里时和以前一样当场生成。
@@ -2951,3 +2951,325 @@ Anna 2026-12-21：「加载动画有时候会卡顿。我想要加载动画和�
 * Android 能编译通过，没有在手机上跑过。
 
 English: Font rasters are made on a worker thread (`kk-fonts`) while a screen is prepared and uploaded by `Fonts.pump` on the GL thread; a run's music and chart tables load on `kk-run`, the result's music and background page on `kk-result`, and the result is prepared in steps under a held ASCENT cover. `SongClock.load` is split into `open` (any thread) and `prime` (GL thread).
+
+### 8.106 漩涡加回来，作为备用（2026-12-22，Kelvin）
+
+Kelvin：「把漩涡加回来，作为未来的备用。放在水帘后面。」§8.72 去掉的漩涡（顶层 `veils`）整个恢复，规则和样子同以前；`tether`、`link` 仍然没有。
+
+* 读写：`ChartFormatV5`、`LegacyChartFormat`、`ChartMapper`、`ChartUpgrade` 又认 `veils`，只在有漩涡时写（CHART_FORMAT §6.1）。
+* 规则：`GameEngine` 里在漩涡里按下的手指抬起前什么都判定不了（`INPUT_VEILED`），`Veils` 按准确的轮廓判断。
+* 画面：`GameplayScreen` 先画漩涡再画水帘，漩涡在水帘下面；没有漩涡的谱面不多建缓冲，也不多做预热。
+* 自带谱面里只有 Dash from my eyes 的 Medium 还留着一块旧漩涡（23.5–31.5 拍，圆心 960, 600，半径 500），它会重新出现、重新挡手指；不想要就在制谱器的「漩涡」页删掉。
+* 制谱器：左栏「水帘」下面多「漩涡」（9 键）和「漩涡」页；谱面库的昵称改在登录界面填（制谱器 README）。
+
+English: Veils (removed in §8.72) are back as a spare: read, written, blocking fingers that go down inside, and drawn beneath the curtains. Tether and link stay removed.
+
+### 8.107 版本 0.4.0：只留六首单曲，主线封起来（2026-12-22，Kelvin）
+
+Kelvin 2026-12-22：「在这个版本里，只有单曲里的六首歌会出现，主线会被封锁，aleph-0，marsh mally的音乐和谱面都不复存在，第一章的地图也不会再有。」
+
+* 游戏版本 0.3.3 → **0.4.0**：`Params.VERSION`、`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 7 → 8），README、ARCHITECTURE、DEVELOPER 里的版本号。
+* 洞口的 MAIN 封着（`hub.json` 的点写 `"sealed": true`）：样子和以前封着的章节一样，牌子写 SEALED / 未开放，点了只抖一下并提示，不再有进度条和故事 / 章节模式的切换。
+* 去掉主线的三张地图 `main.json`、`main_c1.json`、`main_c2.json`，所有曲目只剩单曲一个曲包。`stories.json` 的占位剧情留着，等新的主线。
+* 去掉 Aleph-0、marsh mally 和用 Aleph-0 音乐占位的 Song 1–Song 5（谱面、曲绘、音乐）。`Charts/index.json` 的章节还在，`songs` 是空的：它们的深度决定背景的明暗。
+* 洞口 SINGLES 圆孔里的曲绘按歌数排：六首就是中间一张、外圈五张，不会有一张出现两次。
+* 旧存档照常读：玩过这些歌的成绩和它们算出来的深度都留着，深度不会变小。上次停在主线地图里的，下次从洞口开始。
+* 以前的内容在 tag `v0.3.3`；音乐不在仓库里，另外保存。
+
+English: Game 0.4.0 (versionCode 8). Only the six singles are left: MAIN is sealed on the hub, the main-line maps (`main`, `main_c1`, `main_c2`) and the songs Aleph-0, marsh mally and the placeholders Song 1–5 are gone. Old records of those songs, and the depth they gave, stay in the save.
+
+### 8.108 新手教程音乐的最后一个音落到第 248 拍（2026-12-22，Kelvin）
+
+* `Introduction.wav`：倒数第二个和弦（第 246 拍）只响了 1.5 拍，最后一个音提前落在第 247.5 拍。把这个和弦拉长 0.5 拍（音高不变，渐强的音效一起拉长），最后一个音落在第 248 拍。第 246 拍以前逐个采样不变，结尾整段后移 0.25 秒，总长 127.78 秒。
+* `Shallow.json`：最后天线、地线两条浪花从第 247.5 拍改到第 248 拍，长度不变，和标题 `K & K` 同时出现。
+
+English: The tutorial track's second-to-last chord lasts 2 beats instead of 1.5, so the final note lands on beat 248; the two closing tides of the chart move with it.
+
+### 8.109 接收制谱器「同步到游戏」（2026-12-23，Kelvin）
+
+Kelvin 2026-12-23：「这个版本先把制谱器和游戏包体解绑。新增一个按钮“同步到游戏”才能在游戏里面玩到。」「如果游戏版本不是0.4.0就显示无法使用该功能。」
+
+* 安卓：新的 `SyncActivity` 接制谱器送来的一首歌（zip），和「导入谱面」一样放进 `KandKGame/Charts` 再关掉，不显示画面；只理 `org.kelvinizer.charter`。游戏开在后台时，切回来重新读曲库（`Main.songsArrived`）。
+* 电脑：游戏每次启动在 `KandKGame/version.txt` 写下版本号，制谱器看它决定能不能同步，然后直接写进同一个 `Charts`；开着的游戏要重开一次才看到。
+* 哪些谱面算数和 §8.98 一样：自带的歌只补空的难度，新手教程的谱面会被换掉，新歌出现在单曲里。
+* 补进来的难度用它自己那份 `song.json` 的 BPM 和 offset（以前用游戏的，改过 BPM 的谱会变速）；歌名、曲师、画师还是游戏的。
+
+English: The Charter's 同步到游戏 hands a song to the game: on Android through `SyncActivity` (it answers only the Charter), on the desktop by writing into `KandKGame/Charts` after checking `KandKGame/version.txt`. A chart filled in from an imported copy now runs on that copy's tempo and offset.
+
+### 8.110 深度框里不再写 m（2026-12-24，Kelvin）
+
+Kelvin 2026-12-24：「哦对了深度值框后面的m也去掉」。
+
+* 六边形深度框里只写数字：地图左上角（`MapHud`）从 `-1388 m` 变成 `-1388`；结算右上角（`CornerHud`）的滚动数字也不再跟 ` m`，数字按自己的宽度在框里居中。
+* 框外的文字照旧带单位：选歌卡片的 `DEPTH -3396 / -10758 m`、`NEXT · -1400 m AT …`、结算深度明细、DST 10、下潜曲线、档案页的大号深度。
+
+English: The hexagon depth crest (map HUD, result corner) shows the number alone, centred; depths in plain text elsewhere keep their unit.
+
+### 8.111 按钮音效，水滴、涟漪、浪花各用自己的打击音（2026-12-24，Kelvin）
+
+* 按钮：新的 `Sounds/button.wav`（按键声）。所有按钮、开关、选项、地图上的歌和入口、暂停键在生效的那一刻响一声（`ClickSound`，由 `Pressable.fire` 调用）；按住后滑动列表不响。音量用设置里原来灰着的「界面音效音量」。
+* 打击音按键种分开：水滴 `hit_tap.wav`（拍手）、涟漪 `hit_drag.wav`（刷纸声里不刺耳的 0.09 秒）、浪花 `hit_tide.wav`（Dash from my eyes 第 4 拍的镲，去掉低频，比 `hit.wav` 低 9 分贝）。没有对应文件的键种用 `hit.wav`，水流不变。以后换声音只要换文件。
+* 自动播放同一时刻不同键种各响一声，同一键种只响一声。
+* 安卓的混音输出没有改，打击音的延迟不变；四个文件开头都没有空白。
+* 这四个文件不进仓库（`.gitignore`）：前三个来自音效素材站，镲来自歌曲。缺了它们游戏照常运行：打击音都用 `hit.wav`，按钮不响。
+
+English: Every button now sounds `Sounds/button.wav` as it fires, at the UI sound volume. DROP, DRAG and TIDE have hit sounds of their own (`hit_tap`, `hit_drag`, `hit_tide`); STREAM keeps `hit.wav`. The Android output is unchanged.
+
+### 8.112 Dash from my eyes 的偏移 60 → 0（2026-12-24，Kelvin）
+
+* 从音频量重拍：全曲分九段，拍点都在 0 毫秒附近（误差约 ±10 毫秒），`offsetMs` 却是 60，所有难度的音符都比音乐晚约 60 毫秒。`song.json` 的 `offsetMs` 改成 0，试听片段的毫秒数跟着减 60（拍数不变）。谱面文件没有改。
+
+English: The beat of "Dash from my eyes" measures at 0 ms all through the song, so its `offsetMs` is 0 instead of 60; the preview's ms follow. The charts are unchanged.
+
+### 8.113 制谱器可以只同步一张谱（2026-12-24，Kelvin）
+
+Kelvin 2026-12-24：「同步的话，放进谱面里面，单独同步一张谱，不和整个歌曲绑定」。
+
+* 制谱器送来的歌曲文件夹里只有一张谱，旁边带着它自己的 `Deep.song.json`（歌名、BPM、变速、offset，难度名跟着谱面）时，`SongImporter` 只换这一张：这首歌在 `KandKGame/Charts` 里的其他难度、`song.json`、音乐和曲绘都不动，缺哪样才补哪样。
+* 这首歌还没有别的有音符的谱面时，照整首导入：音乐、曲绘、`song.json` 一起放进去。
+* 游戏打一张谱时先看它自己的 `<难度>.song.json`，没有才用文件夹的 `song.json`，所以几个难度可以按不同的 BPM 和 offset 写，互不影响。歌名、曲师、画师还是歌曲的。
+* 音乐和游戏里那份不一样、又有别的难度在用时不收，提示改用整首导入，不然别的难度会对不上音乐。
+* 以前按旧文件名（`Surface.json`）导入的歌，先改成新名再放，别的难度不会丢。整首导入会把带来的那几张谱以前单独的 `.song.json` 删掉，用新的 `song.json`。
+* 自带的歌规则不变：只补空的难度，有音符的自带谱面一直用游戏自己的。
+
+English: The Charter can sync a single chart. A song folder with one chart and that chart's own song values (`Deep.song.json`) replaces only that chart; the song's other charts, `song.json`, music and jacket stay, and what is missing is filled in. A chart plays on its own values before the folder's `song.json`. Differing music is refused while other charts use the old one. The game's own charts with notes still win.
+
+### 8.114 氷点的偏移 46 → 0（2026-12-25，Kelvin）
+
+* 从音频量重拍：全曲分十二段，每段结果相差不到 2 毫秒。音频文件里重拍在约 26 毫秒，其中约 25 毫秒是 MP3 编码自带的开头空白，桌面版播放时已经减掉（`Mp3Info.startDelayMs`），所以相对歌曲时间的重拍在 0 附近，`offsetMs` 却是 46，音符比音乐晚约 45 毫秒。`song.json` 的 `offsetMs` 改成 0，试听片段的毫秒数跟着减 46（拍数不变）。谱面文件没有改。
+* 这个 MP3 没有 LAME 信息头，安卓不减开头空白，手机上按推算音乐会比谱面晚约 13 到 25 毫秒（改之前是反过来，音符晚约 21 到 33 毫秒），没有在真机上量过。
+
+English: The beat of 氷点 is at 0 ms of the song time all through (the file's 26 ms less the 25 ms of MP3 start delay the desktop takes off), so its `offsetMs` is 0 instead of 46; the preview's ms follow. The file has no LAME header and Android takes nothing off, so there the music should be some 13 to 25 ms behind the chart; not measured on a device. The charts are unchanged.
+
+### 8.115 水流用拍手声，浪花更响，同时的打击音重叠（2026-12-25，Kelvin）
+
+* 水流头部的打击音和水滴一样（`hit_tap.wav`）。
+* 浪花 `hit_tide.wav` 一共调大 9 分贝，和拍手声差不多响（先加 4 分贝，密集的音乐里仍然听不清）。
+* 同时判定的键各响各的、叠在一起。以前有三处会少响：安卓混音器把 20 毫秒内的同一个声音合成一下；一次按下同时判到键和同拍的浪花时只响键的；自动播放同一时刻同一种键只响一下。现在同一个声音 3 毫秒内的几下对齐到同一帧，n 下响 √n 倍，最多 2 倍；总音量接近满幅时照旧柔和压缩，不爆音。一次按下判到的一组浪花仍是一声。
+* 电脑版同时能放的声音从 16 个加到 64 个，密集处不会缺声。
+
+English: A STREAM's head sounds as a DROP (`hit_tap`), and `hit_tide` is 9 dB louder, about as loud as the clap. Hits at the same time all sound, over each other: the Android mixer no longer plays those of one sound within 20 ms once, a press that judges a note and the TIDE of its beat sounds both, and autoplay sounds every note. n hits of one sound together are √n as loud, at most twice one. The desktop can play 64 sounds at once instead of 16.
+
+### 8.116 打击音和按钮音整体调大（2026-12-25，Kelvin）
+
+* 打击音量开到 100% 也太小：以前 100% 就是把声音文件原样放出来，而文件的峰值已经接近满幅。现在把四个文件本身做响（峰值柔和压缩，长度和起音不变）：`hit.wav`、`hit_tap.wav`、`hit_tide.wav` 各加 6 分贝，涟漪 `hit_drag.wav` 加 11 分贝。按钮声 `button.wav` 同样加 6 分贝。
+* 代码和音量设置没有改，存过的音量照旧，同一个数值就比以前响；安卓和电脑一样。
+* 浪花比拍手声低约 1.5 分贝，涟漪低约 4.5 分贝。叠在一起时混音器照旧柔和压缩。
+
+English: Hit sounds are louder at every volume setting: 100 % played the files as they are, and their peaks were near full scale already. The files themselves are louder now, their peaks rounded off: `hit`, `hit_tap` and `hit_tide` by 6 dB, `hit_drag` by 11 dB, and `button` by 6 dB. No code or setting changed.
+
+### 8.117 双押比单点响一点，涟漪和浪花的开头减弱（2026-12-25，Kelvin）
+
+* 两根手指一起按几乎听不出比一下响。现在同一个声音一起响时，两下是一下的 1.75 倍（原来 1.41），三下以上 2 倍；第二下晚 25 毫秒以内时单独响，按 1.4 倍。100% 音量下混音压缩后，双押实际响约 3.5 分贝。取代 §8.115 的 √n。
+* 涟漪 `hit_drag.wav` 减 4 分贝。
+* 浪花 `hit_tide.wav` 开头约 50 毫秒减 4 到 7 分贝，后面的余音不变。
+
+English: Two fingers together were hardly louder than one: two hits of one sound are now 1.75 times one (was 1.41), three or more twice, and one landing up to 25 ms later sounds on its own at 1.4. `hit_drag` is 4 dB softer; the first 50 ms or so of `hit_tide` are 4 to 7 dB softer, its tail as before.
+
+### 8.118 谱面 4.0：缓动填 1 以上的数，加正向 / 反向（2026-12-25，Kelvin）
+
+* 以前先快后慢只能写成小于 1 的 `ease`，0.5 是 √p，和 2 的 p² 不是一对：√p 一开头猛冲、结尾还带着速度。现在反向的 N 存成 `−N`，按 `1 − (1 − p)^N` 走，正好是 N 反过来放。
+* 谱面文件的 `"format"` 升到 `"4.0"`。旧谱（3.0、5、v4 和更早）照常能读，里面 0 到 1 之间的 `ease` 还是原来的 `p^ease`，样子完全不变。
+* 谱面编辑器只能填 1 或更大的数，旁边的按钮选「正向 / 反向」。旧谱里小于 1 的缓动显示「旧」，不动它就保持原来的曲线，点一下换成最接近的反向。编辑器打开旧谱时照例转成 4.0，原文件进 backups。
+* 所有用缓动的地方共用 `Events.eased`：音符、判定线、轨道、水帘等的事件，故障和扭曲的强度。残影的 `fade` 不是缓动，没有改。
+* 错过的键过线以后按下落结尾的速度继续走；反向的缓动结尾速度是 0，所以停在线上直到算迷失。
+* 0.4.0 及更早打出去的游戏包读不了 4.0 的谱面，游戏和谱面编辑器要一起重打。
+
+English: Chart file version 4.0. A negative `ease` −N is N played backwards, `1 − (1 − p)^N`. Older charts still read, and their eases between 0 and 1 keep the curve `p^ease`, so they look the same. The chart editor takes 1 and above plus a forwards / reversed button; an old ease below 1 is marked 「旧」 and stays until it is changed. Everything eased goes through `Events.eased`. A missed note leaves the line at its fall's end speed, which is 0 for a reversed ease: it stays on the line until it is lost. Game builds made before this cannot read 4.0 charts.
+
+### 8.119 轨道和判定合成一个「轨道」（2026-12-25，Kelvin）
+
+* 以前键有两个轨道：`lane` 是判定的，横移是画出来的，两个可以不一样。现在只有一个：判定那一拍在第几轨，就在第几轨判定，打击特效、水雷、键盘都用它。
+* 谱面 4.0 里横着动写 `laneEvents`，值是真实的轨道号。第一个事件之前是它开头的值，事件结束以后停在最后的值，不再跳回原来的轨道。两个事件相接的那一拍算后一个的开头。落在两轨之间按小数轨道判。
+* 长条按住以后每一刻都按当时的轨道判，手指要跟着走；离开一条半键宽超过 0.1 秒就断。可以换一根手指或另一个键接着按，接住时不会出「空按」。键盘要一路换键。自动播放、按住的光和结束特效都跟着走。
+* 绑在浪花上的键也可以有自己的横移，照样再跟着浪花滑。
+* 旧谱照常能读，画面不变（自带的谱逐个键比对过）。只有画的和判的本来就不在一起的真键，判定挪到画的地方：Confusion Deep 279 到 286 拍 29 个涟漪，氷点 Shallow 348 和 350 拍 4 个涟漪。旧谱里没有按住时横移的真长条。
+* 新类 `elements/LaneCurve`。谱面编辑器去掉单独的轨道输入，只留「轨道」列。
+
+English: A key has one lane: the one it is in at its beat. `laneEvents` (chart 4.0) holds real lane numbers, held outside the events; `offsetX` and `offsetXEvents` are still read and look the same. A held stream is judged where it is at every moment, so the finger or the keys must follow it, and another finger may take it over. Only real keys that were drawn beside the lane they were judged in change: 29 drags in Confusion Deep (beats 279 to 286) and 4 in 氷点 Shallow (348 and 350). See `elements/LaneCurve`.
+
+### 8.120 旧谱里小于 1 的缓动自动换成反向（2026-12-26，Kelvin）
+
+* 取代 §8.118 里「旧谱样子不变」那一条：读谱时 0 到 1 之间的缓动换成倒数的反向（`Events.modernEase`），0.5 → 2 反向，0.35 → 2.86 反向。每段的起点、终点、时间和判定都不变，变的是中途走的快慢。
+* 游戏和谱面编辑器用同一个读法，所以没有转存过的旧谱在游戏里也是新的样子。事件、插入和删除轨道、故障、扭曲、三维 2.x 谱面都一样。
+* 谱面编辑器打开旧谱时照例写回文件；已经是 4.0 但还留着旧缓动的文件也会写回。原文件在 backups，谱面页写着换了几段。「旧」按钮不再需要，去掉了。存过的轨迹模板也一样换。
+* 谱面编辑器升到 4.1；谱面文件版本还是 4.0。
+
+English: An ease between 0 and 1 is read as the reversed curve of its inverse (0.5 → −2), in the game and the chart editor alike; times, end values and judgement stay, the way between differs. This replaces the unchanged look of §8.118. The chart editor writes such a file back when it opens it, a 4.0 one too, with the original in its backups. The editor is 4.1; the chart file version stays 4.0.
+
+### 8.121 新手教程的音乐中间加长 32 秒（2026-12-26，Kelvin）
+
+* `Introduction.wav` 换成新的一版：在长条闪烁（两根潮汐、安魂曲字幕）前面，第 136 拍插进 32 秒新的音乐，全长 2 分 40 秒（原来 2 分 08 秒）。速度还是 120 BPM，`offsetMs` 还是 27。
+* 教程谱面第 136 拍起的音符、判定线和轨道事件、垂判开关整体往后 64 拍；字幕和演出的拍点（`IntroductionGuidelines`）一起挪。第 136 拍以前不变。
+* 新的 136 到 200 拍目前没有音符，也没有字幕。
+
+English: The tutorial's music has 32 s (64 beats) more at beat 136, before the held TIDE STREAM pair, and is 2:40 long; tempo and offset stay. Everything of the chart, the captions and the demos from beat 136 on is 64 beats later. Beats 136 to 200 have no notes and no captions yet.
+
+### 8.122 新手教程谱面清空，等着重写（2026-12-26，Kelvin）
+
+* `assets/Introduction/Shallow.json` 的音符、轨道、判定线和垂判事件全部清空，由 Kelvin 重写。谱师、定数、曲目信息和 §8.121 的音乐不变；谱面版本写成 4.0，谱面编辑器打开时不用再转。
+* 字幕和演出（`IntroductionGuidelines`、`IntroductionScreen`）没有动，还在 §8.121 的拍点上。轨道水雷的外框提示要靠谱里第 256 和 260 拍的水雷才会出现。
+
+English: The tutorial chart is emptied (notes, lane, line and vertical-judge events) for Kelvin to rewrite; the charter, constant, song values and the music of §8.121 stay, and the file is chart version 4.0. The captions and demos are untouched and keep their beats; the outline around the lane mines only shows when the chart has them at beats 256 and 260.
+
+### 8.123 谱面编辑器：锁定事件（2026-12-26，Kelvin）
+
+* 以前在谱面编辑器里拖一个键、改它的判定拍、平移或者按方向键挪它时，它所有的事件都跟着平移。现在事件编辑页多了「锁定事件」按钮：选中的事件（可以多选）锁在自己的拍上，键再怎么挪它们都不动；全部锁着时按钮变成「解锁事件」。事件区里锁着的事件右上角有一个小锁。
+* 粘贴复制的键时，锁着的事件也跟着整体落到新位置。锁定的下落不再跟流速 BPM 重新对齐。
+* 存盘时事件上多一个编辑器用的 `"lock": true`（`ChartUpgrade.EVENT_KEYS`），游戏读谱时跳过它。
+
+English: The chart editor's event page has 锁定事件: the picked events stay on their beats when their key is dragged, retimed, shifted or nudged (解锁事件 when all are locked; a small lock marks them in the event area). A pasted copy still lands whole, and a locked fall no longer follows the flow BPM. The editor-only key `"lock": true` is kept on save; the game skips it.
+
+### 8.124 谱面编辑器：音符区拖长度（2026-12-26，Kelvin）
+
+* 音符区里长条、潮汐、潮汐水雷这些有时长的键，鼠标放到顶端（手机上手指按顶端附近）光标变成上下箭头，按住上下拖就改时长，吸附和放键一样。以前要先单独选中一个、还得点准顶端那几个像素，现在没选中的也能直接拖，拖完它就被选中。
+* 选中的键顶端多画一个小把手。选了好几个有时长的键时，拖其中一个，其他的一起加长或缩短同样的拍数（最短一格）。
+* 另一个键的键头正好在没选中的长条顶端时，点它还是选那个键。
+
+English: In the note area, the top of any key with a length (长条, 潮汐, 潮汐水雷, …) drags its length: the pointer turns into a vertical-resize arrow within 7 px (16 px on phones), no need to select it first; selected ones show a small handle, and dragging one changes every selected long key by as many beats.
+
+### 8.125 潮汐的结束特效跟着它自己走，不再永远画在母线上（2026-12-26，Kelvin）
+
+* 潮汐按完时升起的光带、按住时线上的水位和细光带，以前一律横着画在整条母线上。现在潮汐转了角度、自己有长度、或者被事件移开了母线时，都沿着它自己画（角度、长度、位置照它结束那一刻）；横在母线上的普通潮汐和以前一样。
+* 潮汐水雷封线时的红光同样处理：转过或有长度的沿自己发光。判定范围没有变。
+* 游戏和制谱器预览同时改（`NoteRenderer.ownFrame`、`TideWash.complete` / `drawOwnStreams`）。
+
+English: A TIDE STREAM's end wash, and its level and light bands while it is held, always lay across the whole line. For a stream that is turned, has a length of its own or was moved off its line they now lie along the stream as it is drawn; one lying across its line looks as before. A TIDE STREAM MINE's red block glow follows its bar the same way. Judging is unchanged. Game and chart editor preview alike.
+
+### 8.126 打出浪花共鸣的那一下不再碰到水雷（2026-12-26，Kelvin）
+
+* Kelvin：「我感觉我点到浪花，即便是resonance也会有lost？」以前一次按下先查手指下的水雷，再判浪花，两个都算：浪花记共鸣，同时断连击、加 10,000 分，中间的字只显示 LOST。§7.150 的水雷让位只写了蓝键，没有写浪花。
+* 现在（Kelvin 选「打出共鸣就不碰雷」）：这一下判出浪花共鸣时（单独判，或者和同拍的蓝键、长条头一起判），不碰任何普通水雷和浪花水雷，两条线都一样。水雷还留在那里，另一根手指点到照样 LOST。
+* 打出回响的那一下照旧碰雷。潮汐水雷、轨道水雷的规则没有变。键盘和触屏一样。
+* 代码在 `gameplay/GameEngine`：`touchDown` / `keyDown` 先选出要判的音符（`pickTouch`），再由 `ringsTide` 决定查不查水雷。制谱器用同一份代码。
+
+English: The one press that judges a TIDE RESONANCE (alone, or jointly with a tap or STREAM head of its beat) no longer touches a MINE or TIDE MINE on either line; until now it did both, breaking the combo and costing 10,000. The mine stays pending for any other finger, an ECHO still touches it, and TIDE STREAM MINEs and LANE MINEs are unchanged. `touchDown` and `keyDown` now pick the note first and check the mines after (`GameEngine.ringsTide`).
+
+### 8.127 水雷也给放在两轨之间的蓝键让位（2026-12-26，Kelvin）
+
+* Dash Deep 228~292 拍里，放在两轨之间的蓝键（轨道写整数）旁边半轨常有水雷，手指偏离正中超过键宽的 5% 就会碰到，打得再准也断连击。§7.150 的让位只查同一轨的蓝键和长条头；水雷放在两轨之间时会给两边让位（§8.26），反过来蓝键放在两轨之间却漏了。
+* 现在（Kelvin 选「让位，改判定代码」）：同一条线上，普通水雷离两轨之间的蓝键或长条头不到一轨时，按 §7.150 的规则互扣：水雷让出它的共鸣窗，它的回响窗扣掉水雷的窗口。浪花水雷和潮汐水雷罩着整条线，也给两轨之间的键让位，和对轨道上的键一样。
+* 绑在浪花上的键、轨道水雷、涟漪没有变。所有谱都生效，谱面文件不用改。
+* 代码在 `gameplay/GameEngine.findShadows`、`yieldsBetween`。制谱器用同一份代码。
+
+English: A tap or STREAM head placed between two lanes now gets the §7.150 cut too: a MINE of its line less than a lane away gives up the note's RESONANCE window, and the note's ECHO loses the mine's window. TIDE MINEs and TIDE STREAM MINEs, which cover the whole line, give way to it as they do to lane notes. Until now only notes in a lane were paired, so pressing such a key a little off its centre touched the mine beside it. Keys on a sea, LANE MINEs and DRAGs are unchanged.
+
+### 8.128 谱面编辑器：判定线的事件不再往选中的音符上贴（2026-12-26，Kelvin）
+
+* Kelvin：「我只是想从一个轨道的判定线复制到另一个就报错了」。以前粘贴时只要还选着音符，事件就全往音符上贴，点过目标轨道也不算，于是弹出「这些事件贴不上去」。
+* 现在判定线的事件（高度、倾斜、透明等）总是贴到事件区里最后点过的那条线、那条轨道；还选着几个音符也不影响。粘贴后的提示会写明是哪条轨道。只选中一个音符时事件区显示的是这个音符，仍会提示贴不上，并说明先取消选中。
+* 点天线组或地线组上面的轨道按钮，就算点过这条线（以前要再点一下下面的列）。
+* 提示里的个数改成复制的事件数，以前会乘上选中的音符数。
+
+English: In the chart editor, a judgement line's copied events now always paste on the line and lane last clicked in the event area, even while several notes are still selected; before, any selected notes became the target and the paste was refused. With a single note selected the event area shows that note, so the paste is still refused, now saying what to do. Clicking a lane button makes its group's line the current one, the toast names the lane, and the dialog counts copied events, not events times notes.
+
+### 8.129 去掉「轨道水雷封锁冲突」的误报（2026-12-26，Kelvin）
+
+* Kelvin：「introduction存在轨道水雷冲突问题，这也是bug」「制谱器弹了提示，232拍附近」。
+* 原因：§8.57 起轨道水雷不再封锁轨道，只让同一条线、同一轨道的按键严判，按键放在里面是正常写法；谱面检查却还按以前的规则报「N 处轨道水雷封锁冲突」。
+* 制谱器 `Checks` 不再报这一项，「潮汐水雷封锁冲突」照旧（潮汐水雷仍然封整条线）。水雷的说明文字和 README 改成严判的说法。
+* 游戏读谱日志里同样的一项（`laneMineConflicts`）也删掉。判定没有变，谱面文件不用改。
+
+English: The chart check no longer warns about keys inside a LANE MINE. Since §8.57 a LANE MINE does not block its lane, it only makes the keys there strict, but the editor's check and the game's load report still used the old rule. The TIDE STREAM MINE warning stays, since that one still blocks its whole line. The editor's captions and README now describe the strict rule. Judging and chart files are unchanged.
+
+### 8.130 谱面编辑器：天线轨道的高度改成往屏幕中间为正（2026-12-26，Kelvin）
+
+* Kelvin：「天线的事件有bug：天线的50%应该是也在屏幕中间而不是屏幕外面」。
+* 原因：单条轨道的高度是离母线多远，以前天线、地线都是往上为正。地线填 50% 升到屏幕中间，天线填 50% 却再往上升，跑出屏幕。
+* 现在天线轨道的高度往下为正：天线、地线填 50% 都往屏幕中间走，0% 都是停在母线上。母线自己的高度照旧（0% = 屏幕底，100% = 屏幕顶）。
+* 天线和地线之间复制粘贴高度事件时上下镜像，贴过去的数字不变；轨迹模板也按显示的数字存和套用。
+* 谱面文件和游戏没有变：文件里仍是往上为正，旧谱画出来一样，只是天线轨道以前写的往上的值现在显示成负数。
+
+English: In the chart editor a sky-line lane's own height is now shown positive towards the middle of the screen (downwards), like the ground line's; before, 50% on the sky line rose off the top. Pasting height events between the two lines mirrors them, so the shown numbers stay the same, and trajectory templates follow the shown sign. The shared line's own height is unchanged. The chart file still stores up as positive, so charts look the same in the game; old upward values on sky lanes now show as negative.
+
+### 8.131 潮汐水雷画在潮汐前面（2026-12-26，Kelvin）
+
+* Kelvin：「后出现的潮汐水雷要画在先出现的潮汐前面，主要是introduction 296拍那里」。
+* 原因：以前先判定的画在最上面，所以还按着的潮汐盖住了后来的潮汐水雷；天线潮汐经过的地方，地线潮汐水雷的红色长条整段不画；潮汐的光又叠在红色波浪上，把它冲白。
+* 现在浪花水雷、潮汐水雷都在普通浪花、潮汐之后画。潮汐水雷的红色长条不再被天线潮汐挖掉；它到线以后，同一条线上被它盖住的那一段潮汐波浪和光不画。
+* 只改画法，判定没有变。制谱器预览用同一套代码，也一样。
+
+English: TIDE MINEs and TIDE STREAM MINEs are now drawn after the ordinary TIDEs and TIDE STREAMs, so a mine that comes later shows in front of a stream still being held. A ground TIDE STREAM MINE's red band is no longer knocked out under a sky TIDE STREAM, and once it has landed, the stretch of the other TIDE's wave and glow it covers on that line is left out instead of bleaching it. Drawing only; judging is unchanged. The chart editor's preview shares the code.
+
+### 8.132 制谱器：多边形水帘、漩涡的点可以一个一个拖（2026-12-26，Kelvin）
+
+* Kelvin：「多边形水帘现在的那几个点怎么调不聊了」。
+* 原因：2026-12-11 为了减少自由度，拖多边形的任何一个点都改成整块等比放大缩小。
+* 现在在预览里拖哪个点，就只动哪个点，水帘转过角度也跟着指针走。整块放大缩小用右边的「大小」。圆形不变。漩涡一样。
+* 只改制谱器，谱面格式和游戏没有变。
+
+English: In the chart editor, dragging a point of a polygon curtain or veil in the preview now moves that point alone; since 2026-12-11 it scaled the whole shape, which the 大小 field still does. Circles, the chart format and the game are unchanged.
+
+### 8.133 有长度的浪花水雷、潮汐水雷只在画出来的那一段碰人（2026-12-26，Kelvin）
+
+* Kelvin 说谱面检查的问题还在，剩下的是 Introduction 296 拍「1 处潮汐水雷封锁冲突」：那根潮汐水雷只画在右边 3 轨，判定却封住整条地线，按住 −3 轨的长条也会 LOST。选定「只在画出来的那段碰人」。
+* 现在写了 `width` 的 `tideMine`：手指在画出来的那一段里才碰到，横移、长度变化、旋转都跟着；键盘按那条轨道的中线、空格按画面中间算。没写 `width` 的照旧是整条线。
+* 让位和严判也只管落在这一段里的键，外面的键照常有回响。浪花、潮汐可以在旁边按，所以只有水雷盖住整个画面时才互扣。
+* 制谱器的「潮汐水雷封锁冲突」用同一条规则。普通浪花、潮汐的判定没有变，谱面文件不用改。
+
+English: A TIDE MINE or TIDE STREAM MINE with a length of its own (`width`) is now touched only along the part that is drawn, sliding, resizing and turning with it; before, the length was only visual and it covered its whole line. It gives way to, and makes strict, only the keys that lie in that part. The editor's block check uses the same rule. Mines across the window and ordinary TIDEs judge as before.
+
+### 8.134 新手教程的解说文字跟上新谱面（2026-12-26，Kelvin）
+
+* 新加（中英文都有）：涟漪（137 拍）；判定线可能会上升、下降，或者旋转（167 拍）；按键并不一定要出现在轨道内哦（180.5 拍）；注意观察垂判提示（191.75 拍，和箭头同时出现）；有时候浪花也可以充当判定线（247 拍）。
+* 200 拍换成「背叛你的人会闪烁红色的光芒。与其躲避，不如正面迎敌，击溃他们。」。原来在这里的安魂曲两段挪到结尾的对白占位（287.5 拍、298.5 拍）。
+* Kelvin：「所有水雷相关的不要明说」。去掉「水雷」「轨道水雷」两段说明、演示水雷和轨道外框提示；旧的「浪花也能当判定线」（264.5 拍）也去掉。
+* 214~228 拍不再闪「上下各占半个屏幕」的提示，那时已经是无垂判。
+* 只改字幕和提示，谱面和判定没有变。
+
+English: The tutorial's captions now follow Kelvin's new chart: new ones for RIPPLEs, moving lane lines, keys between lanes, the 垂判 arrows and a TIDE as the line. The caption at beat 200 now hints at the red light, and the requiem that was there closes the song in place of the empty dialogue lines. MINEs are no longer explained: their two captions, the demo mine and the lane outlines are gone, and so is the half-screen pulse at 214-228, where 垂判 is off. The chart and judging are unchanged.
+
+### 8.135 新手教程：标题不提前出现、进入和水帘不卡，结算显示等级（2026-12-26，Kelvin）
+
+* Kelvin：「点金tutorial的时候，标题的Welcome to就已经出现了，虽然很淡。然后从设置界面进入tutorial的过程卡了很久」「打完以后旁边不要显示completed，正常显示等级」「最高combo的那个角标有时候会跟resonance chain重合」「出现水帘的时候卡了一下」。
+* 标题：打击音对齐会让谱面提前一点走，倒数时拍子停在 0 过一点，标题已经开始淡入。现在倒数结束前不画任何解说文字，前两句也从 0.5 拍开始。
+* 进入教程：教程画面、水帘的着色器原来都是点进去才准备，第一次画水帘和中文字又各占一整帧。现在教程画面和水帘在游戏启动时准备好，着色器只编译一份、两个打歌画面共用，中文字在加载画面里分几帧画。启动会因此稍微变长。
+* 水帘：有水帘或漩涡的谱面从加载画面起就用同一套画法，水帘出现的那一帧不用再临时准备。
+* 结算：教程不再盖 COMPLETE 章，按分数显示等级，和别的歌一样；中途跳过也按当时的分数算。
+* 结算右端的总键数挪到连击条上面，连击条多长都不会压住它。
+
+English: The tutorial's opening title no longer shows during the countdown: hit-sound alignment runs the chart slightly ahead, so its clock waited just past beat 0. Captions are now drawn only once the song starts. The tutorial screen and the curtain shaders are prepared at launch, shared by both gameplay screens, and the Chinese glyphs are drawn over several loading frames, so opening the tutorial no longer stalls; launch takes a little longer. Charts with curtains or veils draw through the scene buffer from the loading cover on, which removes the hitch when the curtain appears. The tutorial's result shows the ordinary grade instead of a COMPLETE seal, and the total note count sits above the chain bar, clear of it at any length.
+
+### 8.136 水帘单独用一个小着色器，不再占启动时间（2026-12-26，Kelvin）
+
+* Kelvin：「那这不行啊，治标不治本。万一以后有水帘很多的谱呢」。§8.135 把水帘的准备挪到了游戏启动时，这一条取代那个做法。
+* 原因：水帘和漩涡共用一个很大的着色器，只有水帘的谱也要编译漩涡的光网、水面和故障效果。现在水帘有自己的小着色器，只含它用到的部分；漩涡的那份只有带漩涡的谱才编译。两个打歌画面仍共用一份。
+* 游戏启动时不再准备水帘。没有水帘和漩涡的谱，加载时也不再编译它们的着色器。
+* 准备只跟着色器有关，跟水帘有几个无关：60 块水帘的测试谱和 1 块的加载时间一样。
+* 画面没有变。
+
+English: The curtain now has a shader program of its own. It shared the veil's, so a chart with curtains only also compiled the caustic net, the skin and the glitch. This replaces the launch-time warm-up of §8.135: nothing is prepared for curtains when the game starts, and a chart with neither curtains nor veils no longer compiles their shaders. The cost does not depend on how many curtains a chart has. The picture is unchanged.
+
+### 8.137 新手教程：判定说明改成垂直判定，水滴和水流分水底 / 水面（2026-12-27，Kelvin）
+
+* Kelvin：「judgement的信息要改成垂直判定了」「就是introduction里面」「streams也分bottom和surface，drop的sky变成surface」。
+* 58.5 拍的「上下各占半个屏幕」改成「垂直判定：点音符所在的那条轨道就行，高低不限」；水滴、浪花、潮汐的说明不再提上半屏、下半屏。
+* 水滴分「水底水滴 / 水面水滴」（原来是地面 / 天空），水流分「水底水流」（104.5 拍）和「水面水流」（112.5 拍，新加的一条）。英文是 BOTTOM / SURFACE。
+* 58.5~136 拍判定区的闪烁提示去掉，它表示的是旧的半屏判定。谱面和判定没有改。
+
+English: The tutorial now explains vertical judgement (a note's lane counts at any height) instead of half the screen per line, and the DROP, TIDE and TIDE STREAM captions follow. DROPs and STREAMs are named BOTTOM / SURFACE, with a new caption for the surface STREAM at beat 112.5. The zone hint no longer pulses there. The chart and judging are unchanged.
+
+### 8.138 进教程的停留缩短，结算去掉总键数（2026-12-27，Kelvin）
+
+* 从设置进教程，水面合上以后至少停 0.6 秒（`TransitionLayer.DIVE_TUTORIAL_COVER`，原来和重来一样是 1.5 秒）。选歌进游戏的 4.5 秒、重来的 1.5 秒不变。
+* 结算画面连击条右端灰色的总键数去掉。Kelvin：「这个数干脆不要了」。取代 §8.135 最后一条。
+
+English: The cover into the tutorial stays closed at least 0.6 s instead of 1.5 s; starting and retrying a song are unchanged. The grey note count at the right end of the result's chain bar is gone.
+
+### 8.139 加载画面不因为水帘停住（2026-12-27，Kelvin）
+
+* Kelvin：「就算要卡顿，也不要让加载界面卡顿」。
+* 有水帘的谱，加载时原来在一帧里把整块水帘画一遍，显卡驱动在那一帧里完成所有着色器，水面动画就停住了。现在每一步先只画几个像素，一帧一步（`VeilRenderer.warmStep`），最后再整个画一遍。
+* 水帘的模糊从一个着色器拆成三个小的，每帧只准备一个。
+* 背景曲绘和它的着色器也各占一帧，不再和打歌画面的第一帧挤在一起；所有歌都这样。
+* 画面没有变。
+
+English: The loading cover no longer stops for a chart with curtains. The whole curtain was drawn once in a single covered frame, where the GPU driver finished every shader it uses; now each pass first draws a few pixels, one pass a frame, and its blur is three small programs instead of one. The backdrop art and its shader get frames of their own for every song, before the first frame of play. The picture is unchanged.
+
+### 8.140 谱面版本 4.1，制谱器 4.1.1（2026-12-27，Kelvin）
+
+* Kelvin：「把谱面版本统一升到4.1，和制谱器同步，制谱器版本为4.1.1」。谱面文件写 `"format": "4.1"`，内容和 4.0 一样；`"4.x"` 都按同一种格式读，所以 4.0 的程序也读得了。自带的谱面全部转成 4.1，画面和判定不变。游戏版本还是 0.4.0。
+* 制谱器：同步到游戏的名单补上氷点 Shallow，它现在是游戏自带的谱。
+* 整理代码：去掉没用到的字段、局部变量和 import，行为不变。
+
+English: Chart files are version 4.1, to go with the Charter (4.1.1). The content is that of 4.0 and every "4.x" is read alike. The bundled charts are all converted; they look and judge as before. The game stays 0.4.0. The Charter's list of the game's own charts gains 氷点 Shallow. Unused fields, locals and imports are gone.

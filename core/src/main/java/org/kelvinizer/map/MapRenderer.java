@@ -1012,8 +1012,9 @@ final class MapRenderer {
         float cd = songs ? R * 0.74f : R * 0.54f, rd = songs ? R * 0.42f : R * 0.54f;
         float ring = songs ? R * 0.6f : R * 0.56f;
         thumb(b, base % slotCount, cx, cy, cd, dim, a);
-        for (int i = 0; i < 6; i++) {
-            float ang = MathUtils.HALF_PI + i * MathUtils.PI2 / 6f;
+        int around = MathUtils.clamp(slotCount - 1, 1, 6); // six songs: five round the middle one, none twice
+        for (int i = 0; i < around; i++) {
+            float ang = MathUtils.HALF_PI + i * MathUtils.PI2 / around;
             thumb(b, (base + 1 + i) % slotCount, cx + ring * MathUtils.cos(ang),
                 cy + ring * MathUtils.sin(ang), rd, dim, a);
         }

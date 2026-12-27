@@ -36,8 +36,8 @@ import java.util.List;
  *       also covers every beat before it. All beat / ms conversion goes through {@link #beatToMs},
  *       {@link #msToBeat} and {@link #msBetween} ({@link Note#judgementMs()}, {@link Note#endMs()},
  *       {@link #lastNoteEndBeat()} / {@link #lastNoteEndMs()}).</li>
- *   <li>{@link #curtains()}: the curtains (水帘, CHART_FORMAT §6.1), set once by the loader before the chart
- *       is shared.</li>
+ *   <li>{@link #veils()}: the veils (CHART_FORMAT_v4 §6.10), set once by the loader before the chart is
+ *       shared.</li>
  * </ul>
  *
  * <p>The arrays returned by the accessors are the chart's own (no copies, so reading them never
@@ -88,6 +88,7 @@ public final class Chart {
     private FileHandle chartFile;
     private FileHandle musicFile;
     private FileHandle jacketFile;
+    private Veil[] veils = NO_VEILS;
     private Veil[] curtains = NO_VEILS;
 
     /** Same as the full constructor with {@code offsetMs} 0 (beat 0 = song time 0 ms). */
@@ -638,32 +639,26 @@ public final class Chart {
     /** @return number of LANE MINEs (mines with a duration; part of {@code count(MINE)}). */
     public int laneMineCount() { return laneMineTotal; }
 
-    /**
-     * Counts the notes a LANE MINE would block (ARCHITECTURE §20 loader rule): tap / hold heads
-     * and plain mines of the same line and lane whose judgement time lies in the mine's block
-     * window {@code [judgementMs − leadMs, endMs)}. A note inside two such windows counts twice.
-     *
-     * @param leadMs how long before its judgement a LANE MINE starts blocking ({@code Params.LANE_MINE_LEAD_MS}, 0)
-     */
-    public int laneMineConflicts(double leadMs) {
-        if (laneMineTotal == 0) return 0;
-        int count = 0;
-        for (Note m : mines) {
-            if (!m.isLaneMine()) continue;
-            int k = m.line().ordinal() * lanes.length + m.laneIndex;
-            double from = m.judgementMs - leadMs;
-            double to = m.endMs;
-            for (Note o : laneNotes[k]) {
-                if (o.judgementMs >= from && o.judgementMs < to) count++;
-            }
-            for (Note o : laneMines[k]) {
-                if (o != m && !o.isLaneMine() && o.judgementMs >= from && o.judgementMs < to) count++;
-            }
-        }
-        return count;
-    }
+    // ------------------------------------------------------------------ veils
 
-    // ------------------------------------------------------------------ curtains
+    /** @return the veils (CHART_FORMAT_v4 §6.10) in file order; the chart's own array, callers must not modify it. */
+    public Veil[] veils() { return veils; }
+
+    /**
+     * Sets the veils: the loader does, before the chart is shared, and so may an editor that builds a chart.
+     * Null entries and veils without a usable shape ({@link Veil#isValid}) are left out.
+     */
+    public void setVeils(List<Veil> list) {
+        if (list == null || list.isEmpty()) {
+            veils = NO_VEILS;
+            return;
+        }
+        ArrayList<Veil> keep = new ArrayList<>(list.size());
+        for (Veil v : list) {
+            if (v != null && v.isValid()) keep.add(v);
+        }
+        veils = keep.isEmpty() ? NO_VEILS : keep.toArray(new Veil[0]);
+    }
 
     /** @return the curtains (水帘, CHART_FORMAT §6.1) in file order; the chart's own array, do not modify it. */
     public Veil[] curtains() { return curtains; }
@@ -724,21 +719,12 @@ public final class Chart {
     /** @return for each of {@link #vJudgeBeats()}, true for 垂判; the chart's own array, do not modify it. */
     public boolean[] vJudgeOn() { return vjOn; }
 
-    /**
-     * Sets the curtains: the loader does, before the chart is shared, and so may an editor that builds a chart. Null
-     * entries and curtains without a usable shape ({@link Veil#isValid}) are left out. Curtains only blur and never
-     * block a touch.
-     */
+    /** Sets the curtains, as {@link #setVeils} sets the veils; curtains only blur and never block a touch. */
     public void setCurtains(List<Veil> list) {
-        if (list == null || list.isEmpty()) {
-            curtains = NO_VEILS;
-            return;
-        }
-        ArrayList<Veil> keep = new ArrayList<>(list.size());
-        for (Veil v : list) {
-            if (v != null && v.isValid()) keep.add(v);
-        }
-        curtains = keep.isEmpty() ? NO_VEILS : keep.toArray(new Veil[0]);
+        Veil[] keep = veils;
+        setVeils(list);
+        curtains = veils;
+        veils = keep;
     }
 
     // ------------------------------------------------------------------ files
@@ -787,7 +773,6 @@ public final class Chart {
         int distortionsFixed;
         int distortionsIgnored;
         int heightEventsIgnored;
-        int laneMineConflicts;
         int pivotsFixed;
         int veilsFixed;
         int veilsDropped;
@@ -826,7 +811,7 @@ public final class Chart {
         public int glitchesFixed() { return glitchesFixed; }
         /** @return notes of a v1 chart whose {@code glitch} was ignored (v1 charts get no glitches). */
         public int glitchesIgnored() { return glitchesIgnored; }
-        /** @return notes whose {@code distortion} had to be sanitised (CHART_FORMAT_v4 §6.11; curtains: veilsFixed). */
+        /** @return notes whose {@code distortion} had to be sanitised (CHART_FORMAT_v4 §6.11; veils: veilsFixed). */
         public int distortionsFixed() { return distortionsFixed; }
         /** @return notes of a v1 chart whose {@code distortion} was ignored. */
         public int distortionsIgnored() { return distortionsIgnored; }
@@ -836,19 +821,13 @@ public final class Chart {
          */
         public int heightEventsIgnored() { return heightEventsIgnored; }
         /**
-         * @return tap / hold heads and plain mines inside a LANE MINE's block window on the same
-         *         line and lane ({@link Chart#laneMineConflicts}); the chart still loads, the
-         *         tutorial checker forbids them
-         */
-        public int laneMineConflicts() { return laneMineConflicts; }
-        /**
          * @return notes whose {@code pivot} was not two finite numbers (CHART_FORMAT_v4 §6.1.1; read as far
          *         as it went, a missing or bad coordinate 0)
          */
         public int pivotsFixed() { return pivotsFixed; }
-        /** @return curtains whose values had to be sanitised. */
+        /** @return veils whose values had to be sanitised (CHART_FORMAT_v4 §6.10). */
         public int veilsFixed() { return veilsFixed; }
-        /** @return curtains dropped: not an object, or a polygon with fewer than 3 usable points. */
+        /** @return veils dropped: not an object, or a polygon with fewer than 3 usable points. */
         public int veilsDropped() { return veilsDropped; }
 
         /** @return true when nothing was fixed or dropped. */
@@ -857,7 +836,7 @@ public final class Chart {
                 && invalidTimes == 0 && unknownLines == 0 && autoAddedLanes == 0 && rejectedLanes == 0
                 && trailsFixed == 0 && trailsIgnored == 0 && glitchesFixed == 0 && glitchesIgnored == 0
                 && distortionsFixed == 0 && distortionsIgnored == 0
-                && heightEventsIgnored == 0 && laneMineConflicts == 0 && pivotsFixed == 0
+                && heightEventsIgnored == 0 && pivotsFixed == 0
                 && veilsFixed == 0 && veilsDropped == 0 && messages.isEmpty();
         }
 
@@ -879,10 +858,9 @@ public final class Chart {
             append(sb, "distortion(s) sanitised", distortionsFixed);
             append(sb, "distortion(s) of a v1 chart ignored", distortionsIgnored);
             append(sb, "HeightEvents of a v1 chart ignored", heightEventsIgnored);
-            append(sb, "note(s) inside a LANE MINE's block window", laneMineConflicts);
             append(sb, "pivot(s) sanitised", pivotsFixed);
-            append(sb, "curtain(s) sanitised", veilsFixed);
-            append(sb, "curtain(s) dropped", veilsDropped);
+            append(sb, "veil(s) sanitised", veilsFixed);
+            append(sb, "veil(s) dropped", veilsDropped);
             for (String s : messages) sb.append("; ").append(s);
             return sb.toString();
         }

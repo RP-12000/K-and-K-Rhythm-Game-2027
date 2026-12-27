@@ -32,7 +32,7 @@ final class MapCamera {
     /** Displayed camera centre and zoom (OrthographicCamera semantics: larger zoom = see more). */
     float x = MapStyle.CENTRE_X, y = 0f, zoom = 1f;
     private float rx = MapStyle.CENTRE_X, ry = 0f, rz = 1f;
-    private float vx, vy, vz;
+    private float vx, vy;
     private boolean held, pinching;
     private float viewHudW = 1920f, viewHudH = 1080f;
     private float minX, maxX, minY, maxY;
@@ -125,7 +125,7 @@ final class MapCamera {
         diving = false;
         held = false;
         pinching = false;
-        vx = vy = vz = 0f;
+        vx = vy = 0f;
         rz = MathUtils.clamp(z, MapStyle.ZOOM_MIN, zMax);
         zoom = rz;
         computeBounds(zoom);
@@ -204,7 +204,7 @@ final class MapCamera {
     void grab() {
         held = true;
         gliding = false;
-        vx = vy = vz = 0f;
+        vx = vy = 0f;
         sCount = 0;
         idle = 0f;
     }
@@ -327,7 +327,7 @@ final class MapCamera {
         diving = false;
         held = false;
         pinching = false;
-        vx = vy = vz = 0f;
+        vx = vy = 0f;
         idle = 0f;
     }
 

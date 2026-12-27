@@ -128,6 +128,7 @@ public class Segmented {
         float sw = segW();
         boolean overPressed = i >= 0 && px >= x + pressedIndex * sw - Ui.slop()
             && px <= x + (pressedIndex + 1) * sw + Ui.slop();
+        if (overPressed) ClickSound.play();
         if (overPressed && pressedIndex != selected) {
             selected = pressedIndex;
             pos.setTarget(selected);

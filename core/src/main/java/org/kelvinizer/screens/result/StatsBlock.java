@@ -7,13 +7,12 @@ import org.kelvinizer.ui.Fonts;
 import org.kelvinizer.ui.Theme;
 
 /**
- * 结算画面曲绘下面的统计：左边共鸣连击和最大连击（同一条线，上面蓝条、下面紫条，线右端是音符总数）、早晚和平均偏差，
+ * 结算画面曲绘下面的统计：左边共鸣连击和最大连击（同一条线，上面蓝条、下面紫条）、早晚和平均偏差，
  * 右边共鸣、回响、迷失和水雷的数量（共鸣下面一行 PERFECT），以及自动游玩时 NEW BEST 位置上的 AUTOPLAY 标签。
  * 比 16:8.5 宽的手机上这些统计排成中间一栏，判定数上面一条分隔线（第八版）。
  *
  * <p>The numbers under the jacket (Kelvin 2026-10-19 06:28, round 7): RESONANCE CHAIN and MAX COMBO on one line
- * (05:12 「resonance chain/max combo可以了」: the chain's bar above it, the combo's below, the note count at its right
- * end), the EARLY / LATE / AVG line under them (it opens nothing since 17:48), and right of them the
+ * (05:12 「resonance chain/max combo可以了」: the chain's bar above it, the combo's below), the EARLY / LATE / AVG line under them (it opens nothing since 17:48), and right of them the
  * RESONANCE, ECHO, LOST and MINES counts with PERFECT under RESONANCE (tap → its early / late split); MINES shows
  * 0 / 0 on a chart without mines too (02:40 「没有水雷也表0/0」). Plus the AUTOPLAY pill in the best line's place: no
  * clear badge since round 8 (14:43 「结算界面的“clear/full combo/all resonance”也去掉吧」; a full combo shows in the
@@ -126,8 +125,8 @@ public final class StatsBlock {
 
     /**
      * RESONANCE CHAIN and MAX COMBO (DESIGN §18.2) on one line: the chain's bar above it in the RESONANCE colour, the
-     * combo's under it in the ECHO purple, each label (in its bar's colour) with the value after it, and the note
-     * count at the line's right end. Starts after the count rows.
+     * combo's under it in the ECHO purple, each label (in its bar's colour) with the value after it. The note
+     * count at the right end went on 2026-12-26 (Kelvin 「这个数干脆不要了」). Starts after the count rows.
      */
     private void drawChain(ResultModel m, ResultLayout l, float t, float alpha) {
         float start = Choreo.ROWS_T + 4 * Choreo.ROWS_STAGGER;
@@ -151,7 +150,6 @@ public final class StatsBlock {
             a);
         q.digits(l.chainValueCap, Math.round(m.maxCombo * cp), true, x0 + slide + lw + 12f * s, l.comboBase,
             Align.left, Theme.INK1, a);
-        q.text(Fonts.Role.UI, 14f * s, m.notesText, l.chainX1, ly + 8f * s, Align.right, Theme.INK3, a);
     }
 
     /**

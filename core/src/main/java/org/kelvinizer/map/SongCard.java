@@ -221,7 +221,7 @@ final class SongCard {
      */
     private float headY, bandTop, bandBot, titleBase, artistBase, ringX, ringY, ringR, scoreBase, depthBase;
     private final float[] gaps = new float[4];
-    private float sheetTop, base, fullK;
+    private float sheetTop, base;
 
     SongCard(Draw draw, Fonts fonts, MapWorld world, ThumbAtlas thumbs, MapRenderer renderer, SongLibrary library,
              ProfileStore profiles, final Actions actions) {
@@ -573,7 +573,6 @@ final class SongCard {
             sheetTop = Ui.bottom() + Math.max(0f, pos);
             float peekTop = Ui.bottom() + peekH();
             base = Ui.safeBottom() + Math.min(0f, sheetTop - peekTop);
-            fullK = MathUtils.clamp((pos - peekH()) / (fullH() - peekH()), 0f, 1f);
             float sl = Ui.safeLeft() + pad, sr = Ui.safeRight() - pad;
             cx0 = sl;
             cx1 = sr;

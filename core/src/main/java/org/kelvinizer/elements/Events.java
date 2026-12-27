@@ -12,7 +12,7 @@ import java.util.List;
  * <p>One eased keyframe segment of an animated chart value (immutable). Times are in beats.
  *
  * <p>Inside {@code [startTime, endTime]} the value is
- * {@code initial + (final − initial) · p^exponent} with {@code p = (t − start) / (end − start)}
+ * {@code initial + (final − initial) · eased(p, exponent)} ({@link #eased}) with {@code p = (t − start) / (end − start)}
  * ({@link #valueAt(float)}). Outside every event of a list, {@link #calculateValue} returns the
  * channel's base value, <b>not</b> the last final value: charts hold a value by adding a
  * constant event (e.g. the window squeeze of the shipped charts holds 0..1920 with a 526–562
@@ -109,14 +109,47 @@ public final class Events {
 
     /**
      * @return the eased value at {@code time}: the final value for a zero-length event or after
-     *         the end, otherwise {@code initial + (final − initial)·p^exponent}
+     *         the end, otherwise {@code initial + (final − initial) · eased(p, exponent)}
      */
     public float valueAt(float time) {
         if (endTime == startTime || time > endTime) {
             return finalValue;
         }
         return (float) (initialValue + (finalValue - initialValue)
-            * Math.pow((time - startTime) / (endTime - startTime), exponent));
+            * eased((time - startTime) / (endTime - startTime), exponent));
+    }
+
+    /**
+     * The one easing curve of every event, glitch and distortion: {@code p^exponent}; a negative exponent is the curve
+     * of its positive one played backwards, {@code 1 − (1 − p)^−exponent} (chart file version 4.0, Kelvin 2026-12-25),
+     * so −2 is 2 reversed. The readers turn an older chart's 0..1 into a reversed one ({@link #modernEase}).
+     *
+     * @param p how much of the time has passed, 0..1
+     * @return how much of the way is done
+     */
+    public static double eased(double p, float exponent) {
+        if (exponent < 0f) return 1.0 - Math.pow(1.0 - p, -exponent);
+        return Math.pow(p, exponent);
+    }
+
+    /**
+     * What a chart file's ease is read as (Kelvin 2026-12-26: 「识别到旧版本的那种缓动事件自动转成新的」): one between 0 and 1,
+     * the old way to write fast-then-slow, becomes the reversed curve of its inverse, 0.5 → −2; any other stays.
+     */
+    public static float modernEase(float exponent) {
+        if (!(exponent > 0f && exponent < 1f)) return exponent;
+        float n = Math.round(100f / Math.max(0.05f, exponent)) / 100f;
+        return n > 1f ? -n : 1f;
+    }
+
+    /** @return the slope of {@link #eased} at p = 1: the exponent, 0 for a reversed curve (it slows to a stop). */
+    static float endSlope(float exponent) {
+        return exponent == -1f ? 1f : Math.max(0f, exponent);
+    }
+
+    /** @return {@code exponent} with its size clamped to {@code min}..{@code max} (1..max for a reversed one). */
+    static float clampEase(float exponent, float min, float max) {
+        return exponent < 0f ? Math.max(-max, Math.min(-1f, exponent)) : Math.max(min, Math.min(max, exponent));
     }
 
     /**

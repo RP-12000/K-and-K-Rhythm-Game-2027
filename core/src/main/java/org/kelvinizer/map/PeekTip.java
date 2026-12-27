@@ -25,7 +25,7 @@ final class PeekTip {
     private final MapRenderer r;
     private MapNode node;
     private boolean shown;
-    private float k, t;
+    private float k;
     private final StringBuilder[] score = new StringBuilder[4];
     private final int[] lead = new int[4];
     private final Color c1 = new Color();
@@ -41,7 +41,6 @@ final class PeekTip {
     void show(MapNode n) {
         node = n;
         shown = true;
-        t = 0f;
         for (int i = 0; i < 4; i++) {
             StringBuilder sb = score[i];
             sb.setLength(0);
@@ -67,7 +66,6 @@ final class PeekTip {
     }
 
     void update(float dt) {
-        t += dt;
         if (shown) k = Math.min(1f, k + dt / IN_T);
         else {
             k = Math.max(0f, k - dt / OUT_T);

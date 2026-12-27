@@ -281,8 +281,6 @@ public final class Fonts implements Disposable {
         boolean shared;
         PixmapPacker own;
         int area;
-        /** Set when it could not be made (the GL thread then makes it itself, as before). */
-        RuntimeException error;
     }
 
     /** Creates the service; generators and fonts are created lazily (or via {@link #prewarm}). */
@@ -1312,7 +1310,6 @@ public final class Fonts implements Disposable {
             r.data = null;
             r.own = null;
             r.shared = false;
-            r.error = ex;
             return r;
         }
     }

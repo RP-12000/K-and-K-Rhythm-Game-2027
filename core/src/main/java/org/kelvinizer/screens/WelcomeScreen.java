@@ -15,6 +15,7 @@ import org.kelvinizer.screens.shell.Tappable;
 import org.kelvinizer.transition.TransitionLayer;
 import org.kelvinizer.ui.Anim;
 import org.kelvinizer.ui.Backdrop;
+import org.kelvinizer.ui.ClickSound;
 import org.kelvinizer.ui.Button;
 import org.kelvinizer.ui.Draw;
 import org.kelvinizer.ui.Fonts;
@@ -673,6 +674,7 @@ public class WelcomeScreen extends ShellScreen {
         game.backdrop().touch(x, y);
         for (int i = 0; i < 3; i++) glyphGlitch[i].trigger(GlitchText.Level.G2, clock, 0.25f);
         Haptics.light();
+        ClickSound.play();
         if (game.profiles().isFirstRun()) {
             game.transitionTo(game.firstRun(), TransitionLayer.Style.IRIS, x, y);
         } else {

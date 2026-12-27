@@ -27,7 +27,7 @@ import java.util.Set;
  * 把旧谱面（v1–v4）一次性转换成 v5 的工具：歌曲信息写进 {@code song.json}，谱面编辑器的键保留；转换前后逐项比对，一致才写入。
  *
  * <p>Converts the old charts (v1–v4) of song folders to format v5 (CHART_FORMAT §7): each chart is read as before,
- * written as v5 and read back, and the two models are compared value by value (every note, lane, line and curtain); a
+ * written as v5 and read back, and the two models are compared value by value (every note, lane, line and veil); a
  * folder is written only when every chart in it matches and its charts agree on the song values, which go into
  * {@code song.json} (its other keys kept). The Charter's own keys are kept: {@code iterations}, {@code flowBpmList}
  * and {@code fallBy} move into {@code "editor"}, and {@code rel} / {@code flow} stay on their note events. A desktop
@@ -40,11 +40,14 @@ public final class ChartUpgrade {
     /** Editor-only top-level keys of the old charts, moved into {@code "editor"}. */
     private static final String[] EDITOR_KEYS = {"iterations", "flowBpmList", "fallBy"};
     /** Editor-only keys of old note events, kept on the v5 events. */
-    private static final String[] EVENT_KEYS = {"rel", "flow"};
+    private static final String[] EVENT_KEYS = {"rel", "flow", "lock"};
     private static final String[][] NOTE_CHANNELS = {
         {"MovementEvents"}, {"RotationEvents"}, {"DisappearEvents", "OpacityEvents"}, {"HeightEvents"},
-        {"OffsetXEvents", "offsetXEvents"}, {"OrbitXEvents", "orbitXEvents"}, {"OrbitYEvents", "orbitYEvents"},
-        {"OrbitRadiusEvents", "orbitRadiusEvents"}, {"OrbitAngleEvents", "orbitAngleEvents"}};
+        {"laneEvents", "OffsetXEvents", "offsetXEvents"}, {"OrbitXEvents", "orbitXEvents"},
+        {"OrbitYEvents", "orbitYEvents"}, {"OrbitRadiusEvents", "orbitRadiusEvents"},
+        {"OrbitAngleEvents", "orbitAngleEvents"}};
+    /** {@link #NOTE_CHANNELS}' lane curve: an older chart's gets events where the key shows ({@link LaneCurve}). */
+    private static final int LANE = 4;
 
     private ChartUpgrade() {
     }
@@ -156,7 +159,7 @@ public final class ChartUpgrade {
         r.problems.addAll(problems);
         r.song = SongInfo.of(a);
         int written = countEventKeys(new JsonReader().parse(json).get("notes"), "positionEvents", "rotationEvents",
-            "opacityEvents", "heightEvents", "offsetXEvents", "orbitXEvents", "orbitYEvents", "orbitRadiusEvents",
+            "opacityEvents", "heightEvents", "laneEvents", "orbitXEvents", "orbitYEvents", "orbitRadiusEvents",
             "orbitAngleEvents");
         r.eventKeysKept = written;
         r.eventKeysDropped = kept[0] - written;
@@ -184,8 +187,9 @@ public final class ChartUpgrade {
         if (notes == null) return;
         Map<String, ArrayDeque<Note>> byKey = new HashMap<>();
         for (Note n : chart.notes()) {
-            byKey.computeIfAbsent(noteKey(n.type().json, n.line().json, n.type().inLane() ? n.lanePos() : 0f,
-                n.judgement()), k -> new ArrayDeque<>()).add(n);
+            float lane = !n.type().inLane() || n.free() ? 0f : Float.isNaN(n.writtenAt()) ? n.lanePos() : n.writtenAt();
+            byKey.computeIfAbsent(noteKey(n.type().json, n.line().json, lane, n.judgement()),
+                k -> new ArrayDeque<>()).add(n);
         }
         for (JsonValue v = notes.child; v != null; v = v.next) {
             List<List<Map<String, Object>>> keys = new ArrayList<>();
@@ -216,6 +220,7 @@ public final class ChartUpgrade {
                 List<Map<String, Object>> src = keys.get(c);
                 List<Events> dst = lists.get(c);
                 if (src.size() != dst.size()) {
+                    if (c == LANE && v.get("laneEvents") == null) continue;
                     problems.add("event count of " + NOTE_CHANNELS[c][0] + " at " + n.judgement() + " changed");
                     continue;
                 }
@@ -259,8 +264,9 @@ public final class ChartUpgrade {
 
     private static boolean hasEventKeys(JsonValue notes) {
         return notes != null && countEventKeys(notes, "MovementEvents", "RotationEvents", "DisappearEvents",
-            "OpacityEvents", "HeightEvents", "OffsetXEvents", "offsetXEvents", "OrbitXEvents", "orbitXEvents",
-            "OrbitYEvents", "orbitYEvents", "OrbitRadiusEvents", "orbitRadiusEvents", "OrbitAngleEvents",
+            "OpacityEvents", "HeightEvents", "laneEvents", "OffsetXEvents", "offsetXEvents", "OrbitXEvents",
+            "orbitXEvents", "OrbitYEvents", "orbitYEvents", "OrbitRadiusEvents", "orbitRadiusEvents",
+            "OrbitAngleEvents",
             "orbitAngleEvents") > 0;
     }
 

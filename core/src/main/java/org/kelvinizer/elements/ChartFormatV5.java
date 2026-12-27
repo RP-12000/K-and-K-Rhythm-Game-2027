@@ -26,18 +26,21 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * arrays. The song-wide values are not in the file but in {@code song.json} ({@link SongInfo}). Reading fills
  * {@link ChartMapper}'s raw model, so values are sanitised by the same rules as the old formats; the meaning of every
  * value is that of format v4. Format 6 (Kelvin 2026-12-11) is v5 with the lanes numbered from the centre line, −3.5 …
- * 3.5 for the eight lanes ({@link ChartMapper#laneFromFile}); it is what is written, as {@code "format": "3.0"} (the
- * chart file version, {@link #VERSION}, 2026-12-11; {@code 6} until then), and v5 and 6 are still read.
+ * 3.5 for the eight lanes ({@link ChartMapper#laneFromFile}); {@code "3.0"} (2026-12-11) is the same
+ * under its new name. What is written is {@link #VERSION} (2026-12-25), which adds reversed eases; all are read.
  */
 public final class ChartFormatV5 {
     static final int FORMAT = 5;
-    /** The format written: 6 = 5 with the lanes numbered from the centre line ({@link ChartMapper#laneFromFile}). */
-    static final int WRITTEN = 6;
+    /** 5 with the lanes numbered from the centre line ({@link ChartMapper#laneFromFile}): files {@code 6} and "3.x". */
+    static final int CENTRED = 6;
+    /** The format written, "4.x" in the file: 6 with reversed eases, negative exponents ({@link Events#eased}). */
+    static final int WRITTEN = 7;
     /**
-     * The chart file version written as {@code "format"} (Kelvin 2026-12-11: 「谱面文件版本都改为3.0」): format 6 under
-     * its new name. A string {@code "3.x"} reads as {@link #WRITTEN}; the numbers 5 and 6 still read as before.
+     * The chart file version written as {@code "format"} (Kelvin 2026-12-11: 「谱面文件版本都改为3.0」; 2026-12-25
+     * 「谱面格式升到4.0」; 4.1 on 2026-12-27, to go with the Charter, the same content). A string {@code "4.x"} reads as {@link #WRITTEN}, {@code "3.x"} as {@link #CENTRED}; the
+     * numbers 5 and 6 still read as before. An older chart's eases below 1 keep their curve, so it needs no conversion.
      */
-    public static final String VERSION = "3.0";
+    public static final String VERSION = "4.1";
 
     private ChartFormatV5() {
     }
@@ -59,38 +62,42 @@ public final class ChartFormatV5 {
     }
 
     /**
-     * @return the format of a {@code "format"} value: a number as it is (5, 6), a string {@code "3.x"} (the chart file
-     *         version, {@link #VERSION}) {@link #WRITTEN}, anything else 0
+     * @return the format of a {@code "format"} value: a number as it is (5, 6), a string {@code "3.x"} or {@code "4.x"}
+     *         (the chart file version, {@link #VERSION}) {@link #CENTRED} or {@link #WRITTEN}, anything else 0
      */
     static int structure(JsonParser p, JsonToken v) throws IOException {
         if (v == JsonToken.VALUE_NUMBER_INT || v == JsonToken.VALUE_NUMBER_FLOAT) return (int) p.getDoubleValue();
         if (v != JsonToken.VALUE_STRING) return 0;
         try {
-            double d = Double.parseDouble(p.getText().trim());
-            return d >= 3.0 && d < 4.0 ? WRITTEN : 0;
+            return version(Double.parseDouble(p.getText().trim()));
         } catch (NumberFormatException e) {
             return 0;
         }
     }
 
+    /** @return the format of chart file version {@code d}: 3.x, 4.x, else 0 */
+    private static int version(double d) {
+        return d >= 3.0 && d < 4.0 ? CENTRED : d >= 4.0 && d < 5.0 ? WRITTEN : 0;
+    }
+
     /**
-     * For readers that see {@code "format"} as text (the editor's JSON tree): "3.0"/"3" → {@link #WRITTEN},
+     * For readers that see {@code "format"} as text (the editor's JSON tree): "3.0"/"3" → {@link #CENTRED}, "4.x" → {@link #WRITTEN},
      * "5"/"6" → as it is, anything else (old "2.x", missing, unreadable) → 0.
      */
     public static int structure(String format) {
         if (format == null) return 0;
         try {
             double d = Double.parseDouble(format.trim());
-            if (d >= 3.0 && d < 4.0) return WRITTEN;
+            if (version(d) > 0) return version(d);
             return d >= FORMAT ? (int) d : 0;
         } catch (NumberFormatException e) {
             return 0;
         }
     }
 
-    /** @return true when a chart with this {@code "format"} numbers its lanes from the centre (format 6 / "3.0") */
+    /** @return true when a chart with this {@code "format"} numbers its lanes from the centre (format 6, "3.0" and later) */
     public static boolean centredLanes(String format) {
-        return structure(format) >= WRITTEN;
+        return structure(format) >= CENTRED;
     }
 
     // ------------------------------------------------------------------ reading
@@ -118,7 +125,7 @@ public final class ChartFormatV5 {
                 case "laneCount": c.hasLaneCount = true; c.laneCount = intValue(p, v); break;
                 case "lanes": c.lanes = parseLanes(p, v); break;
                 case "lines": c.line = parseLines(p, v); break;
-                // "veils" (漩涡, removed 2026-12-12) is skipped by the default case
+                case "veils": c.veils = parseVeils(p, v); break;
                 case "curtains": c.curtains = parseVeils(p, v); break;
                 case "notes": parseNotes(p, v, c.notes); break;
                 case "vjudge": c.vjudge = parseVJudge(p, v); break;
@@ -133,7 +140,7 @@ public final class ChartFormatV5 {
             }
         }
         if (t != JsonToken.END_OBJECT) throw new IOException("truncated chart JSON");
-        if (c.formatVersion >= WRITTEN) fromLaneNumbers(c);
+        if (c.formatVersion >= CENTRED) fromLaneNumbers(c);
         return c;
     }
 
@@ -400,7 +407,8 @@ public final class ChartFormatV5 {
                         break;
                     }
                     // "link" and "tether" (removed 2026-12-12) are skipped by the default case
-                    case "offsetXEvents": n.offsetXEvents = parseEvents(p, fv, null); break;
+                    case "offsetXEvents": n.offsetXEvents = parseEvents(p, fv, null); break; // before 4.0
+                    case "laneEvents": n.laneEvents = parseEvents(p, fv, null); break;
                     case "widthEvents": n.widthEvents = parseEvents(p, fv, Events.TYPE.Width); break;
                     case "waveSpeedEvents": n.waveSpeedEvents = parseEvents(p, fv, null); break;
                     case "positionEvents": n.movement = parseEvents(p, fv, Events.TYPE.Movement); break;
@@ -428,7 +436,7 @@ public final class ChartFormatV5 {
         }
     }
 
-    /** Reads {@code curtains}: an array of objects; anything else in it becomes a dropped entry. */
+    /** Reads {@code veils}: an array of objects; anything else in it becomes a dropped entry. */
     private static List<RawVeil> parseVeils(JsonParser p, JsonToken v) throws IOException {
         List<RawVeil> out = new ArrayList<>();
         if (v != JsonToken.START_ARRAY) {
@@ -454,7 +462,7 @@ public final class ChartFormatV5 {
         return out;
     }
 
-    /** Reads one curtain object (the parser is on its START_OBJECT); marks values that need sanitising. */
+    /** Reads one veil object (the parser is on its START_OBJECT); marks values that need sanitising. */
     private static RawVeil parseVeil(JsonParser p) throws IOException {
         RawVeil r = new RawVeil();
         while (p.nextToken() == JsonToken.FIELD_NAME) {
@@ -552,7 +560,7 @@ public final class ChartFormatV5 {
             switch (name) {
                 case "beats": pair(p, fv, beats); break;
                 case "values": pair(p, fv, values); break;
-                case "ease": ease = floatValue(p, fv, 1f); break;
+                case "ease": ease = Events.modernEase(floatValue(p, fv, 1f)); break;
                 default: p.skipChildren(); break;
             }
         }
@@ -629,9 +637,14 @@ public final class ChartFormatV5 {
             g.writeEndArray();
         }
         writeLines(g, chart.lineEvents(), extra);
+        if (chart.veils().length > 0) {
+            g.writeArrayFieldStart("veils");
+            for (Veil v : chart.veils()) writeVeil(g, v, false, extra);
+            g.writeEndArray();
+        }
         if (chart.curtains().length > 0) {
             g.writeArrayFieldStart("curtains");
-            for (Veil v : chart.curtains()) writeCurtain(g, v, extra);
+            for (Veil v : chart.curtains()) writeVeil(g, v, true, extra);
             g.writeEndArray();
         }
         float[] vjBeats = chart.vJudgeBeats();
@@ -776,7 +789,7 @@ public final class ChartFormatV5 {
             writeEvents(g, "positionEvents", move, extra);
         }
         writeEvents(g, "rotationEvents", n.rotationEvents(), extra);
-        writeEvents(g, "offsetXEvents", n.offsetXEvents(), extra);
+        writeLaneEvents(g, n, extra);
         if (n.spanned()) writeEvents(g, "widthEvents", n.widthEvents(), extra);
         writeEvents(g, "waveSpeedEvents", n.waveSpeedEvents(), extra);
         writeEvents(g, "opacityEvents", n.disappearEvents(), extra);
@@ -814,6 +827,24 @@ public final class ChartFormatV5 {
     }
 
     /**
+     * Writes a note's lane curve as real lane numbers (4.0, Kelvin 2026-12-25): {@code laneEvents}, counted as its
+     * {@code lane} is. A key on a TIDE and a TIDE count from their {@code x}, 240 units a lane.
+     */
+    private static void writeLaneEvents(JsonGenerator g, Note n, EditorData extra) throws IOException {
+        List<Events> curve = n.offsetXEvents();
+        if (curve.isEmpty()) return;
+        float zero = n.free() ? n.x() : n.type().inLane() ? LaneCurve.CELL * laneNumber(n.lanePos()) : n.spanX();
+        List<Events> out = LaneCurve.written(curve, zero);
+        if (extra != null) {
+            for (int i = 0; i < out.size(); i++) {
+                Map<String, Object> keys = extra.eventKeys.get(curve.get(i));
+                if (keys != null) extra.eventKeys.put(out.get(i), keys);
+            }
+        }
+        writeEvents(g, "laneEvents", out, extra);
+    }
+
+    /**
      * @return true when the movement is just the default approach, which a note without {@code positionEvents} gets
      *         (and no editor key on it but the Charter's {@code "rel": true}, its default for that event)
      */
@@ -828,8 +859,8 @@ public final class ChartFormatV5 {
         return keys == null || keys.isEmpty() || keys.size() == 1 && Boolean.TRUE.equals(keys.get("rel"));
     }
 
-    /** Writes a curtain (times only when bounded, event lists only when not empty). */
-    private static void writeCurtain(JsonGenerator g, Veil v, EditorData extra) throws IOException {
+    /** Writes a veil or a curtain (times only when bounded, event lists only when not empty). */
+    private static void writeVeil(JsonGenerator g, Veil v, boolean curtain, EditorData extra) throws IOException {
         g.writeStartObject();
         g.writeStringField("shape", v.shape().json);
         if (v.shape() == Veil.Shape.CIRCLE) {
@@ -854,8 +885,8 @@ public final class ChartFormatV5 {
         writeEvents(g, "yEvents", v.yEvents(), extra);
         writeEvents(g, "rotationEvents", v.rotationEvents(), extra);
         writeEvents(g, "opacityEvents", v.opacityEvents(), extra);
-        if (v.blur() != Veil.DEFAULT_BLUR) numField(g, "blur", v.blur());
-        writeEvents(g, "blurEvents", v.blurEvents(), extra);
+        if (curtain && v.blur() != Veil.DEFAULT_BLUR) numField(g, "blur", v.blur());
+        if (curtain) writeEvents(g, "blurEvents", v.blurEvents(), extra);
         writeGlitches(g, v.glitches());
         writeDistortions(g, v.distortions());
         g.writeEndObject();
@@ -981,7 +1012,7 @@ public final class ChartFormatV5 {
 
     /**
      * Layout of a written chart: one top-level key per line, one entry per line in the top-level arrays (a note, a
-     * lane or a curtain per line), everything deeper on that line.
+     * lane or a veil per line), everything deeper on that line.
      */
     static final class Layout implements PrettyPrinter {
         private int depth;

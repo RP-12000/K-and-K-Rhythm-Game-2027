@@ -45,7 +45,7 @@ public class DeviceSettings {
     public float musicVolume = 0.5f;
     /** Hit-sound volume 0..1. */
     public float sfxVolume = 0.5f;
-    /** UI sound volume 0..1 (P2, hidden until UI SFX exist). */
+    /** Volume 0..1 of menu and button sounds. */
     public float uiVolume = 0.5f;
     /** Per-output audio offsets in ms (+ = the player hears audio late). */
     public Outputs outputs = new Outputs();

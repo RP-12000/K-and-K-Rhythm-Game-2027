@@ -43,7 +43,7 @@ public final class ShellFormat {
     }
 
     /**
-     * Appends a depth with its minus sign (below the surface, 2026-10-17) and the unit, without grouping (Anna
+     * Appends a depth with its minus sign (below the surface, 2026-10-17) and the unit, without grouping (Kelvin
      * 2026-12-21: 「把深度值旁边的逗号都去掉」): {@code -2560 m}.
      */
     public static StringBuilder appendDepth(StringBuilder sb, long meters) {

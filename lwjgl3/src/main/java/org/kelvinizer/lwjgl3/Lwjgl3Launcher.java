@@ -44,6 +44,9 @@ public class Lwjgl3Launcher {
         //// useful for testing performance, but can also be very stressful to some hardware.
         //// You may also need to configure GPU drivers to fully disable Vsync; this can cause screen tearing.
 
+        //// Sounds that can play at once: libGDX's 16 run out in dense charts now that every hit sounds, and a hit
+        //// without a free one is silent. The buffer size and count are libGDX's own.
+        configuration.setAudioConfig(64, 512, 9);
         configuration.setWindowedMode(1280, 720);
         configuration.setWindowSizeLimits(960, 540, -1, -1);
         //// The icon is lwjgl3/src/main/resources/ic_launcher.png (a copy of icons/logo.png). libGDX

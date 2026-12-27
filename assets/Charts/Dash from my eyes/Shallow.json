@@ -1,7 +1,7 @@
 {
-  "format": 5,
+  "format": "4.1",
   "charter": "Unknown",
   "constant": 3.7,
   "notes": [],
-  "editor": {"iterations": 0}
+  "editor": {"iterations": 0, "flowBpmList": [{"beat": 0, "bpm": 164.2}], "fallBy": "flow"}
 }

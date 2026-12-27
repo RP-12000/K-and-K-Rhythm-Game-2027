@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.utils.Align;
 import org.kelvinizer.Main;
 import org.kelvinizer.Params;
+import org.kelvinizer.elements.NoteType;
 import org.kelvinizer.library.SongMeta;
 import org.kelvinizer.play.Judgement;
 import org.kelvinizer.profile.DeviceSettings;
@@ -19,7 +20,6 @@ import org.kelvinizer.screens.shell.InfoRow;
 import org.kelvinizer.screens.shell.Licenses;
 import org.kelvinizer.screens.shell.ResetDialog;
 import org.kelvinizer.screens.shell.ScrollArea;
-import org.kelvinizer.screens.shell.SettingRow;
 import org.kelvinizer.screens.shell.SettingsPage;
 import org.kelvinizer.screens.shell.ShellScreen;
 import org.kelvinizer.screens.shell.SliderRow;
@@ -133,6 +133,7 @@ public class SettingsScreen extends ShellScreen {
     private static final CharSequence HIT_ON = Lang.of("ADJUST THE VOLUME OF NOTE SOUND EFFECTS", "调整音符的打击音效音量"),
         HIT_NONE = Lang.of("ADJUST THE VOLUME OF NOTE SOUND EFFECTS · NONE INSTALLED YET",
             "调整音符的打击音效音量 · 还没有打击音效"),
+        UI_ON = Lang.of("ADJUSTS THE MENU AND BUTTON SOUNDS", "调整菜单和按钮的音效音量"),
         UI_NONE = Lang.of("ADJUSTS THE MENU AND BUTTON SOUNDS · NONE INSTALLED YET", "调整菜单和按钮的音效音量 · 还没有界面音效"),
         SHADERS_OFF = Lang.of("SHADERS UNAVAILABLE ON THIS DEVICE", "这台设备不支持着色器"),
         AUTO_LOWERED = Lang.of("LOWERED AUTOMATICALLY FOR SPEED", "为了流畅已自动调低"),
@@ -141,7 +142,7 @@ public class SettingsScreen extends ShellScreen {
     private final TabRail rail;
     private final SettingsPage[] pages = new SettingsPage[TAB_NAMES.length + 2];
 
-    private SliderRow hitSoundRow, offsetRow, edgeRow;
+    private SliderRow hitSoundRow, uiSoundRow, offsetRow, edgeRow;
     private ChoiceRow detailRow;
     private ActionRow backupRow;
     private Button exportButton;
@@ -298,12 +299,12 @@ public class SettingsScreen extends ShellScreen {
                     d().sfxVolume = v;
                     if (!finished) return;
                     deviceChanged();
-                    if (game.audio().hasHitSound()) game.audio().playHit(Judgement.RESONANCE);
+                    if (game.audio().hasHitSound()) game.audio().playHit(Judgement.RESONANCE, NoteType.TAP);
                 }
             }));
-        // UI SOUND VOLUME (Kelvin 2026-10-18 15:17): no UI sounds ship yet, so the row waits dimmed like NOTE VOLUME
-        // without hit sounds; the value is kept for when they arrive
-        SliderRow uiSoundRow = p.add(new SliderRow(game, Lang.of("UI SOUND VOLUME", "界面音效音量"), UI_NONE, true, 0f, 1f,
+        // UI SOUND VOLUME (Kelvin 2026-10-18 15:17): the button sound (Kelvin 2026-12-24); dimmed without one, like NOTE
+        // VOLUME without hit sounds
+        uiSoundRow = p.add(new SliderRow(game, Lang.of("UI SOUND VOLUME", "界面音效音量"), null, true, 0f, 1f,
             0.01f, 100f, true, false, null, new SliderRow.Value() {
                 @Override
                 public float get() {
@@ -313,11 +314,11 @@ public class SettingsScreen extends ShellScreen {
                 @Override
                 public void set(float v, boolean finished) {
                     d().uiVolume = v;
-                    if (finished) deviceChanged();
+                    if (!finished) return;
+                    deviceChanged();
+                    game.audio().playButton();
                 }
             }));
-        uiSoundRow.setEnabled(false);
-        uiSoundRow.setDescription(UI_NONE, Theme.INK2);
         // HIT SOUND MODE (on judgement only), SONG PREVIEW and MENU MUSIC have no rows since Kelvin 2026-10-18 14:29;
         // Settings.sanitize keeps them at their defaults
     }
@@ -748,6 +749,9 @@ public class SettingsScreen extends ShellScreen {
         boolean hit = game.audio().hasHitSound();
         hitSoundRow.setEnabled(hit);
         hitSoundRow.setDescription(hit ? HIT_ON : HIT_NONE, hit ? null : Theme.INK2);
+        boolean click = game.audio().hasButtonSound();
+        uiSoundRow.setEnabled(click);
+        uiSoundRow.setDescription(click ? UI_ON : UI_NONE, click ? null : Theme.INK2);
         boolean shader = game.backdrop().isShaderAvailable();
         detailRow.setEnabled(shader);
         if (!shader) detailRow.setDescription(SHADERS_OFF, Theme.INK2);

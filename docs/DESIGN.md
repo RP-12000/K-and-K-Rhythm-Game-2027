@@ -873,7 +873,7 @@ TransitionLayer styles are defined in Appendix A: `CURTAIN`, `DIVE`, `ASCENT`, `
 | covered | After 300 ms covered, the seam shows `SYNCING SONAR` (UI_LABEL 20) and a depth counter (NUMBER 36) rolling to the gameplay depth. Minimum cover 250 ms; the open waits until the chart is loaded. |
 | open (420 ms) | **Line split:** the seam splits; the upper panel's lower edge flies 540 → 960 and the lower panel's upper edge flies 540 → 120 (`exp5Out`). The panels fade over the last 180 ms. Their edges become the judgement lines, at the same y and the same colours as gameplay's lines, then cross-fade into them over 150 ms. The start sequence (§5.11) begins. |
 
-**As built (2026-10-13):** the DIVE is the X2c water walls (pearl from the top, cyan from the bottom, wavy foaming edges; close 350 ms `pow2In`; covered at least `DIVE_MIN_COVER` 1.5 s, or `DIVE_ART_COVER` 4.5 s when the art is shown (Kelvin 2026-10-16: 「曲绘制作信息那一段就要4.5秒，其余部分时长不变」), with spray and two ripple rings; the walls part to the judgement lines, 420 ms `exp5Out`, and fade over 350 ms). The song's art disc (radius 325 since 2026-10-21, 250 before; §24.46) sits on the walls at the centre while they close. **Info to the right of the art** (Kelvin 2026-10-13 22:16: 「合拢以后，曲绘往左侧移动，然后右侧依次弹出曲作者，标题，谱师画师等信息」):
+**As built (2026-10-13):** the DIVE is the X2c water walls (pearl from the top, cyan from the bottom, wavy foaming edges; close 350 ms `pow2In`; covered at least `DIVE_MIN_COVER` 1.5 s (0.6 s into the tutorial, `DIVE_TUTORIAL_COVER`, 2026-12-27), or `DIVE_ART_COVER` 4.5 s when the art is shown (Kelvin 2026-10-16: 「曲绘制作信息那一段就要4.5秒，其余部分时长不变」), with spray and two ripple rings; the walls part to the judgement lines, 420 ms `exp5Out`, and fade over 350 ms). The song's art disc (radius 325 since 2026-10-21, 250 before; §24.46) sits on the walls at the centre while they close. **Info to the right of the art** (Kelvin 2026-10-13 22:16: 「合拢以后，曲绘往左侧移动，然后右侧依次弹出曲作者，标题，谱师画师等信息」):
 - Once the walls meet, the disc glides left (0.40 s `pow3Out`, from 0.05 s) so that the disc, a 72 gap and the info column are centred together.
 - The rows pop in on its right from 0.20 s, 0.10 s apart (each 0.25 s: slides in from 40 left with `pow3Out` and fades in), stacked about y = 540 with 16 between them: `MUSIC` + artist, the title (UI_BOLD 44) with the difficulty and constant (UI_BOLD 22, difficulty accent) on a 104-tall pill rimmed `skySig`, `CHART` + charter, `ILLUSTRATION` + illustrator. Credit rows are 60-tall dark pills rimmed `groundSig`: label UI_LABEL 15 `ink2`, name UI 22 `ink1`. A row whose name is empty is left out.
 - The column is at most `worldW − 160 − 500 − 72` wide; longer content scales down to fit.
@@ -1390,7 +1390,7 @@ t = 0 is when the DIVE open completes. The run begins with a **3.3 s pre-roll** 
   - Volume: `sfxVolume`.
 - **Timing on phones (2026-10-26, Kelvin 16:03 「但是我要谱面，音乐，和打击音效都完美吻合。」, 16:12 「然后多押的打击音效不齐」).** On Android 8.0+ hit sounds do not go through SoundPool but through the game's own low-latency output (`HitOutput`, `HitMixer`, `android/AndroidHitOutput`), which is always running and places each hit at the frame heard at a given instant.
   - A judged tap sounds at the moment of the touch (its event time; already past, so at once), never held for the note (Kelvin 16:56 「如果打击到了音符，不用等音乐响起再响而是直接根据手指点击的时候响」).
-  - Hits of one sound within 20 ms play once: the fingers of a chord give one sound.
+  - Hits at the same time all sound, over each other (Kelvin 2026-12-25). Hits of one sound within 3 ms start on one frame: two are 1.75 times as loud as one, three or more twice; one up to 25 ms later sounds on its own at 1.4.
   - Autoplay hands each note's hit (mines excepted) to the output 150 ms ahead, heard at the note's time; a pause drops those not yet heard and the resume queues them again from the pause point.
   - Older phones and the desktop keep the old way (play at judgement).
 - **Absent files.** Silent when missing. The Settings slider shows "NO HIT SOUND INSTALLED" and is disabled.
@@ -1925,6 +1925,12 @@ Kelvin 2026-10-20 03:20: 「下面的校准会单独弹出来一个界面」 (§
 | later | Later launches | Welcome → Map directly. The tutorial is never forced again. |
 
 ### 10.2 Tutorial (`IntroductionGuidelines`, `GuidingText`) [P0]
+
+**Since 2026-12-26 (Kelvin):** the music has 32 s (64 beats) more at beat 136 and is 2:40 long. Every beat from 136 on in this section is 64 beats later in the chart, the captions and the demos (136 → 200, 252 → 316); Kelvin then rewrote the chart from beat 136 on, so the tables below describe the old chart from there.
+
+**Captions from beat 137 (Kelvin 2026-12-26):** RIPPLEs 137–142, lane lines that rise / fall / turn 167–175.5, keys between lanes 180.5–186, the 垂判 arrows 191.75–199, the hint about the red light 200–211.5, a TIDE as the line 247–254.5, the requiem 287.5–294.5 and 298.5–306.5, `K & K` 312–315. MINEs are not explained: the MINES and LANE MINES captions, the demo mine, the lane outlines and the second zone pulse (214–228) are gone.
+
+**垂直判定 (Kelvin 2026-12-27):** the captions follow whole-column judging, which is on until 193.75. `VERTICAL JUDGEMENT` / 垂直判定 replaces `HALF THE SCREEN EACH` at 58.5, and the DROP, TIDE and TIDE STREAM captions no longer name half of the screen. DROPs and STREAMs are named by line, BOTTOM / SURFACE (水底 / 水面): bottom STREAMs 104.5–110, surface STREAMs 112.5–119.5 on the right-half plate. The zone hint no longer pulses in the tutorial. The rows T2 to L7 below keep the old wording.
 
 **As built 2026-10-17: the owner's chart.** Kelvin hand-charted the Introduction (2026-10-17 05:24, 102 notes) and asked for the captions to be laid out again for it (06:00: 「你还要根据新的introduction重新排版文字解说」). The opening, the HUD tour, the judgements and the two lines are unchanged from tutorial v3 (2026-10-12, owner: 「我想要先测试游戏的introduction，和一个基本的chart是否有问题。introduction你可能要重新写。要包括所有基本的玩法。」); the lessons are re-timed and re-placed to the new chart's notes. The first redesign's lesson list (v2) and the copy and HUD-tour tables below stay only as history.
 - **Chart** `assets/Introduction/Shallow.json` (`Surface.json` before the renaming of the chart files), hand-charted by the owner (the v3 generator no longer owns it): format v2, 8 lanes, 120 BPM, `offsetMs` 27 (beat b plays at 0.027 + 0.5·b s), notes on a quarter-beat grid, the first at 76. 102 notes: 42 DROP, 14 STREAM, 16 TIDE, 8 TIDE STREAM, 20 MINE, 2 LANE MINE (80 judged). The last note ends at 252 (126.027 s).
@@ -3132,7 +3138,7 @@ Asked at 15:03: 「对于tide stream，如果有多个tide stream叠在一起，
 - **Tutorial:** unchanged. Its TIDE STREAMs never overlap on one line, so 「这半屏一直有手指按着就行，可以换手指」 still holds.
 
 ### 24.56 Veils (漩涡 VEIL) and distortion (Kelvin 2026-10-23 15:58–17:01)
-> **Veils removed 2026-12-12** (Kelvin: 「把tether，link和漩涡都去掉」, CHANGES §8.72): charts' `veils` are skipped on load, nothing blocks a finger any more and the glitch mark is gone. Curtains (水帘) keep the shape, stretch and water look below; note distortion is unchanged (strength 1 is still the wobble approved here). The rest of this section is the record of how veils worked.
+> **Removed 2026-12-12, back 2026-12-22** as a spare for later charts (Kelvin: 「把漩涡加回来，作为未来的备用。放在水帘后面」, CHANGES §8.106): looks and rule as below, drawn beneath the curtains (水帘).
 
 Asked at 15:58 for 「一个遮挡判定区间的功能」. Shaped over five mock-ups (16:09–16:47): 「光网可以，圆形的那种也保留。颜色稍微深一点，按键经过时distorted。」, 「水幕本身如果时圆形就用圆形，多边形就光网，然后不一定要限制在某些轨道内，这些是自由的。以及能支持类似的移动，旋转和透明度，glitch（不需要残影）」, 「水幕碰到不断连击，但是如果在水幕内按住了，则需要抬起手才能消除无效判定效果」, 「圆形要concentric的圆，一圈一圈的」, 「平常状态下自动有distroted 效果，但整体轮廓可见，判定区间还是那种多边形和圆形」, 「不用清晰标出真正挡住的范围」, 「distortion更多一点」. The glitch mark: 16:47, 16:55 「太大了，缩一倍」「直径跟按键宽度一样」. The distortion parameter: 16:57 「那个水幕加一个distortion参数，这个参数也同步加到所有的按键里面」. Both approved at 17:01.
 

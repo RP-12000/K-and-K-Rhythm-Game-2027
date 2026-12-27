@@ -15,6 +15,7 @@ import org.kelvinizer.elements.Chart;
 import org.kelvinizer.elements.LaneLayout;
 import org.kelvinizer.elements.Line;
 import org.kelvinizer.elements.Note;
+import org.kelvinizer.elements.NoteType;
 import org.kelvinizer.fx.HitFx;
 import org.kelvinizer.library.Difficulty;
 import org.kelvinizer.library.SongMeta;
@@ -25,6 +26,7 @@ import org.kelvinizer.profile.Profile;
 import org.kelvinizer.profile.Settings;
 import org.kelvinizer.transition.TransitionLayer;
 import org.kelvinizer.ui.Backdrop;
+import org.kelvinizer.ui.ClickSound;
 import org.kelvinizer.ui.Haptics;
 import org.kelvinizer.ui.JacketBlur;
 import org.kelvinizer.ui.KkScreen;
@@ -33,6 +35,7 @@ import org.kelvinizer.ui.Theme;
 import org.kelvinizer.ui.Ui;
 
 import java.util.Arrays;
+import java.util.Comparator;
 
 
 /**
@@ -88,6 +91,8 @@ public class GameplayScreen extends KkScreen<Main> {
     private static final float COUNT_IN_MS = 3f * COUNT_STEP_SEC * 1000f;
     /** Autoplay's hit sounds are handed to a timed output this far ahead, so each is heard on its note. */
     private static final double AUTO_HIT_AHEAD_MS = 150.0;
+    /** Autoplay hands over at most this many hit sounds of one kind for one instant. */
+    private static final int CHORD_SOUNDS = 4;
     /** The chart's opacity factor as the resume countdown starts; it rises evenly to 1 as the count ends. */
     public static final float COUNT_FADE_FROM = 0.05f;
     private static final float ABYSS_PULSE_SEC = 0.40f;
@@ -104,6 +109,8 @@ public class GameplayScreen extends KkScreen<Main> {
     protected boolean autoplay;
     /** Song times (ms, ascending) autoplay sounds a hit at, when the output can time them; else null. */
     private double[] autoHitMs;
+    /** The kind of note sounding at each of {@link #autoHitMs}. */
+    private NoteType[] autoHitType;
     /** The chart runs this far (ms) ahead of the heard music so hit sounds land on the beat (0: off). */
     private float hitAlignMs;
     /** Largest {@link #hitAlignMs} used (ms): a larger measurement is taken as wrong. */
@@ -132,8 +139,10 @@ public class GameplayScreen extends KkScreen<Main> {
     private final FeedbackLayer feedback;
     /** The TIDE hit effect (DESIGN §19.2), block A. */
     private final TideWash tideWash;
-    /** SHOW TOUCHES: a ring under every finger (Kelvin 2026-10-18 19:52). */
+    /** SHOW TOUCHES: a ring under every finger (Kelvin 2026-10-18 19:52); a veiled finger's glitch mark. */
     private final TouchMarks marks;
+    /** The veils over the field and notes, and the glitch mark of a veiled finger (CHART_FORMAT_v4 §6.10). */
+    private final VeilRenderer veilFx;
     /** The curtains (水帘): blur everything beneath the pause menu, never judged (CHART_FORMAT §6.1). */
     private final VeilRenderer curtainFx;
     private final GameplayHud hud;
@@ -198,8 +207,12 @@ public class GameplayScreen extends KkScreen<Main> {
         trails = new TrailRenderer(notes);
         feedback = new FeedbackLayer(game.draw());
         tideWash = new TideWash(game.draw(), field);
+        tideWash.follow(notes);
         marks = new TouchMarks(game.draw());
-        curtainFx = new VeilRenderer(game.draw());
+        veilFx = new VeilRenderer(game.draw());
+        curtainFx = new VeilRenderer(game.draw(), true);
+        // one scene buffer pair for both: the veils and the curtains draw into the same frame
+        veilFx.shareScene(curtainFx);
         // the curtains are drawn after everything else that reads the frame: they show the scene on the window
         curtainFx.lastReader(true);
         hud = new GameplayHud(game.fonts(), game.draw(), game.glitch(), feedback);
@@ -323,7 +336,8 @@ public class GameplayScreen extends KkScreen<Main> {
         // decode and prime the optional hit / hold-end / mine sounds while covered (once per
         // session), so the first judgement never waits for a load
         if (game.audio() != null) game.audio().hitSound();
-        autoHitMs = autoplay && game.audio() != null && game.audio().timesHits() ? hitTimes(chart) : null;
+        autoHitMs = null;
+        if (autoplay && game.audio() != null && game.audio().timesHits()) listHitTimes(chart);
         autoHitNext = 0;
         game.hitFx().clear();
         feedback.clear();
@@ -364,6 +378,16 @@ public class GameplayScreen extends KkScreen<Main> {
 
     /** More text to get ready with the run's ({@link #warmText}); may run more than once. For subclasses. */
     protected void warmMore() {
+    }
+
+    /**
+     * Text to get ready a little a frame while {@link #loadRun} works, before {@link #warmText}: glyphs that can only
+     * be made on the GL thread (中文). For subclasses.
+     *
+     * @return true while there is more
+     */
+    protected boolean warmPiece() {
+        return false;
     }
 
     /** One thread for {@link #loadRun}, made when first needed. */
@@ -420,7 +444,7 @@ public class GameplayScreen extends KkScreen<Main> {
      * 2026-12-06: the first time into a song the cover stood still for 1 to 4 s; 2026-12-21: it still hitched):
      * it waits for the worker thread's part ({@link #loadRun}), then the sounds, the run's text (its font pages
      * are made on the fonts' worker thread, {@link #warmText}), the curtain shaders and buffers, a hidden rehearsal
-     * of the chart's curtains ({@link #rehearse}), so the first frames that really show them make nothing new and
+     * of the chart's curtains and veils ({@link #rehearse}), so the first frames that show them make nothing new and
      * wait for nothing in the driver, and the backdrop art. Main calls it once a frame, before the window is
      * cleared, after {@link #begin} and before it shows the screen, until it returns true.
      *
@@ -431,7 +455,8 @@ public class GameplayScreen extends KkScreen<Main> {
         int step = prep++;
         switch (step) {
             case 0:
-                if (work != null && !work.isDone()) {
+                boolean more = warmPiece();
+                if (more || work != null && !work.isDone()) {
                     prep = 0;
                     return false;
                 }
@@ -443,21 +468,39 @@ public class GameplayScreen extends KkScreen<Main> {
                 fontsClean = warmText(true);
                 return false;
             case 2:
-                // the curtain shaders, one a frame, then their buffers
-                if (curtainFx.prewarmStep(prepSub++)) prep = 2;
+                // the curtain shaders, one a frame, then their buffers: only for a chart that has some, or veils, which
+                // share the scene buffer; every song compiled them before (§8.136)
+                if (prepSub == 0) veilFx.swaps(engine.veils().length > 0);
+                if (engine.curtains().length + engine.veils().length > 0 && curtainFx.prewarmStep(prepSub++)) prep = 2;
                 else prepSub = 0;
                 return false;
-            case 3: rehearse(); return false;
+            case 3:
+                // the veils' too, only for a chart that has some (they are a spare since 2026-12-22)
+                if (engine.veils().length > 0 && veilFx.prewarmStep(prepSub++)) prep = 3;
+                else prepSub = 0;
+                return false;
             case 4:
+                // the curtain's passes on a few pixels, one a frame, then all of it once
+                if (warmCurtain(prepSub++)) {
+                    prep = 4;
+                    return false;
+                }
+                prepSub = 0;
+                rehearse(true, true, false);
+                return false;
+            case 5: if (engine.veils().length > 0) rehearse(false, true, true); return false;
+            case 6: if (engine.veils().length > 0) rehearse(false, true, false); return false;
+            case 7: if (engine.veils().length > 0) rehearse(true, false, false); return false;
+            case 8:
                 // the text again once its font pages are in, until it found them all
                 if (game.fonts().warming()) {
-                    prep = 4;
+                    prep = 8;
                 } else if (!fontsClean) {
                     fontsClean = warmText(++fontTries <= FONT_TRIES_MAX);
-                    prep = 4;
+                    prep = 8;
                 }
                 return false;
-            default:
+            case 9:
                 // the backdrop art, decoded meanwhile on its own thread: waited for here at most a second more
                 if (prepWaitFrom == 0L) prepWaitFrom = System.nanoTime();
                 if (!artReady() && System.nanoTime() - prepWaitFrom < 1_000_000_000L) {
@@ -465,6 +508,10 @@ public class GameplayScreen extends KkScreen<Main> {
                     return false;
                 }
                 loadBackdropArt();
+                return false;
+            default:
+                // on its own frame, and not in the first one the screen shows (§8.139)
+                warmBackdrop();
                 prep = PREP_DONE;
                 return true;
         }
@@ -539,32 +586,94 @@ public class GameplayScreen extends KkScreen<Main> {
     }
 
     /**
-     * Draws the chart's first showing curtains once, as a real frame does, straight onto the window, which Main clears
-     * afterwards (the loading cover is drawn over that frame anyway): a GPU driver finishes a shader, a buffer or a
-     * blend state the first time it really draws with it, and on Mate 9 that took one frame up to 70 ms after the
-     * music had started.
+     * Draws the chart's first showing curtains and veils once, in the order and the combination a real frame does,
+     * straight onto the window, which Main clears afterwards (the loading cover is drawn over that frame anyway):
+     * a GPU driver finishes a shader, a buffer or a blend state the first time it really draws with it, and on Mate 9
+     * that took one frame up to 70 ms after the music had started.
+     *
+     * @param curtains draw the curtains
+     * @param veils    draw the veils
+     * @param mark     draw a veiled finger's glitch mark too
      */
-    private void rehearse() {
+    private void rehearse(boolean curtains, boolean veils, boolean mark) {
         if (Gdx.gl == null || chart == null) return;
-        float cb = firstShown(engine.curtains());
-        if (Float.isNaN(cb) || !curtainFx.prepare(engine.curtains(), cb, 0f, 1f)) {
+        float cb = curtains ? firstShown(engine.curtains()) : Float.NaN;
+        float vb = veils ? firstShown(engine.veils()) : Float.NaN;
+        boolean curtained = !Float.isNaN(cb) && curtainFx.prepare(engine.curtains(), cb, 0f, 1f);
+        boolean veiled = !Float.isNaN(vb) && veilFx.prepare(engine.veils(), vb, 0f, 1f);
+        if (!curtained && !veiled) {
             curtainFx.prepare(null, 0f, 0f, 0f);
+            veilFx.prepare(null, 0f, 0f, 0f);
             return;
         }
+        boolean glitchMarks = mark && veiled;
         // a screen not shown yet has never been sized
         Ui.applyViewport(viewport, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         viewport.apply();
         batch.setProjectionMatrix(camera.combined);
         batch.begin();
+        LaneLayout lay = engine.layout();
+        float ly = engine.lineY(Line.LOWER), lh = field.strokeHalf(Line.LOWER, 0f);
+        float uy = engine.lineY(Line.UPPER), uh = field.strokeHalf(Line.UPPER, 0f);
+        if (veiled) veilFx.prePasses(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
         curtainFx.sceneBegin(batch);
-        curtainFx.draw(batch);
-        if (curtainFx.clipBegin(batch, true)) curtainFx.clipEnd(batch);
+        veilFx.lastReader(!curtained && !glitchMarks);
+        boolean boxed = clipToBox();
+        if (veiled) {
+            if (veilFx.clipBegin(batch, false)) veilFx.clipEnd(batch);
+            veilFx.draw(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
+            if (veilFx.clipBegin(batch, true)) veilFx.clipEnd(batch);
+        }
+        if (boxed) {
+            batch.flush();
+            ScissorStack.popScissors();
+        }
+        if (glitchMarks) {
+            veilFx.drawTouch(batch, Ui.worldW() * 0.5f, Ui.worldH() * 0.5f, glitchMarkRadius(), 1f, 0f, 0);
+        }
+        if (curtained) {
+            curtainFx.draw(batch);
+            if (curtainFx.clipBegin(batch, true)) curtainFx.clipEnd(batch);
+        }
         curtainFx.sceneEnd(batch);
         batch.end();
         curtainFx.prepare(null, 0f, 0f, 0f);
+        veilFx.prepare(null, 0f, 0f, 0f);
     }
 
-    /** @return the first beat, on a quarter-beat grid, at which one of {@code veils} (curtains) shows, or NaN. */
+    /**
+     * The run's backdrop, drawn once where its frames will draw it (the scene buffer for a chart with curtains or
+     * veils): its shader is another one with the art than without.
+     */
+    private void warmBackdrop() {
+        if (Gdx.gl == null) return;
+        dressBackdrop();
+        Ui.applyViewport(viewport, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
+        viewport.apply();
+        batch.setProjectionMatrix(camera.combined);
+        batch.begin();
+        boolean scene = engine.curtains().length + engine.veils().length > 0 && curtainFx.sceneBegin(batch);
+        game.backdrop().render(batch, viewport, 0f);
+        if (scene) curtainFx.sceneEnd(batch);
+        batch.end();
+    }
+
+    /** Pass {@code i} of the chart's first curtain ({@link VeilRenderer#warmStep}). @return true while there are more */
+    private boolean warmCurtain(int i) {
+        if (Gdx.gl == null || chart == null) return false;
+        float cb = firstShown(engine.curtains());
+        if (Float.isNaN(cb) || !curtainFx.prepare(engine.curtains(), cb, 0f, 1f)) return false;
+        Ui.applyViewport(viewport, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
+        viewport.apply();
+        batch.setProjectionMatrix(camera.combined);
+        batch.begin();
+        boolean more = curtainFx.warmStep(batch, i);
+        batch.end();
+        curtainFx.prepare(null, 0f, 0f, 0f);
+        return more;
+    }
+
+    /** @return the first beat, on a quarter-beat grid, at which one of {@code veils} shows, or NaN for none. */
     private static float firstShown(org.kelvinizer.elements.Veil[] veils) {
         if (veils == null) return Float.NaN;
         float best = Float.NaN;
@@ -703,6 +812,11 @@ public class GameplayScreen extends KkScreen<Main> {
         return menuOpen;
     }
 
+    /** @return true until the song clock starts: under the opening cover and through the pre-roll. */
+    protected final boolean waiting() {
+        return !started || preroll >= 0f;
+    }
+
     /** @return seconds into the start pre-roll (DESIGN §5.11), or −1 outside it. */
     public float preroll() {
         return preroll;
@@ -735,6 +849,10 @@ public class GameplayScreen extends KkScreen<Main> {
 
     @Override
     protected void onShow() {
+        dressBackdrop();
+    }
+
+    private void dressBackdrop() {
         Backdrop b = game.backdrop();
         b.setMode(Backdrop.Mode.GAMEPLAY);
         b.clearFocus();
@@ -781,6 +899,7 @@ public class GameplayScreen extends KkScreen<Main> {
         }
         engine.clock().dispose();
         fade.dispose();
+        veilFx.dispose();
         curtainFx.dispose();
         dropArtJob();
         disposeSongArt();
@@ -861,13 +980,29 @@ public class GameplayScreen extends KkScreen<Main> {
         // the chart fades back in through the resume countdown (Kelvin 2026-10-21 15:40)
         float fadeA = countdown >= 0f ? countFade(countdown) : 1f;
         boolean curtained = curtainFx.prepare(engine.curtains(), engine.visualBeat(), runTime, fadeA);
+        boolean veiled = veilFx.prepare(engine.veils(), engine.visualBeat(), runTime, fadeA);
         batch.begin();
-        // under a curtain the frame is drawn off screen, where it reads it, and shown once at the end (Kelvin
-        // 2026-12-06: copying the window made Mate 9 drop frames; any number of them copies nothing)
-        // 12 curtains or more: the scene at 85 %, stretched onto the window; the HUD after the curtains is drawn on
-        // the window itself (Kelvin 2026-12-12, Mate 9)
-        VeilRenderer.lowRes = curtainFx.showing() >= 12;
-        if (curtained) curtainFx.sceneBegin(batch);
+        // under a curtain, a veil or a glitch mark the frame is drawn off screen, where they read it, and shown once at
+        // the end (Kelvin 2026-12-06: copying the window made Mate 9 drop frames; any number of them copies nothing)
+        boolean glitchMarks = marks.anyGlitch(time);
+        // curtains and veils together, veils in 3 passes or more, or 12 curtains or more: the scene at 85 %, stretched
+        // onto the window; the HUD after the curtains is drawn on the window itself (Kelvin 2026-12-12: Mate 9 fell
+        // to 46 frames a second under 3 curtains and 2 veils, to 31 under 20 small veils)
+        VeilRenderer.lowRes = curtained && veiled || veilFx.passes() >= 3 || curtainFx.showing() >= 12;
+        if (veiled) {
+            // the veils' pre-passes read nothing of the frame: done before it, so they do not break into it
+            LaneLayout lay = engine.layout();
+            if (VeilRenderer.lowRes) VeilRenderer.scaleViewport(true);
+            veilFx.prePasses(batch, engine.lineY(Line.LOWER), field.strokeHalf(Line.LOWER, runTime),
+                engine.lineY(Line.UPPER), field.strokeHalf(Line.UPPER, runTime), lay.windowLeft(), lay.windowRight());
+            if (VeilRenderer.lowRes) VeilRenderer.scaleViewport(false);
+        }
+        // until the song starts, a chart with curtains or veils is drawn there anyway: the driver readies the rest of the
+        // frame for the scene buffer now, not in the first frame of its curtain, mid-song (§8.135; the picture is the same)
+        boolean ahead = waiting() && (engine.curtains().length > 0 || engine.veils().length > 0);
+        if (curtained || veiled || glitchMarks || ahead) curtainFx.sceneBegin(batch);
+        // with no curtain or glitch mark after them, the veils are the last to read the frame
+        veilFx.lastReader(!curtained && !glitchMarks);
         game.backdrop().render(batch, viewport, runDelta);
         boolean boxed = clipToBox();
         // culling + approach state first: a TIDE approach brightens the zone hint of block A
@@ -886,13 +1021,21 @@ public class GameplayScreen extends KkScreen<Main> {
         field.drawUnder(engine, zoneStrength(), MathUtils.clamp(introT / 0.35f, 0f, 1f));
         tideWash.draw(engine);  // above the lane field, beneath notes, judgement word and HUD
         if (faded) fade.end(batch);
+        // the veils cover the field and the notes (block B); the HUD beneath the notes stays above the most
+        // prominent one: drawn outside it here, inside it again after the veils (CHART_FORMAT_v4 §6.10)
+        boolean clipped = veiled && veilFx.clipBegin(batch, false);
         hud.drawUnder(batch, introT, runTime, !menuOpen);
         // ---- HUD-under text (recorded, then one draw call per font page)
         text.start(batch);
         hud.setCentreCover(centreCover());
         hud.drawUnderText(text, engine, runTime, !menuOpen && countdown < 0f);
         feedback.drawText(text, game.fonts(), runTime);
-        text.replay();
+        if (clipped) {
+            text.replayKeep();
+            veilFx.clipEnd(batch);
+        } else {
+            text.replay();
+        }
         // ---- normal block B
         faded = fadeA < 1f && fade.begin(batch, fadeA);
         field.drawLines(engine, runTime, introT);
@@ -900,6 +1043,7 @@ public class GameplayScreen extends KkScreen<Main> {
         trails.draw(engine);   // afterimages beneath every live note (ARCHITECTURE §17)
         notes.draw(engine, runTime);
         if (faded) fade.end(batch);
+        if (veiled) drawVeils(clipped);
         overlay.drawBannerScrim(engine.judgeMs(), engine.endMs());
         // ---- additive block (one blend switch)
         int src = batch.getBlendSrcFunc();
@@ -922,7 +1066,7 @@ public class GameplayScreen extends KkScreen<Main> {
             batch.flush();
             ScissorStack.popScissors();
         }
-        marks.draw(time, showTouches); // over the notes and effects, under the HUD
+        marks.draw(batch, veilFx, time, showTouches, glitchMarkRadius()); // over the notes and effects, under the HUD
         // ---- HUD-over
         drawExtras(delta);
         if (countdown >= 0f) overlay.drawResumeCountdown(batch, countdown, time);
@@ -972,6 +1116,34 @@ public class GameplayScreen extends KkScreen<Main> {
         }
         batch.flush();
         return ScissorStack.pushScissors(boxScissor);
+    }
+
+    /**
+     * Draws the veils over block B, leaving the judgement line strokes crisp, then the HUD beneath the notes
+     * inside the veil it was kept out of ({@code clipped}).
+     */
+    private void drawVeils(boolean clipped) {
+        LaneLayout lay = engine.layout();
+        float ly = engine.lineY(Line.LOWER), lh = field.strokeHalf(Line.LOWER, runTime);
+        float uy = engine.lineY(Line.UPPER), uh = field.strokeHalf(Line.UPPER, runTime);
+        veilFx.draw(batch, ly, lh, uy, uh, lay.windowLeft(), lay.windowRight());
+        if (!clipped || !veilFx.clipBegin(batch, true)) return;
+        hud.drawUnder(batch, introT, runTime, !menuOpen);
+        text.replay();
+        veilFx.clipEnd(batch);
+    }
+
+    /** @return radius of a veiled finger's glitch mark: half a note's width in the average lane (Kelvin 16:55). */
+    private float glitchMarkRadius() {
+        LaneLayout lay = engine.layout();
+        float sum = 0f;
+        int n = 0;
+        for (int i = 0; i < lay.count(); i++) {
+            if (!lay.active(i)) continue;
+            sum += lay.width(i);
+            n++;
+        }
+        return n > 0 ? 0.5f * notes.headWidth(sum / n) : 64f;
     }
 
     /** Hook for subclasses: per-frame update before drawing (screen delta). */
@@ -1081,15 +1253,15 @@ public class GameplayScreen extends KkScreen<Main> {
                     if (universal) washHit(line, ev, runTime);
                     else contact(line, ly, true, auto); // TIDE: no contact ring at the finger either (§19.2)
                     hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
-                    if (auto && autoHitMs == null) game.audio().playHit(ev.judgement);
+                    if (auto && autoHitMs == null) game.audio().playHit(ev.judgement, typeOf(ev));
                     // a DRAG sounds as it is judged, unless its sound was timed when it was caught early
-                    else if (!auto && ev.has(GameEvent.FLAG_DRAG) && !dragSound[ev.note]) playHitAt(ev.timeMs);
+                    else if (!auto && ev.has(GameEvent.FLAG_DRAG) && !dragSound[ev.note]) playDragAt(ev.timeMs);
                     break;
                 }
                 case GameEvent.CATCH:
                     // a DRAG caught early is a RESONANCE at its time: time its hit sound now, as autoplay's are
                     if (game.audio() != null && game.audio().timesHits()) {
-                        playHitAt(ev.timeMs);
+                        playDragAt(ev.timeMs);
                         dragSound[ev.note] = true;
                     }
                     break;
@@ -1106,7 +1278,7 @@ public class GameplayScreen extends KkScreen<Main> {
                         hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
                     }
                     contact(line, ly, true, auto);
-                    if (auto && autoHitMs == null) game.audio().playHit(ev.judgement);
+                    if (auto && autoHitMs == null) game.audio().playHit(ev.judgement, typeOf(ev));
                     break;
                 }
                 case GameEvent.HOLD_END: {
@@ -1124,7 +1296,8 @@ public class GameplayScreen extends KkScreen<Main> {
                     if (completed) {
                         game.audio().playHoldEnd(); // optional Sounds/hold_end.* (DESIGN §5.14)
                         if (ev.has(GameEvent.FLAG_TIDE_STREAM)) {
-                            tideWash.complete(line, ev.judgement == Judgement.RESONANCE, runTime);
+                            tideWash.complete(line, ev.judgement == Judgement.RESONANCE, runTime, engine,
+                                ev.note >= 0 ? chart.notes()[ev.note] : null);
                         }
                     } else {
                         fx.lost(ex, line == Line.UPPER ? ly - 120f : ly + 120f, 1f);
@@ -1315,6 +1488,21 @@ public class GameplayScreen extends KkScreen<Main> {
         return t;
     }
 
+    /** Plays the hit sound of the note the press at {@code ns} judged, by its kind, and of a TIDE judged with it. */
+    private void playInputHit(long ns) {
+        // a press that judged a DRAG alone (no grade of its own) leaves the sound to the DRAG's HIT
+        if (engine.lastInputJudgement() == null) return;
+        game.audio().playHit(engine.lastInputJudgement(), engine.lastInputType(), hitNanos(ns));
+        if (engine.lastInputJointTide()) {
+            game.audio().playHit(engine.lastInputJudgement(), NoteType.UNIVERSAL, hitNanos(ns));
+        }
+    }
+
+    /** @return the kind of the note an event is about, or null */
+    private NoteType typeOf(GameEvent e) {
+        return e.note >= 0 ? chart.notes()[e.note].type() : null;
+    }
+
     /**
      * When the hit sound of the press at {@code ns} that judged a note should be heard: at once, early or late, so
      * an early press sounds early (Kelvin 2026-12-18 「我如果提早打，打击音效并没有提早出现」; an early press waited
@@ -1342,19 +1530,18 @@ public class GameplayScreen extends KkScreen<Main> {
             return true;
         }
         int r = engine.touchDown(pointer, x, y, ns);
-        marks.down(pointer, x, y);
+        marks.down(pointer, x, y, r == GameEngine.INPUT_VEILED, time);
         if (r == GameEngine.INPUT_JUDGED) {
-            // a press that judged a DRAG alone (no grade of its own) leaves the sound to the DRAG's HIT
-            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement(), hitNanos(ns));
+            playInputHit(ns);
             if (settings.haptics == Settings.HAPTICS_ALL) Haptics.light();
         } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
-            game.audio().playHit(null);
+            game.audio().playHit(null, null);
         }
-        // a touch that did nothing in gameplay (outside both zones, an empty zone, or not running)
+        // a touch that did nothing in gameplay (outside both zones, an empty zone, inside a veil, or not running)
         // may belong to a subclass control first (the tutorial's SKIP pill); a touch the pause control would not
         // count (it judged, re-grabbed, touched a mine or covers a running TIDE STREAM) never reaches it
-        if ((r == GameEngine.INPUT_STRAY || r == GameEngine.INPUT_IGNORED || r == GameEngine.INPUT_EMPTY)
-            && !PauseControl.judges(engine, r, y)) {
+        if ((r == GameEngine.INPUT_STRAY || r == GameEngine.INPUT_IGNORED || r == GameEngine.INPUT_EMPTY
+            || r == GameEngine.INPUT_VEILED) && !PauseControl.judges(engine, r, y)) {
             if (extraTouchDown(x, y, pointer)) return true;
         }
         // the touch already reached gameplay; now the pause control may count it
@@ -1394,8 +1581,8 @@ public class GameplayScreen extends KkScreen<Main> {
 
     /**
      * Hook: a touch that did nothing in gameplay ({@code INPUT_STRAY} outside both zones, {@code INPUT_EMPTY} in
-     * a zone with nothing to judge, no mine touched and no running TIDE STREAM covered, {@code INPUT_IGNORED} while
-     * the run is not running), before the pause control sees it; return
+     * a zone with nothing to judge, no mine touched and no running TIDE STREAM covered, {@code INPUT_VEILED}
+     * inside a veil, {@code INPUT_IGNORED} while the run is not running), before the pause control sees it; return
      * true to consume it (the pause control then neither counts nor cancels it).
      */
     protected boolean extraTouchDown(float x, float y, int pointer) {
@@ -1428,9 +1615,9 @@ public class GameplayScreen extends KkScreen<Main> {
         long ns = eventNanos();
         int r = engine.keyDown(keycode, ns);
         if (r == GameEngine.INPUT_JUDGED) {
-            if (engine.lastInputJudgement() != null) game.audio().playHit(engine.lastInputJudgement(), hitNanos(ns));
+            playInputHit(ns);
         } else if (r == GameEngine.INPUT_EMPTY && settings.hitSoundMode == Settings.HIT_ON_ANY_ZONE_TAP) {
-            game.audio().playHit(null);
+            game.audio().playHit(null, null);
         }
         return GameKeys.slotOf(keycode) >= 0;
     }
@@ -1488,6 +1675,7 @@ public class GameplayScreen extends KkScreen<Main> {
         pauseControl.reset();
         hud.clearPauseHint();
         menu.open(settings != null && settings.zh());
+        if ("tap".equals(by)) ClickSound.play(); // the pause control is a button too
     }
 
     private void startCountdown() {
@@ -1507,16 +1695,39 @@ public class GameplayScreen extends KkScreen<Main> {
         countIn = engine.startCountIn(COUNT_IN_MS);
     }
 
-    /** @return the song times (ms, ascending, one per instant) of every note but mines: autoplay's hit sounds */
-    private static double[] hitTimes(Chart chart) {
-        Note[] notes = chart.notes();
-        double[] t = new double[notes.length];
-        int n = 0;
-        for (Note note : notes) if (note.type().judged() && !note.fake()) t[n++] = note.judgementMs();
-        Arrays.sort(t, 0, n);
+    /**
+     * Lists autoplay's hit sounds into {@link #autoHitMs} and {@link #autoHitType}: the song times (ms, ascending) of
+     * every note but mines, each with its own sound (Kelvin 2026-12-25), but a line's TIDEs of one instant once, as one
+     * press judges them, and at most {@link #CHORD_SOUNDS} of a kind at an instant (more are no louder).
+     */
+    private void listHitTimes(Chart chart) {
+        int count = 0;
+        Note[] notes = new Note[chart.notes().length];
+        for (Note note : chart.notes()) if (note.type().judged() && !note.fake()) notes[count++] = note;
+        Arrays.sort(notes, 0, count, new Comparator<Note>() {
+            @Override
+            public int compare(Note a, Note b) {
+                return Double.compare(a.judgementMs(), b.judgementMs());
+            }
+        });
+        double[] ms = new double[count];
+        NoteType[] type = new NoteType[count];
+        Line[] line = new Line[count];
         int u = 0;
-        for (int i = 0; i < n; i++) if (u == 0 || t[i] - t[u - 1] >= 1.0) t[u++] = t[i];
-        return Arrays.copyOf(t, u);
+        for (int i = 0; i < count; i++) {
+            double t = notes[i].judgementMs();
+            boolean tide = notes[i].type() == NoteType.UNIVERSAL;
+            int same = 0;
+            for (int k = u - 1; k >= 0 && t - ms[k] < 1.0; k--) {
+                if (type[k] == notes[i].type() && (!tide || line[k] == notes[i].line())) same++;
+            }
+            if (same >= (tide ? 1 : CHORD_SOUNDS)) continue;
+            ms[u] = t;
+            line[u] = notes[i].line();
+            type[u++] = notes[i].type();
+        }
+        autoHitMs = Arrays.copyOf(ms, u);
+        autoHitType = Arrays.copyOf(type, u);
     }
 
     /**
@@ -1530,21 +1741,23 @@ public class GameplayScreen extends KkScreen<Main> {
         long now = clock.nanoTime();
         double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
         while (autoHitNext < autoHitMs.length && autoHitMs[autoHitNext] <= t + AUTO_HIT_AHEAD_MS) {
-            game.audio().playHit(Judgement.RESONANCE,
-                now + alignNanos() + (long) ((autoHitMs[autoHitNext++] - t) * 1e6));
+            game.audio().playHit(Judgement.RESONANCE, autoHitType[autoHitNext],
+                now + alignNanos() + (long) ((autoHitMs[autoHitNext] - t) * 1e6));
+            autoHitNext++;
         }
     }
 
     /**
-     * Plays the hit sound so it is heard at chart time {@code ms} (the clock less the audio offset, as notes are judged
+     * Plays a DRAG's hit sound so it is heard at chart time {@code ms} (the clock less the audio offset, as notes are judged
      * on): at once when that has passed, else timed by the output.
      */
-    private void playHitAt(double ms) {
+    private void playDragAt(double ms) {
         if (game.audio() == null) return;
         SongClock clock = engine.clock();
         long now = clock.nanoTime();
         double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
-        game.audio().playHit(Judgement.RESONANCE, now + alignNanos() + (ms <= t ? 0L : (long) ((ms - t) * 1e6)));
+        game.audio().playHit(Judgement.RESONANCE, NoteType.DRAG,
+            now + alignNanos() + (ms <= t ? 0L : (long) ((ms - t) * 1e6)));
     }
 
     /**

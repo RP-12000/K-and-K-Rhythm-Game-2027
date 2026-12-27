@@ -126,6 +126,10 @@ public final class Note {
 
     /** The lane as written when it is a decimal between two lanes ({@link #between(float)}), else NaN. */
     private float lanePos = Float.NaN;
+    /** Where its file put it ({@link #writtenAt()}), NaN when that is where it is judged. */
+    private float writtenAt = Float.NaN;
+    /** A STREAM whose lane changes while it is held ({@link #heldShift}). */
+    private final boolean rides;
 
     // Derived, set once by Chart.
     int index = -1;
@@ -369,6 +373,7 @@ public final class Note {
         boolean slides = type.inLane() || type == NoteType.UNIVERSAL || type == NoteType.TIDE_MINE;
         this.offsetX = slides ? finiteOrZero(offsetX) : 0f;
         this.offsetXEvents = slides ? Events.sortedCopy(offsetXEvents) : Collections.<Events>emptyList();
+        this.rides = type == NoteType.HOLD && ridesLanes(this.offsetXEvents, judgement, judgement + duration);
         this.orbit = type.inLane() ? orbit : null;
         this.fake = fake && (type.inLane() || type == NoteType.UNIVERSAL || type == NoteType.TIDE_MINE);
         // a radius orbit is in effect from its first event (centre, radius or angle) to its last, or always without one
@@ -773,22 +778,69 @@ public final class Note {
     /**
      * @return how far this lane note is drawn right of its lane's centre, in reference units (stretched by kx, the
      * same on both lines; 0 for a TIDE). It moves the body before it turns about its pivot, which stays measured from
-     * the shifted body. Visual only: the note is still judged in its lane (Kelvin 2026-10-28 01:47).
+     * the shifted body. 0 in every chart read since 2026-12-25: a note's lane is where it is at its beat.
      */
     public float offsetX() { return offsetX; }
 
-    /** @return the events that move {@link #offsetX} over time, sorted (empty for none). */
+    /**
+     * @return the note's lane curve, sorted (empty for none), as distances from the lane it is judged in: the loader
+     * puts a key in the lane its curve has at its beat, so the curve is 0 there (Kelvin 2026-12-25:
+     * 「轨道和判定本身绑定……判定时间的时候在第几轨就是在第几轨判定」).
+     */
     public List<Events> offsetXEvents() { return offsetXEvents; }
+
+    /** @return where the file put this key when its lane curve had it judged elsewhere, else NaN (for editors) */
+    public float writtenAt() { return writtenAt; }
+
+    /** Keeps where the file put this key ({@link #writtenAt()}). */
+    Note writtenAt(float pos) {
+        writtenAt = pos;
+        return this;
+    }
+
+    /** @return true when a curve moves between {@code from} and {@code to} (beats), by half a unit or more */
+    private static boolean ridesLanes(List<Events> curve, float from, float to) {
+        if (curve.isEmpty() || !(to > from)) return false;
+        float at = heldAt(curve, from);
+        if (Math.abs(heldAt(curve, to) - at) >= 0.5f) return true;
+        for (int i = 0; i < curve.size(); i++) {
+            Events e = curve.get(i);
+            if (e.endTime() < from || e.startTime() > to) continue;
+            if (e.startTime() >= from && Math.abs(e.initialValue() - at) >= 0.5f) return true;
+            if (Math.abs(heldAt(curve, Math.min(e.endTime(), to)) - at) >= 0.5f) return true;
+        }
+        return false;
+    }
+
+    /**
+     * @return a lane curve's value at {@code beat}: before its first event the value that one starts with, after an
+     * event the value it ended with. Where two events meet, the later one's start counts.
+     */
+    static float heldAt(List<Events> curve, float beat) {
+        return curve.isEmpty() ? 0f : Events.heldValue(curve, beat, curve.get(0).initialValue());
+    }
+
+    /**
+     * @return true for a STREAM whose lane changes while it is held: it is then judged where it is at every moment
+     * (Kelvin 2026-12-25: 「如果是长条，后续也是这么操作」)
+     */
+    public boolean rides() { return rides; }
+
+    /** @return how far such a STREAM is from the lane its head was judged in, 0 up to its beat */
+    public float heldShift(float beat) {
+        return rides && beat > judgement ? heldAt(offsetXEvents, Math.min(beat, endBeat())) : 0f;
+    }
 
     /**
      * @return the sideways shift at {@code beat}. A note without {@code offsetXEvents} keeps {@link #offsetX} all the
-     * time; with events it takes the value of the event it is in, and 0 (its lane's centre) outside them, so a key
-     * that slides as part of a show falls in its own lane afterwards (Kelvin 2026-10-29 19:04). A TIDE with a length
+     * time; with events it follows the curve, which holds its first value before the first event and an event's end
+     * value until the next one (Kelvin 2026-12-25; before that a key was back in its own lane outside its events, and
+     * charts written so get events that keep it there, {@code LaneCurve}). A TIDE with a length
      * ({@link #spanned()}) slides its bar by it (Kelvin 2026-12-02: 「两根红色浪花侧减速飞进屏幕中间」). A key on a
      * sea slides with its TIDE as well ({@link #seaSlideAt}).
      */
     public float offsetXAt(float beat) {
-        float own = offsetXEvents.isEmpty() ? offsetX : Events.calculateValue(offsetXEvents, beat, 0f);
+        float own = offsetXEvents.isEmpty() ? offsetX : heldAt(offsetXEvents, beat);
         return own + seaSlideAt(beat);
     }
 
@@ -979,11 +1031,11 @@ public final class Note {
         return lo > 0 ? events.get(lo - 1) : null;
     }
 
-    /** @return the eased event's rate of change at its end, per beat: (final − initial) · exponent / length */
+    /** @return the eased event's rate of change at its end, per beat: (final − initial) · its curve's end slope / length */
     private static float endSpeed(Events e) {
         float dt = e.endTime() - e.startTime();
         if (!(dt > 0f)) return 0f;
-        float v = (e.finalValue() - e.initialValue()) * e.exponent() / dt;
+        float v = (e.finalValue() - e.initialValue()) * Events.endSlope(e.exponent()) / dt;
         return Float.isFinite(v) ? v : 0f;
     }
 

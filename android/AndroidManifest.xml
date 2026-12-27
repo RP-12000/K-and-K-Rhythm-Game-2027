@@ -26,6 +26,13 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <!-- 同步到游戏: takes a song from the Charter (it answers no other app) and closes; nothing is drawn -->
+    <activity
+        android:name="org.kelvinizer.android.SyncActivity"
+        android:exported="true"
+        android:excludeFromRecents="true"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar"
+        android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode"/>
   </application>
 
 </manifest>

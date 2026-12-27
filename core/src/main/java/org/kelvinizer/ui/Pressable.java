@@ -50,7 +50,7 @@ public abstract class Pressable {
 
     private float minHitW = -1f, minHitH = -1f;
     private float shakeT = SHAKE_DUR;
-    private boolean hovered, tapped, haptic = true;
+    private boolean hovered, haptic = true;
     private Runnable onTap;
 
     /** Creates a control drawing with the shared {@link Draw}. */
@@ -164,7 +164,7 @@ public abstract class Pressable {
             shakeT = 0f;
             return;
         }
-        tapped = true;
+        if (clicks()) ClickSound.play();
         onFire();
         if (onTap != null) onTap.run();
     }
@@ -341,6 +341,11 @@ public abstract class Pressable {
 
     /** Called when the action fires, before the callback. */
     protected void onFire() { }
+
+    /** Whether the action sounds {@link ClickSound} (false for what is not a button). */
+    protected boolean clicks() {
+        return true;
+    }
 
     /** Per-frame hook after the shared state advanced. */
     protected void onUpdate(float dt) { }

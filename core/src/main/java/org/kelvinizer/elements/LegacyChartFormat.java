@@ -87,9 +87,8 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * hold's duration, not counted in the load report). There is no new {@code type} string.
  *
  * <p><b>LANE MINE</b> (ARCHITECTURE §20): likewise a {@code mine} with a positive {@code duration}
- * is a LANE MINE (its {@code height} is the column length). A lane note (tap / hold head) or a
- * plain mine inside a LANE MINE's block window on the same line and lane is counted in
- * {@link Chart.LoadReport#laneMineConflicts()} (the chart still loads).
+ * is a LANE MINE (its {@code height} is the column length). Notes may sit inside it: it only
+ * makes the keys of its line and lane strict (CHANGES §8.57).
  *
  * <p><b>HeightEvents</b> (ARCHITECTURE §20 "Tail motion"): optional {@code "HeightEvents"} on a
  * hold, TIDE STREAM or LANE MINE (event type {@code Height}, the same fields as every event list;
@@ -116,7 +115,7 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * {@link Chart.LoadReport#glitchesFixed()}); v1 charts get none
  * ({@link Chart.LoadReport#glitchesIgnored()}).
  *
- * <p><b>Distortions</b> (CHART_FORMAT_v4 §6.11, Kelvin 2026-10-23 16:57): notes and curtains may carry
+ * <p><b>Distortions</b> (CHART_FORMAT_v4 §6.11, Kelvin 2026-10-23 16:57): notes and veils may carry
  * {@code "distortion"}, written like {@code "glitch"} with {@code from}, {@code to} (or {@code duration}),
  * {@code intensity}, {@code intensityEnd} and {@code exponent} (sanitised by {@link NoteDistortion#of}, counted in
  * {@link Chart.LoadReport#distortionsFixed()}); v1 charts get none ({@link Chart.LoadReport#distortionsIgnored()}).
@@ -128,13 +127,13 @@ import static org.kelvinizer.elements.ChartMapper.*;
  * coordinate is 0) and counted in {@link Chart.LoadReport#pivotsFixed()}. Written only when not the
  * origin.
  *
- * <p><b>Curtains</b> (水帘): an optional top-level {@code "curtains"} array of {@link Veil} objects ({@code shape},
- * {@code radius} or {@code points}, {@code x}, {@code y}, {@code rotation}, {@code opacity}, {@code startTime},
- * {@code endTime}, {@code xEvents}, {@code yEvents}, {@code rotationEvents}, {@code opacityEvents}, {@code blur},
- * {@code blurEvents}, {@code glitch}, {@code distortion}). Bad values are sanitised by {@link Veil#of} and counted in
- * {@link Chart.LoadReport#veilsFixed()}; a polygon with fewer than 3 usable points, or an entry that is not an object,
- * is dropped ({@link Chart.LoadReport#veilsDropped()}). v1 charts get none. The old {@code "veils"} array (漩涡,
- * removed 2026-12-12) is skipped.
+ * <p><b>Veils</b> (CHART_FORMAT_v4 §6.10, Kelvin 2026-10-23): an optional top-level {@code "veils"} array of
+ * {@link Veil} objects ({@code shape}, {@code radius} or {@code points}, {@code x}, {@code y}, {@code rotation},
+ * {@code opacity}, {@code startTime}, {@code endTime}, {@code xEvents}, {@code yEvents}, {@code rotationEvents},
+ * {@code opacityEvents}, {@code glitch}, {@code distortion}). Bad values are sanitised by {@link Veil#of} and
+ * counted in {@link Chart.LoadReport#veilsFixed()}; a polygon with fewer than 3 usable points, or an entry that is
+ * not an object, is dropped ({@link Chart.LoadReport#veilsDropped()}). v1 charts get none. Written only when there
+ * are some, so charts without veils are written exactly as before.
  *
  * <p><b>垂判、母线倾斜</b>（2026-12-10，CHANGES §8.45）：制谱器的 v4 工作文本也带这两样，读法和 v5 一样；旧的 {@code "tether"}、
  * {@code "link"}（2026-12-12 去掉）读到时忽略。
@@ -236,7 +235,7 @@ final class LegacyChartFormat {
                 case "notes": parseNotes(p, v, c.notes); break;
                 case "LineEvents":
                 case "judgementLine": c.line = parseLine(p, v); break;
-                // "veils" (漩涡, removed 2026-12-12) is skipped by the default case
+                case "veils": c.veils = parseVeils(p, v); break;
                 case "curtains": c.curtains = parseVeils(p, v); break;
                 // 垂判 / 无垂判 switches (2026-12-10): the same array as v5, also in the Charter's v4 working text
                 case "vjudge": c.vjudge = ChartFormatV5.parseVJudge(p, v); break;
@@ -247,7 +246,7 @@ final class LegacyChartFormat {
         return c;
     }
 
-    /** Reads {@code curtains}: an array of objects; anything else in it becomes a dropped entry. */
+    /** Reads {@code veils}: an array of objects; anything else in it becomes a dropped entry. */
     private static List<RawVeil> parseVeils(JsonParser p, JsonToken v) throws IOException {
         List<RawVeil> out = new ArrayList<>();
         if (v != JsonToken.START_ARRAY) {
@@ -273,7 +272,7 @@ final class LegacyChartFormat {
         return out;
     }
 
-    /** Reads one curtain object (the parser is on its START_OBJECT); marks values that need sanitising. */
+    /** Reads one veil object (the parser is on its START_OBJECT); marks values that need sanitising. */
     private static RawVeil parseVeil(JsonParser p) throws IOException {
         RawVeil r = new RawVeil();
         while (p.nextToken() == JsonToken.FIELD_NAME) {
@@ -454,6 +453,7 @@ final class LegacyChartFormat {
                     case "waveSpeed": n.waveSpeed = floatValue(p, fv, 0f); break;
                     case "offsetX": n.offsetX = floatValue(p, fv, 0f); break;
                     case "offsetXEvents": n.offsetXEvents = parseEvents(p, fv); break;
+                    case "laneEvents": n.laneEvents = parseEvents(p, fv); break;
                     case "widthEvents": n.widthEvents = parseEvents(p, fv); break;
                     case "waveSpeedEvents": n.waveSpeedEvents = parseEvents(p, fv); break;
                     case "orbitXEvents": n.orbitXEvents = parseEvents(p, fv); break;
@@ -535,7 +535,7 @@ final class LegacyChartFormat {
                 case "initial": l.insInitial = floatValue(p, fv, 0f); break;
                 case "finalVal":
                 case "final": l.insFinal = floatValue(p, fv, Float.NaN); break;
-                case "exponent": l.insExponent = floatValue(p, fv, 1f); break;
+                case "exponent": l.insExponent = Events.modernEase(floatValue(p, fv, 1f)); break;
                 default: p.skipChildren(); break;
             }
         }
@@ -558,7 +558,7 @@ final class LegacyChartFormat {
                 case "initial": l.delInitial = floatValue(p, fv, Float.NaN); break;
                 case "finalVal":
                 case "final": l.delFinal = floatValue(p, fv, 0f); break;
-                case "exponent": l.delExponent = floatValue(p, fv, 1f); break;
+                case "exponent": l.delExponent = Events.modernEase(floatValue(p, fv, 1f)); break;
                 default: p.skipChildren(); break;
             }
         }
@@ -593,7 +593,7 @@ final class LegacyChartFormat {
                     case "initial": initial = floatValue(p, fv, 0f); break;
                     case "finalVal":
                     case "final": fin = floatValue(p, fv, 0f); break;
-                    case "exponent": exponent = floatValue(p, fv, 1f); break;
+                    case "exponent": exponent = Events.modernEase(floatValue(p, fv, 1f)); break;
                     default: p.skipChildren(); break;
                 }
             }

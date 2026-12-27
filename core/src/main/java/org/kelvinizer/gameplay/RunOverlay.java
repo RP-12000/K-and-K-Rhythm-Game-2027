@@ -99,7 +99,6 @@ final class RunOverlay {
      * is built during the start sequence or at the end of the song.
      */
     private void prewarm() {
-        Fonts.GlyphSet full = Fonts.GlyphSet.FULL;
         Fonts.GlyphSet dig = Fonts.GlyphSet.DIGITS;
         fonts.prewarm(Fonts.Role.NUMBER, 132f, dig);
         fonts.prewarm(Fonts.Role.RUBIK, BANNER_CAP, Fonts.GlyphSet.WORDS);

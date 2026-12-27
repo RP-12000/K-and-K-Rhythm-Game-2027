@@ -66,7 +66,7 @@ public final class CornerHud implements TextQueue.Deferred {
     /** One opaque fill for the capsule, the bubble and the neck between them, so the merge shows no seams. */
     private static final Color CAPSULE_FILL = opaque(Theme.mix(Theme.SHELL_CAPSULE, Theme.GOLD, 0.16f, new Color()));
     private static final Color SHELL_RIB = Theme.mix(Theme.GOLD, Theme.ABYSS_BLACK, 0.55f, new Color());
-    private static final String UNIT = " m", ZERO = "0", MINUS = "-";
+    private static final String ZERO = "0", MINUS = "-";
     /** Slices of the neck between the bubble and the capsule. */
     private static final int NECK_N = 14;
     /**
@@ -121,7 +121,7 @@ public final class CornerHud implements TextQueue.Deferred {
     private final StringBuilder pearlText = new StringBuilder(8);
     // sizes for the current layout (measure)
     private float s = 1f, ks = CREST_K, gk = GAIN_K, nameCap = NAME_CAP * CREST_K, depthCap, gainCap;
-    private float nameRoom, numW, unitW, gainNumW, gainW, capsuleW, pearlsW, bubbleW, capH;
+    private float nameRoom, numW, gainNumW, gainW, capsuleW, pearlsW, bubbleW, capH;
     /** The crest's tiers before and after the run, and the crest's left, its hexagon's left and its art's right. */
     private int tierBefore = 1, tierAfter = 1;
     private float crestLeft, hexL, crestRight, frameW;
@@ -180,7 +180,6 @@ public final class CornerHud implements TextQueue.Deferred {
         nameRoom = q.width(Fonts.Role.UI_BOLD, nameCap, k.sb);
         depthCap = DepthCrest.NUM_CAP * ks;
         numW = depthWidth(m.depthAfter, depthCap);
-        unitW = q.width(Fonts.Role.NUMBER, depthCap, UNIT);
         gainCap = GAIN_CAP * gk;
         gainNumW = gainShown(m) ? q.fixedWidth(gainCap, m.depthGainText) : 0f;
         gainW = gainShown(m) ? (2f * GAIN_TIP + 2f * GAIN_PAD + GAIN_TRI + GAIN_GAP) * gk + gainNumW : 0f;
@@ -199,7 +198,7 @@ public final class CornerHud implements TextQueue.Deferred {
     /** Width of {@code -metres} in fixed NUMBER cells at {@code cap}. */
     private float depthWidth(long metres, float cap) {
         k.sb.setLength(0);
-        k.sb.append(-metres); // depths ungrouped (Anna 2026-12-21)
+        k.sb.append(-metres); // depths ungrouped (Kelvin 2026-12-21)
         return k.text.fixedWidth(cap, k.sb);
     }
 
@@ -360,12 +359,11 @@ public final class CornerHud implements TextQueue.Deferred {
         if (gainShown(m) && u >= GAIN_T) drawGain(m, u, crestRight + GAIN_SPACE * s + dx, pivotY + dy, px, a);
         Theme.mix(Theme.INK1, accent, 0.55f * e, numCol);
         if (flash > 0f) Theme.mix(numCol, Theme.WHITE, flash, numCol);
-        float base = pivotY + dy - depthCap * 0.5f, x = avX + dx - (numW + unitW) * 0.5f, d = DepthCrest.SHADOW * ks;
+        float base = pivotY + dy - depthCap * 0.5f, x = avX + dx - numW * 0.5f, d = DepthCrest.SHADOW * ks;
         float shown = depthShown(m, c, t);
-        float w = rollNumber(shown, m.depthAfter, depthCap, x + d, base - d, Color.BLACK, 0.67f * a);
-        k.text.text(Fonts.Role.NUMBER, depthCap, UNIT, x + d + w, base - d, Align.left, Color.BLACK, 0.67f * a);
-        w = rollNumber(shown, m.depthAfter, depthCap, x, base, numCol, a);
-        k.text.text(Fonts.Role.NUMBER, depthCap, UNIT, x + w, base, Align.left, numCol, a);
+        // the number alone, centred on the crest: no unit after it (Kelvin 2026-12-24)
+        rollNumber(shown, m.depthAfter, depthCap, x + d, base - d, Color.BLACK, 0.67f * a);
+        rollNumber(shown, m.depthAfter, depthCap, x, base, numCol, a);
         k.popIf(pushed);
     }
 
