@@ -17,7 +17,7 @@
 | `android/src/main/java/org/kelvinizer/android/` | Android 启动器（`AndroidLauncher`）。清单文件 `AndroidManifest.xml` 和图标目录 `res/` 在 `android/` 目录下 |
 | `assets/` | 资源：谱面和曲绘（`Charts/`）、教程（`Introduction/`）、地图数据（`maps/`）、字体（`fonts/`）、开源许可证全文（`licenses/`）、粒子（`ParticleEffects/`）、音效和结算音乐槽位（`Sounds/`、`Audio/`）、背景图。桌面运行时它也是工作目录 |
 | `docs/` | 文档 |
-| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.4.0）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
+| `build.gradle`、`settings.gradle`、`gradle.properties`、`core/build.gradle`、`lwjgl3/build.gradle`、`android/build.gradle` | Gradle 构建。游戏版本 `projectVersion`（现在 0.4.1）和依赖的版本号都在 `gradle.properties`（libGDX 1.14.1、LWJGL 3.4.1、ShapeDrawer 2.5.0） |
 
 构建要点：
 
@@ -352,6 +352,7 @@
 | `lwjgl3/Lwjgl3Launcher` | 桌面入口（`main`）：窗口 1280 × 720，可调整大小（最小 960 × 540），垂直同步，设置窗口图标，创建 `Main`。 |
 | `lwjgl3/StartupHelper` | 启动辅助：macOS 上自动用 `-XstartOnFirstThread` 重启 JVM，Windows 上避免 LWJGL 解压原生库时的常见崩溃，Linux NVIDIA 显卡上的兼容处理。 |
 | `android/AndroidLauncher` | Android 入口：全屏沉浸、可画到刘海区域、保持屏幕常亮，安卓 8.0 起建一个 `android/AndroidHitOutput` 交给 `Main`（App 切到后台时让它暂停），创建 `Main`。横屏（可翻转 180°）和振动权限写在 `android/` 目录的 `AndroidManifest.xml` 里。 |
+| `android/TouchTimeInput` | 安卓触摸输入：触摸事件的时间用系统记下的触摸时间，不用程序收到它的时间（`AndroidLauncher.createInput` 建它） |
 | `android/AndroidHitOutput` | 安卓 8.0 起的打击音输出：一条低延迟 `AudioTrack`（设备自己的采样率，`PERFORMANCE_MODE_LOW_LATENCY`），一直放着（没有打击时放静音，输出不会休眠），在自己的高优先级线程里用 `HitMixer` 一块一块写，按 `AudioTrack.getTimestamp` 定位（拿到第一个之前每块都取，之后大约每秒取一次，从后台回来或欠载后重新取）；欠载时队列加长一个设备缓冲。它也是 `MusicOutput`：游戏的歌曲交给 `android/SongDecoder` 解码，混进同一条输出放（队列加长到 4 个设备缓冲）。 |
 | `android/SongDecoder` | 在后台线程里用系统的 `MediaExtractor` + `MediaCodec` 解码歌曲（用提取器给的格式配置，MP3 开头结尾的裁剪和系统播放器一样），转成输出的采样率存进 `PcmBuffer`；2 秒内解不出第一段声音就放弃，照旧用系统播放器。Logcat 标签 `SongDecoder` 记下解出来的总帧数和 MP3 文件头里的帧数。 |
 

@@ -66,7 +66,8 @@ import java.util.Arrays;
  *       finally the lower line (only when both lines coincide and everything else is equal).</li>
  *   <li>Taps / holds stacked on one line, lane and beat (allowed since Kelvin 2026-11-02: 「现在我们要放开这个限制」)
  *       are separate notes: a press judges one (the earliest pending, file order on a tie), so a stack of n
- *       takes n fingers; a key press judges one; autoplay judges each.</li>
+ *       takes n fingers; a key press judges one; autoplay judges each. STREAM heads are the exception, see
+ *       "Overlapping STREAMs" below.</li>
  *   <li><b>Joint judging</b> (ARCHITECTURE §20, replacing the old "exact tie → the lane note, a
  *       second finger takes the TIDE" rule): when a tap or a lane key judges a lane note (DROP or
  *       STREAM head, own lane or neighbour) on line L at beat b, every unjudged TIDE note of L
@@ -78,20 +79,27 @@ import java.util.Arrays;
  *       drops and TIDE STREAMs alike; each TIDE STREAM of the group then runs on its own.</li>
  *   <li>Taps earlier than −TIER2 consume nothing; notes later than +TIER2 are swept LOST once per
  *       frame (with {@link #SWEEP_SLACK_MS} so events stamped just before the frame still count).</li>
- *   <li><b>Lane STREAMs belong to one finger (no switching hands, ARCHITECTURE §19).</b> The head
- *       is judged like a tap; the pointer (or key) that hit it owns the hold for its whole length
- *       and is then tracked. No other pointer or key ever takes it over: a second finger touching
- *       the lane only judges or misses other notes, and when the owner lifts (or its key goes up)
- *       before {@code end − HOLD_RELEASE_GRACE_MS}, or stays off its lane (±1 lane, at any height) for
- *       more than {@link #HOLD_LEAVE_MS}, the hold breaks (LOST) even if another finger rests on
- *       the lane. Otherwise it is counted with the head grade when it completes. Leaving at or after
+ *   <li><b>Lane STREAMs belong to one finger, unless they overlap</b> (ARCHITECTURE §19; overlap: Kelvin 2026-12-29).
+ *       The head is judged like a tap; the pointer (or key) that hit it owns the hold and is then tracked. When the
+ *       owner lifts (or its key goes up) before {@code end − HOLD_RELEASE_GRACE_MS}, or stays off its lane (±1 lane,
+ *       at any height) for more than {@link #HOLD_LEAVE_MS}, the hold breaks (LOST), even if another finger rests
+ *       on the lane. Otherwise it is counted with the head grade when it completes. Leaving at or after
  *       {@code end − HOLD_RELEASE_GRACE_MS} is treated like a release there (completes). A finger
  *       that left and is lifted before it comes back counts as released when it left, so lifting
  *       and staying down are judged the same. A pointer id reused after a lost touch-up releases
- *       the old hold first, so it never inherits it. The only exception is the pause: a pause never
+ *       the old hold first, so it never inherits it. A pause never
  *       breaks a hold; a pointer or key lifted while paused detaches it, and any free pointer on it,
  *       or that lane's key down, within 100 ms after the resume re-grabs it (resuming needs a
  *       lifted finger).</li>
+ *   <li><b>Overlapping STREAMs may change hands</b> (Kelvin 2026-12-29 「如果出现长条判定区间重合的情况，和arcaea的蛇一样，
+ *       可以换手」). Once the areas that hold two running STREAMs meet ({@link #overlap}), and for a STREAM that
+ *       changes lanes always, one whose finger lifts or leaves goes to the nearest finger (else key) on it, also one
+ *       that holds others ({@link #passHold}); it breaks only when there is none. So two that cross are held with
+ *       the hands crossed or not, and one finger holds any number in one place, which all break when it lifts. Heads
+ *       in the same place ({@link #sameSpot}) need one finger too: a press judges every STREAM head there of that
+ *       beat ({@link #judgeStacked}), and a finger already holding a STREAM there takes a later head at its time
+ *       as a RESONANCE ({@link #catchHeads}). A second finger pressed for such a head belongs to it and judges
+ *       nothing else ({@link #claimHead}).</li>
  *   <li><b>TIDE STREAMs are held by coverage, one finger each, not by ownership.</b> The head is
  *       judged like a TIDE drop (any tap, anywhere; keyboard any key of the line's
  *       row, Space for the lower line). A line's fingers are the pointers that are down (anywhere: whole
@@ -232,6 +240,10 @@ public final class GameEngine {
      * whole lane is drawn red, the 10 % margins keep brushes from a neighbouring lane fair).
      */
     public static final float LANE_MINE_BOX = 0.80f;
+    /** How far to each side of its column a finger keeps a hold, in key widths (a lane hold: its neighbour lanes). */
+    private static final float HOLD_REACH = 1.5f;
+    /** Rounding slack for keys exactly so many widths apart. */
+    private static final float SPOT_EPS = 0.01f;
     /** A hold breaks when its pointer stays off the lane/zone longer than this (ms). */
     public static final float HOLD_LEAVE_MS = 100f;
     /**
@@ -359,6 +371,10 @@ public final class GameEngine {
     private float[] dt = new float[0];
     private float[] resolvedMs = new float[0];
     private int[] holdOwner = new int[0];
+    /** Running holds that met another one: they may change hands from then on ({@link #shared}). */
+    private boolean[] holdShared = new boolean[0];
+    /** Holds whose head was judged without a press of its own; one press near its time still belongs to it. */
+    private boolean[] headOpen = new boolean[0];
     private float[] holdOffSince = new float[0];
 
     // Streams and cursors.
@@ -406,12 +422,13 @@ public final class GameEngine {
     private int activeCount;
     /** One line's running TIDE STREAMs in the order they get fingers ({@link #sortCover}). */
     private int[] coverOrder = new int[4];
+    /** Out values of {@link #spot} (world). */
+    private float spotX, spotY;
 
     // Pointers.
     private final boolean[] pDown = new boolean[MAX_POINTERS];
     private final float[] pX = new float[MAX_POINTERS];
     private final float[] pY = new float[MAX_POINTERS];
-    private final int[] pHold = new int[MAX_POINTERS];
     private final int[] pLane = new int[MAX_POINTERS];
     private final int[] pLine = new int[MAX_POINTERS];
     /** Pointers that went down inside a veil: invalid until they lift (ARCHITECTURE §22). */
@@ -424,7 +441,6 @@ public final class GameEngine {
 
     // Keys.
     private final boolean[] kDown = new boolean[GameKeys.SLOTS];
-    private final int[] kHold = new int[GameKeys.SLOTS];
     private final int[] kLane = new int[GameKeys.SLOTS];
 
     // Candidate selection scratch.
@@ -467,8 +483,6 @@ public final class GameEngine {
 
     /** Creates an idle engine; {@link #load} a chart before use. */
     public GameEngine() {
-        Arrays.fill(pHold, -1);
-        Arrays.fill(kHold, -1);
         Arrays.fill(kLane, -1);
     }
 
@@ -502,6 +516,8 @@ public final class GameEngine {
             dt = new float[n];
             resolvedMs = new float[n];
             holdOwner = new int[n];
+            holdShared = new boolean[n];
+            headOpen = new boolean[n];
             holdOffSince = new float[n];
             caughtMs = new float[n];
             minePtrMask = new int[n];
@@ -520,6 +536,8 @@ public final class GameEngine {
         Arrays.fill(dt, 0, n, 0f);
         Arrays.fill(resolvedMs, 0, n, Float.NaN);
         Arrays.fill(holdOwner, 0, n, OWNER_NONE);
+        Arrays.fill(holdShared, 0, n, false);
+        Arrays.fill(headOpen, 0, n, false);
         Arrays.fill(holdOffSince, 0, n, Float.NaN);
         Arrays.fill(caughtMs, 0, n, Float.NaN);
         Arrays.fill(minePtrMask, 0, n, 0);
@@ -577,12 +595,10 @@ public final class GameEngine {
         for (int s = 0; s < GameKeys.SLOTS; s++) {
             kLane[s] = s == GameKeys.SPACE ? -1 : chart.laneIndexOf(GameKeys.laneId(s));
             kDown[s] = false;
-            kHold[s] = -1;
         }
         for (int p = 0; p < MAX_POINTERS; p++) {
             pDown[p] = false;
             pVeiled[p] = false;
-            pHold[p] = -1;
             pLane[p] = -1;
             pLine[p] = -1;
         }
@@ -702,6 +718,7 @@ public final class GameEngine {
         double t = frameJudgeMs;
         if (autoplay) autoJudge(t);
         resolvePointers();
+        if (!autoplay) catchHeads(t);
         updateHolds(t);
         if (!autoplay) updateDrags(t);
         if (!autoplay) sweep(t - SWEEP_SLACK_MS);
@@ -944,6 +961,7 @@ public final class GameEngine {
     }
 
     private void updateHolds(double t) {
+        for (int k = 0; k < activeCount; k++) shared(active[k], frameLayout); // two that only touch in passing count too
         for (int k = activeCount - 1; k >= 0; k--) {
             int i = active[k];
             Note n = notes[i];
@@ -960,7 +978,7 @@ public final class GameEngine {
             } else {
                 on = regrabByPointers(i, n) || regrabByKeys(i, n);
             }
-            if (!on && n.rides() && o != OWNER_DETACHED) on = passHold(i, o, frameLayout);
+            if (!on && o != OWNER_DETACHED && shared(i, frameLayout)) on = passHold(i, o, frameLayout);
             stepHold(k, i, on, t);
         }
         stepCoverage(t, frameLayout, frameLowerY, frameUpperY);
@@ -972,7 +990,8 @@ public final class GameEngine {
      */
     private boolean regrabByKeys(int i, Note n) {
         for (int s = 0; s < GameKeys.SPACE; s++) {
-            if (kDown[s] && kHold[s] < 0 && keyOnHold(s, n, frameLayout)) {
+            if (kDown[s] && keyOnHold(s, n, frameLayout)
+                && (shared(i, frameLayout) || !owns(OWNER_KEY_BASE - s))) {
                 attachHold(i, OWNER_KEY_BASE - s, true);
                 return true;
             }
@@ -994,27 +1013,160 @@ public final class GameEngine {
     }
 
     /**
-     * Hands running hold i, which changes lanes, from {@code owner} (gone or left behind) to another finger or key
-     * that is on it and holds nothing else: sliding from key to key, or changing hands, keeps it (Kelvin 2026-12-25).
+     * Hands running hold i, which may change hands ({@link #shared}), from {@code owner} (gone or left behind) to the
+     * nearest other finger on it, else to a key: also one that holds others (Kelvin 2026-12-29 「长条会去寻找并绑定
+     * 最近的触控点」).
      *
      * @return true when one took it
      */
     private boolean passHold(int i, int owner, LaneLayout lay) {
         Note n = notes[i];
         int to = OWNER_NONE;
-        for (int p = 0; p < MAX_POINTERS && to == OWNER_NONE; p++) {
-            if (p != owner && pDown[p] && !pVeiled[p] && pHold[p] < 0 && onHold(n, pX[p], pY[p], lay)) to = p;
+        float best = Float.MAX_VALUE;
+        for (int p = 0; p < MAX_POINTERS; p++) {
+            if (p == owner || !pDown[p] || pVeiled[p] || !onHold(n, pX[p], pY[p], lay)) continue;
+            float gap = seaGap(n, pX[p], pY[p], lay);
+            if (gap >= best) continue;
+            best = gap;
+            to = p;
         }
         for (int s = 0; s < GameKeys.SPACE && to == OWNER_NONE; s++) {
-            if (OWNER_KEY_BASE - s == owner || !kDown[s] || kHold[s] >= 0) continue;
-            if (keyOnHold(s, n, lay)) to = OWNER_KEY_BASE - s;
+            if (OWNER_KEY_BASE - s != owner && kDown[s] && keyOnHold(s, n, lay)) to = OWNER_KEY_BASE - s;
         }
         if (to == OWNER_NONE) return false;
-        float off = holdOffSince[i];
-        releaseOwner(i);
-        attachHold(i, to, false);
-        holdOffSince[i] = off; // stepHold ends the lapse, or breaks a hold left too long
+        holdOwner[i] = to; // the lapse stays: stepHold ends it, or breaks a hold left too long
         return true;
+    }
+
+    /** @return true when a finger or key ({@code OWNER_KEY_BASE − slot}) holds a running lane STREAM */
+    private boolean owns(int owner) {
+        return firstHold(owner) >= 0;
+    }
+
+    /** @return a running hold that {@code owner} holds, or −1 */
+    private int firstHold(int owner) {
+        for (int k = 0; k < activeCount; k++) if (holdOwner[active[k]] == owner) return active[k];
+        return -1;
+    }
+
+    /** @return true when running hold i may change hands: it changes lanes, or it has met another running one */
+    private boolean shared(int i, LaneLayout lay) {
+        if (holdShared[i]) return true;
+        Note n = notes[i];
+        if (n.isTideStream()) return false;
+        boolean yes = n.rides();
+        for (int k = 0; k < activeCount && !yes; k++) {
+            Note m = notes[active[k]];
+            yes = m != n && !m.isTideStream() && overlap(n, m, lay);
+        }
+        holdShared[i] = yes;
+        return yes;
+    }
+
+    /** @return true when the areas that hold n and m ({@link #onHold}) meet: each is under 3 widths from the other */
+    private boolean overlap(Note n, Note m, LaneLayout lay) {
+        return spotGap(n, m, lay) < 2 * HOLD_REACH - SPOT_EPS && spotGap(m, n, lay) < 2 * HOLD_REACH - SPOT_EPS;
+    }
+
+    /** @return true when head n is in the same place as STREAM m: under half a width from its column */
+    private boolean sameSpot(Note m, Note n, LaneLayout lay) {
+        return spotGap(m, n, lay) < 0.5f - SPOT_EPS;
+    }
+
+    /** @return how far the place of key n is from the column of key m, in m's widths ({@link #seaGap}) */
+    private float spotGap(Note m, Note n, LaneLayout lay) {
+        spot(n, lay);
+        return seaGap(m, spotX, spotY, lay);
+    }
+
+    /**
+     * STREAM heads that a finger or key already rests on: one whose time has come in the place of a STREAM running
+     * on past it, held by a finger on both, is judged RESONANCE without a press (Kelvin 2026-12-29 「我要求这里只需要
+     * 一根手指」). Once per frame, before the holds and the sweep.
+     */
+    private void catchHeads(double t) {
+        if (activeCount == 0) return;
+        for (int s = 0; s < Line.COUNT * laneCount + Line.COUNT; s++) {
+            Note[] arr = laneStream[s];
+            for (int c = laneCursor[s]; c < arr.length; c++) {
+                Note n = arr[c];
+                double T = n.judgementMs();
+                if (T > t) break;
+                int i = n.index();
+                if (n.type() != NoteType.HOLD || state[i] != STATE_PENDING) continue;
+                int o = restingOwner(n, T);
+                if (o == OWNER_NONE) continue;
+                float x = frameLayout.keyCentre(n);
+                float y = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+                judgeLaneNote(i, Judgement.RESONANCE, 0f, T, o, ownerPointer(o), x, y, o >= 0 ? pX[o] : x,
+                    o >= 0 ? pY[o] : y, GameEvent.FLAG_RESTED | ownerFlags(o));
+                headOpen[i] = true;
+            }
+        }
+    }
+
+    /** @return the finger or key holding a STREAM in the place of head n that runs past T, while on both, or none */
+    private int restingOwner(Note n, double T) {
+        for (int k = 0; k < activeCount; k++) {
+            int i = active[k];
+            Note m = notes[i];
+            int o = holdOwner[i];
+            if (m.isTideStream() || m.endMs() <= T || !Float.isNaN(holdOffSince[i])) continue;
+            if (o >= 0) {
+                if (!pDown[o] || pVeiled[o] || !onHold(m, pX[o], pY[o], frameLayout)
+                    || !onHold(n, pX[o], pY[o], frameLayout) || !inZone(n, pX[o], pY[o], frameLayout)) continue;
+            } else if (o > OWNER_KEY_BASE || !keyOnHold(OWNER_KEY_BASE - o, n, frameLayout)) {
+                continue;
+            }
+            if (sameSpot(m, n, frameLayout)) return o;
+        }
+        return OWNER_NONE;
+    }
+
+    /**
+     * Judges the other pending STREAM heads of exactly STREAM n's beat in its place, on both lines, with the press
+     * that judged n, same grade and Δt; a key only takes those of its own line.
+     */
+    private void judgeStacked(Note n, Judgement j, float d, double t, int owner, int pointer, float x, float y,
+                              int flags) {
+        for (int s = 0; s < Line.COUNT * laneCount + Line.COUNT; s++) {
+            Note[] arr = laneStream[s];
+            for (int c = laneCursor[s]; c < arr.length; c++) {
+                Note m = arr[c];
+                if (m.judgement() > n.judgement()) break;
+                int i = m.index();
+                if (m.judgement() != n.judgement() || m.type() != NoteType.HOLD || state[i] != STATE_PENDING) continue;
+                if (!inWindow(i, t) || pointer == PTR_KEY && m.line() != n.line()) continue;
+                if (pointer != PTR_KEY && !inZone(m, x, y, inputLayout)) continue;
+                if (!sameSpot(n, m, inputLayout)) continue;
+                judgeLaneNote(i, j, d, t, owner, pointer, inputLayout.keyCentre(m),
+                    noteY(m, evBeat, inputLayout, evLowerY, evUpperY), x, y, flags);
+                headOpen[i] = true;
+            }
+        }
+    }
+
+    /**
+     * A press at (x, y) (y NaN: key slot s) that comes for a STREAM head already judged without one
+     * ({@link #headOpen}) takes that hold, unless it has another note to judge that is earlier, of the same beat or nearer in time.
+     *
+     * @return true when it did: the press judges nothing else
+     */
+    private boolean claimHead(int owner, int s, float x, float y, double t) {
+        for (int k = 0; k < activeCount; k++) {
+            int i = active[k];
+            Note n = notes[i];
+            double T = n.judgementMs();
+            if (!headOpen[i] || Math.abs(t - T) > TIER2_MS) continue;
+            if (bestNote >= 0 && (bestT <= T || bestAbs < Math.abs(t - T))) continue;
+            if (s >= 0 ? !keyOnHold(s, n, inputLayout)
+                : seaGap(n, x, y, inputLayout) > NEIGHBOUR_REACH || !inZone(n, x, y, inputLayout)) continue;
+            headOpen[i] = false;
+            holdOwner[i] = owner;
+            holdOffSince[i] = Float.NaN;
+            return true;
+        }
+        return false;
     }
 
     /** @return true when (x, y) is on a running hold that changes lanes: a second finger there is ready to take it */
@@ -1038,8 +1190,8 @@ public final class GameEngine {
     /** A resting pointer that is on a detached hold takes it over. */
     private boolean regrabByPointers(int i, Note n) {
         for (int p = 0; p < MAX_POINTERS; p++) {
-            if (pDown[p] && !pVeiled[p] && pHold[p] < 0
-                && onHold(n, pX[p], pY[p], frameLayout)) {
+            if (pDown[p] && !pVeiled[p] && onHold(n, pX[p], pY[p], frameLayout)
+                && (shared(i, frameLayout) || !owns(p))) {
                 attachHold(i, p, true);
                 return true;
             }
@@ -1274,7 +1426,6 @@ public final class GameEngine {
         pDown[pointer] = true;
         pX[pointer] = x;
         pY[pointer] = y;
-        pHold[pointer] = -1;
         lastJudgement = null;
         lastInputLane = -1;
         lastInputLine = null;
@@ -1306,6 +1457,7 @@ public final class GameEngine {
         lastInputMine = mineEvents != minesBefore;
         int caught = catchDragsAt(t, pointer, -1, x, y);
         if (regrabAt(pointer, x, y, t)) return INPUT_REGRAB;
+        if (claimHead(pointer, -1, x, y, t)) return INPUT_JUDGED;
         if (bestNote < 0) {
             // a press that only judged a DRAG has its HIT already; one that caught a DRAG early is still a bare touch
             if (caught == CATCH_JUDGED || touchRides(x, y)) return INPUT_JUDGED;
@@ -1390,10 +1542,11 @@ public final class GameEngine {
         eventGeometry(t);
         checkMinesAt(t, x, y, pointer, false);
         catchDragsAt(t, pointer, -1, x, y);
-        int h = pHold[pointer];
-        if (h >= 0) {
-            int k = activeSlot(h);
-            if (k >= 0) stepHold(k, h, onHold(notes[h], x, y, inputLayout), t);
+        if (owns(pointer)) {
+            for (int k = activeCount - 1; k >= 0; k--) {
+                int h = active[k];
+                if (holdOwner[h] == pointer) stepHold(k, h, onHold(notes[h], x, y, inputLayout), t);
+            }
         } else {
             regrabAt(pointer, x, y, t);
         }
@@ -1401,7 +1554,7 @@ public final class GameEngine {
     }
 
     /**
-     * A pointer went up: releases its hold (completed within the grace, else LOST).
+     * A pointer went up: releases its holds (handed on if they may be, completed within the grace, else LOST).
      *
      * @param nanos event timestamp ({@code Gdx.input.getCurrentEventTime()})
      */
@@ -1422,29 +1575,28 @@ public final class GameEngine {
     }
 
     private void release(int pointer, long nanos, boolean checkMines) {
-        int h = pHold[pointer];
         boolean judging = phase == Phase.RUNNING && !autoplay && !pVeiled[pointer];
         double t = 0.0;
         if (judging) {
             t = eventJudgeMs(nanos);
             eventGeometry(t);
             if (checkMines) checkMinesAt(t, pX[pointer], pY[pointer], pointer, false);
-            if (h >= 0) {
-                int k = activeSlot(h);
-                if (k >= 0 && !stepHold(k, h, onHold(notes[h], pX[pointer], pY[pointer], inputLayout), t)
-                    && !(notes[h].rides() && passHold(h, pointer, inputLayout))) {
+            for (int k = activeCount - 1; k >= 0; k--) {
+                int h = active[k];
+                if (holdOwner[h] != pointer) continue;
+                if (!stepHold(k, h, onHold(notes[h], pX[pointer], pY[pointer], inputLayout), t)
+                    && !(shared(h, inputLayout) && passHold(h, pointer, inputLayout))) {
                     // A finger that already left the lane and lifts without coming back let
                     // go when it left, so lifting is judged exactly like keeping it down (ARCH §10).
                     float off = holdOffSince[h];
                     releaseHold(k, h, Float.isNaN(off) ? t : Math.min(t, off));
                 }
             }
-        } else if (phase == Phase.PAUSED && h >= 0) {
-            detachHold(h);
+        } else if (phase == Phase.PAUSED) {
+            detachHolds(pointer);
         }
         pDown[pointer] = false;
         pVeiled[pointer] = false;
-        pHold[pointer] = -1;
         forgetLaneMinePointer(pointer);
         if (judging) stepCoverage(t, inputLayout, evLowerY, evUpperY);
     }
@@ -1460,7 +1612,6 @@ public final class GameEngine {
         if (chart == null || s < 0) return INPUT_IGNORED;
         if (kDown[s]) return INPUT_IGNORED;
         kDown[s] = true;
-        kHold[s] = -1;
         lastJudgement = null;
         Line line = GameKeys.line(s);
         int lane = kLane[s];
@@ -1496,6 +1647,7 @@ public final class GameEngine {
                 GameEvent.FLAG_KEYBOARD | GameEvent.FLAG_REGRAB);
             return INPUT_REGRAB;
         }
+        if (claimHead(OWNER_KEY_BASE - s, s, x, Float.NaN, t)) return INPUT_JUDGED;
         if (bestNote < 0) {
             if (caught == CATCH_JUDGED || keyRides(s)) return INPUT_JUDGED;
             emitEmpty(x, ly, lane, l, PTR_KEY, t, GameEvent.FLAG_KEYBOARD);
@@ -1509,27 +1661,26 @@ public final class GameEngine {
     public void keyUp(int keycode, long nanos) {
         int s = GameKeys.slotOf(keycode);
         if (chart == null || s < 0 || !kDown[s]) return;
-        int h = kHold[s];
         boolean judging = phase == Phase.RUNNING && !autoplay;
         double t = 0.0;
         if (judging) {
             t = eventJudgeMs(nanos);
             eventGeometry(t);
             checkKeyMines(s, t, false);
-            if (h >= 0) {
-                int k = activeSlot(h);
+            for (int k = activeCount - 1; k >= 0; k--) {
+                int h = active[k];
+                if (holdOwner[h] != OWNER_KEY_BASE - s) continue;
                 boolean on = !notes[h].rides() || keyOnHold(s, notes[h], inputLayout);
-                if (k >= 0 && !stepHold(k, h, on, t)
-                    && !(notes[h].rides() && passHold(h, OWNER_KEY_BASE - s, inputLayout))) {
+                if (!stepHold(k, h, on, t)
+                    && !(shared(h, inputLayout) && passHold(h, OWNER_KEY_BASE - s, inputLayout))) {
                     float off = holdOffSince[h]; // as a finger: a key left behind let go when the hold left it
                     releaseHold(k, h, Float.isNaN(off) ? t : Math.min(t, off));
                 }
             }
-        } else if (phase == Phase.PAUSED && h >= 0) {
-            detachHold(h);
+        } else if (phase == Phase.PAUSED) {
+            detachHolds(OWNER_KEY_BASE - s);
         }
         kDown[s] = false;
-        kHold[s] = -1;
         forgetLaneMineKey(s);
         if (judging) stepCoverage(t, inputLayout, evLowerY, evUpperY);
     }
@@ -1661,6 +1812,7 @@ public final class GameEngine {
             lastInputLine = n.line();
             float cx = inputLayout.keyCentre(n);
             judgeLaneNote(n.index(), j, d, t, owner, pointer, cx, ly, x, y, flags);
+            if (n.type() == NoteType.HOLD) judgeStacked(n, j, d, t, owner, pointer, x, y, flags);
             // Joint judging (ARCHITECTURE §20): the TIDE group of this line at exactly this beat
             // is judged by the same tap or key, with the same grade and Δt.
             int g = pendingTideAt(n.line().ordinal(), n.judgement());
@@ -1696,13 +1848,7 @@ public final class GameEngine {
         if (n.type() == NoteType.HOLD) {
             state[i] = STATE_HOLDING;
             active[activeCount++] = i;
-            holdOwner[i] = OWNER_NONE;
-            if (owner >= 0) {
-                attachHold(i, owner, false);
-            } else {
-                holdOwner[i] = owner;
-                if (owner <= OWNER_KEY_BASE) kHold[OWNER_KEY_BASE - owner] = i;
-            }
+            holdOwner[i] = owner;
             holdOffSince[i] = Float.NaN;
             emit(GameEvent.HOLD_START, j, d, x, y, touchX, touchY, n.laneIndex(), n.line(), i, 1, pointer, t, flags);
             if (t >= n.endMs()) completeHold(activeCount - 1, i, t);
@@ -1803,8 +1949,6 @@ public final class GameEngine {
      */
     private void attachHold(int i, int owner, boolean regrab) {
         holdOwner[i] = owner;
-        if (owner >= 0) pHold[owner] = i;
-        else if (owner <= OWNER_KEY_BASE) kHold[OWNER_KEY_BASE - owner] = i;
         holdOffSince[i] = Float.NaN;
         if (regrab) {
             Note n = notes[i];
@@ -1820,7 +1964,6 @@ public final class GameEngine {
         if (i < 0) return false;
         Note n = notes[i];
         holdOwner[i] = pointer;
-        pHold[pointer] = i;
         holdOffSince[i] = Float.NaN;
         emitHold(GameEvent.HOLD_START, i, landX(n, inputLayout),
             noteY(n, evBeat, inputLayout, evLowerY, evUpperY), pointer, t, GameEvent.FLAG_REGRAB);
@@ -1846,22 +1989,9 @@ public final class GameEngine {
         return -1;
     }
 
-    private void detachHold(int i) {
-        int o = holdOwner[i];
-        if (o >= 0) pHold[o] = -1;
-        else if (o <= OWNER_KEY_BASE) kHold[OWNER_KEY_BASE - o] = -1;
-        holdOwner[i] = OWNER_DETACHED;
-    }
-
-    private void releaseOwner(int i) {
-        int o = holdOwner[i];
-        if (o >= 0) {
-            if (pHold[o] == i) pHold[o] = -1;
-        } else if (o <= OWNER_KEY_BASE) {
-            int s = OWNER_KEY_BASE - o;
-            if (kHold[s] == i) kHold[s] = -1;
-        }
-        holdOwner[i] = OWNER_NONE;
+    /** Leaves the holds of a finger or key that let go during a pause without one, not broken. */
+    private void detachHolds(int owner) {
+        for (int k = 0; k < activeCount; k++) if (holdOwner[active[k]] == owner) holdOwner[active[k]] = OWNER_DETACHED;
     }
 
     private void releaseHold(int k, int i, double t) {
@@ -1875,7 +2005,7 @@ public final class GameEngine {
         resolvedMs[i] = (float) at;
         Judgement j = Judgement.byOrdinal(grade[i]);
         int o = holdOwner[i];
-        releaseOwner(i);
+        holdOwner[i] = OWNER_NONE;
         removeActive(k);
         keeper.record(j, dt[i]);
         emit(GameEvent.HOLD_END, j, dt[i], holdX(n), noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY),
@@ -1888,7 +2018,7 @@ public final class GameEngine {
         state[i] = STATE_LOST;
         resolvedMs[i] = (float) at;
         int o = holdOwner[i];
-        releaseOwner(i);
+        holdOwner[i] = OWNER_NONE;
         removeActive(k);
         keeper.record(Judgement.LOST, 0f);
         emit(GameEvent.HOLD_END, Judgement.LOST, dt[i], holdX(n),
@@ -1961,7 +2091,7 @@ public final class GameEngine {
     private boolean onHold(Note n, float x, float y, LaneLayout lay) {
         // a hold on a sea or between two lanes: as far to each side of its column (across its TIDE) as a lane hold's
         // neighbour lanes reach; one that changes lanes while it is held the same, about where it is now
-        if (n.byX() || n.rides()) return seaGap(n, x, y, lay) <= 1.5f;
+        if (n.byX() || n.rides()) return seaGap(n, x, y, lay) <= HOLD_REACH;
         int lane = n.laneIndex();
         float w = lay.width(lane);
         int a = prevActive(lay, lane);
@@ -2969,6 +3099,35 @@ public final class GameEngine {
         return px + cos * (x - px) - sin / r * (y - py);
     }
 
+    /** Where key n is now ({@link #spotX}, {@link #spotY}): on its line, or where the turn of its TIDE puts it. */
+    private void spot(Note n, LaneLayout lay) {
+        float x = lay.keyCentre(n) + ridden(n, lay);
+        float y = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
+        spotX = x;
+        spotY = y;
+        Sea sea = n.sea();
+        if (sea == null) return;
+        x += n.seaSlideAt(frameBeat) * Field.kx(); // as keyX
+        spotX = x;
+        Note t = sea.tide();
+        double a = Math.toRadians(t.angleAt(frameBeat));
+        float sin = (float) Math.sin(a);
+        float cos = (float) Math.cos(a);
+        if (Math.abs(sin) <= NoteShapes.UPRIGHT_SIN && cos >= 0f) return;
+        float ox = t.spanned() ? lay.axis() + (t.spanX() + t.offsetXAt(frameBeat)) * Field.kx()
+            : 0.5f * (lay.windowLeft() + lay.windowRight());
+        float vx = t.pivotX() * Field.kx();
+        float vy = t.pivotY() * Field.ky();
+        boolean up = t.isUpper();
+        float px = up ? ox - vx : ox + vx;
+        float py = up ? y - vy : y + vy;
+        // the key where its TIDE's turn puts it (as keyX); its direction on a screen taller than 16 : 10 is
+        // (cos, r·sin): turned through the stretch (tideTurn)
+        float r = Field.ky() / Field.kx();
+        spotX = px + cos * (x - px) - sin / r * (y - py);
+        spotY = py + r * sin * (x - px) + cos * (y - py);
+    }
+
     /**
      * How far a touch at (x, y) is from key n's column, in widths of the key ({@link LaneLayout#keyWidth}): the
      * column is perpendicular to the key's TIDE (垂直判定, Kelvin 2026-12-03 「然后浪花的垂直判定呢？」), so the
@@ -2984,24 +3143,12 @@ public final class GameEngine {
         double a = Math.toRadians(t.angleAt(frameBeat));
         float sin = (float) Math.sin(a);
         float cos = (float) Math.cos(a);
-        float kx = lay.keyCentre(n) + n.seaSlideAt(frameBeat) * Field.kx() + ridden(n, lay); // as keyX
-        if (Math.abs(sin) <= NoteShapes.UPRIGHT_SIN && cos >= 0f) return Math.abs(x - kx) / w;
-        float ky = noteY(n, frameBeat, frameLayout, frameLowerY, frameUpperY);
-        float ox = t.spanned() ? lay.axis() + (t.spanX() + t.offsetXAt(frameBeat)) * Field.kx()
-            : 0.5f * (lay.windowLeft() + lay.windowRight());
-        float vx = t.pivotX() * Field.kx();
-        float vy = t.pivotY() * Field.ky();
-        boolean up = t.isUpper();
-        float px = up ? ox - vx : ox + vx;
-        float py = up ? ky - vy : ky + vy;
-        // the key where its TIDE's turn puts it (as keyX), and the gap along the turned TIDE, whose direction on a
-        // screen taller than 16 : 10 is (cos, r·sin): turned through the stretch (tideTurn)
+        spot(n, lay);
+        if (Math.abs(sin) <= NoteShapes.UPRIGHT_SIN && cos >= 0f) return Math.abs(x - spotX) / w;
         float r = Field.ky() / Field.kx();
-        float rx = px + cos * (kx - px) - sin / r * (ky - py);
-        float ry = py + r * sin * (kx - px) + cos * (ky - py);
         // the key's width along the turned TIDE on a stretched screen
         float k = (float) Math.hypot(cos, sin * Field.ky() / Field.kx());
-        float along = Math.abs((x - rx) * cos + (y - ry) * sin * r);
+        float along = Math.abs((x - spotX) * cos + (y - spotY) * sin * r);
         if (r != 1f) along /= k;
         return along / (w * k);
     }
@@ -3102,9 +3249,9 @@ public final class GameEngine {
         return pLine[p] >= 0 ? Line.of(pLine[p]) : null;
     }
 
-    /** @return the hold note index pointer p is holding, or −1. */
+    /** @return the hold note index pointer p is holding (one of them), or −1. */
     public int pointerHold(int p) {
-        return pHold[p];
+        return firstHold(p);
     }
 
     /** @return true while key slot s ({@link GameKeys}) is down. */

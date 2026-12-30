@@ -1255,13 +1255,15 @@ public class GameplayScreen extends KkScreen<Main> {
                     hud.judgement(ev.judgement, ev.dtMs, ex, line, ly, runTime);
                     if (auto && autoHitMs == null) game.audio().playHit(ev.judgement, typeOf(ev));
                     // a DRAG sounds as it is judged, unless its sound was timed when it was caught early
-                    else if (!auto && ev.has(GameEvent.FLAG_DRAG) && !dragSound[ev.note]) playDragAt(ev.timeMs);
+                    else if (!auto && ev.has(GameEvent.FLAG_DRAG) && !dragSound[ev.note]) {
+                        playAt(NoteType.DRAG, ev.timeMs);
+                    }
                     break;
                 }
                 case GameEvent.CATCH:
                     // a DRAG caught early is a RESONANCE at its time: time its hit sound now, as autoplay's are
                     if (game.audio() != null && game.audio().timesHits()) {
-                        playDragAt(ev.timeMs);
+                        playAt(NoteType.DRAG, ev.timeMs);
                         dragSound[ev.note] = true;
                     }
                     break;
@@ -1279,6 +1281,7 @@ public class GameplayScreen extends KkScreen<Main> {
                     }
                     contact(line, ly, true, auto);
                     if (auto && autoHitMs == null) game.audio().playHit(ev.judgement, typeOf(ev));
+                    else if (ev.has(GameEvent.FLAG_RESTED)) playAt(NoteType.HOLD, ev.timeMs); // no press to sound it
                     break;
                 }
                 case GameEvent.HOLD_END: {
@@ -1748,15 +1751,16 @@ public class GameplayScreen extends KkScreen<Main> {
     }
 
     /**
-     * Plays a DRAG's hit sound so it is heard at chart time {@code ms} (the clock less the audio offset, as notes are judged
-     * on): at once when that has passed, else timed by the output.
+     * Plays the hit sound of a DRAG, or of a STREAM head taken without a press, so it is heard at chart time
+     * {@code ms} (the clock less the audio offset, as notes are judged on): at once when that has passed, else timed
+     * by the output.
      */
-    private void playDragAt(double ms) {
+    private void playAt(NoteType type, double ms) {
         if (game.audio() == null) return;
         SongClock clock = engine.clock();
         long now = clock.nanoTime();
         double t = clock.timeAtNanos(now) - engine.audioOffsetMs();
-        game.audio().playHit(Judgement.RESONANCE, NoteType.DRAG,
+        game.audio().playHit(Judgement.RESONANCE, type,
             now + alignNanos() + (ms <= t ? 0L : (long) ((ms - t) * 1e6)));
     }
 

@@ -88,6 +88,8 @@ public final class GameEvent {
     public static final int FLAG_JOINT = 1 << 8;
     /** HIT, CATCH or LOST of a DRAG (Kelvin 2026-11-05; on the 2D route 2026-11-27). */
     public static final int FLAG_DRAG = 1 << 9;
+    /** HOLD_START only: a finger already holding a STREAM in that place took the head, without a press. */
+    public static final int FLAG_RESTED = 1 << 10;
 
     /** Event type ({@link #HIT} … {@link #CATCH}). */
     public int type;

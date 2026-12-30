@@ -26,12 +26,15 @@ allprojects {
   }
 }
 
-// 游戏包里自带的谱面只有 Deep 和 Abyss，氷点的 Deep 除外（Kelvin 2026-12-27）。
+// 游戏包里自带的谱面只有各首歌的 Deep 和 Abyss（Kelvin 2026-12-27；2026-12-29 起氷点的 Deep 和 Shallow 也带）。
 // The charts with notes that the game's packages carry. The others go in without notes (same level, no charter), so
 // the player can fill them with the Charter's sync (同步到游戏). Only the packages change: assets/Charts keeps every
 // chart, for the Charter and for running from the IDE. The Charter's GameSync.GAME_CHARTS lists the same charts.
 ext.packagedCharts = ['Deep.json', 'Abyss.json']
-ext.unpackagedCharts = ['\u6c37\u70b9/Deep.json'] // 氷点
+// Charts of other levels that go in with their notes too, as 'song folder/file': 氷点 Shallow.
+ext.extraPackagedCharts = ['\u6c37\u70b9/Shallow.json']
+// Of packagedCharts, the ones left out all the same, as 'song folder/file' (none now).
+ext.unpackagedCharts = []
 
 // Empties the other charts in a packaging output directory (never call it on assets/ itself).
 ext.blankCharts = { File outputDir ->
@@ -40,7 +43,8 @@ ext.blankCharts = { File outputDir ->
     names.each { name ->
       def chart = new File(song, name)
       if (!chart.file) return
-      if (name in packagedCharts && !("${song.name}/${name}".toString() in unpackagedCharts)) return
+      def path = "${song.name}/${name}".toString()
+      if (path in extraPackagedCharts || (name in packagedCharts && !(path in unpackagedCharts))) return
       def json = new groovy.json.JsonSlurper().parse(chart, 'UTF-8')
       chart.setText(groovy.json.JsonOutput.toJson(
         [format: json.format, charter: 'Unknown', constant: json.constant, notes: []]), 'UTF-8')

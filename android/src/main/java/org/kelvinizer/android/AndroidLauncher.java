@@ -1,6 +1,7 @@
 package org.kelvinizer.android;
 
 import android.annotation.TargetApi;
+import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Surface;
@@ -8,8 +9,10 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 
+import com.badlogic.gdx.Application;
 import com.badlogic.gdx.backends.android.AndroidApplication;
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
+import com.badlogic.gdx.backends.android.AndroidInput;
 import org.kelvinizer.Main;
 
 /**
@@ -34,6 +37,13 @@ public class AndroidLauncher extends AndroidApplication {
         hits = AndroidHitOutput.create(this);
         initialize(new Main(hits), configuration);
         capFrameRate();
+    }
+
+    /** Touches carry the system's own time ({@link TouchTimeInput}, Kelvin 2026-12-29). */
+    @Override
+    public AndroidInput createInput(Application app, Context context, Object view,
+                                    AndroidApplicationConfiguration config) {
+        return new TouchTimeInput(app, context, (View) view, config);
     }
 
     /**

@@ -3348,3 +3348,82 @@ English: In the chart editor, events of several columns (位置 and 角度, …)
 * 制谱器 `GameSync.GAME_CHARTS` 同样改了，两边要一起打包。
 
 English: The packaged game brings only the Deep and Abyss charts, without 氷点 Deep. The other difficulties are emptied in the Gradle output, never in `assets/Charts`, so the Charter's own charts and a run from the IDE are as before. They can be filled with the Charter's sync, and RESTORE CHARTS returns to this set. Old records on them stay and keep their depth. `GameSync.GAME_CHARTS` lists the same charts.
+
+### 8.150 制谱器拉取谱面：自带的歌只差偏移时不再问（2026-12-27，Kelvin）
+
+* Kelvin：「这个信息经常出现，有什么解决方法吗」。氷点和 Dash 的偏移改正过（46 → 0、60 → 0），谱面库里更早传上去的版本还带着旧偏移，所以每次拉取都弹「BPM 或偏移不一样」，点「一起换」还会把旧偏移换回来。
+* 现在制谱器自带的六首歌只差偏移时不弹窗，一直用安装包里的偏移；本地还是旧偏移的，拉取时一起改正，旧的 `song.json` 进备份。音符按拍存，不受影响。BPM 不同，或者歌是大家自己加的，照旧先问。
+* 安装包里的偏移来自 `assets/Charts/<歌>/song.json`：APK 里本来就有，桌面版由 `lwjgl3/build.gradle` 放进 jar。以后改自带歌的偏移，重新打包制谱器就生效。
+
+English: Pulling a chart in the Charter no longer asks when a song of the package differs only in the offset: it runs at the package's own offset, and an old local one is corrected on the way (the old `song.json` goes to backups). A different BPM, or a song that people added, still asks. The desktop jar now carries the songs' `song.json` for this, as the APK already did.
+
+### 8.151 制谱器：填完数字直接点别处，不再丢掉（2026-12-27，Kelvin）
+
+* Kelvin：「为什么浪花长度编辑不了了」。在「长度」里填了数字，不按回车，直接点预览、音符区或别的键，这一下先取消了选中，填的数字就丢了；判定拍、时长、尾长、波动这些格子也一样。
+* 现在点别处时，先把正在填的数字存进原来选中的键，再处理这一下点击。回车、Tab 照旧存，Esc 照旧放弃。
+* 谱面格式和游戏没有变。画面一共 8 轨宽，长度填 8 以上看起来都是横贯整个画面。
+
+English: In the chart editor, a number typed into a field is now kept when the next click lands on the preview, the note area or another key. That click used to clear the selection first, and the number was lost. Enter and Tab still commit and Esc still cancels. The chart format and the game are unchanged.
+
+### 8.152 重合的长条可以换手，一根手指可以按住几根（2026-12-29，Kelvin）
+
+* Kelvin：「如果出现长条判定区间重合的情况，和arcaea的蛇一样，可以换手」「我要求无论正手还是反手都能够接住」「我要求这里只需要一根手指，然后如果一根手指松开了那么四个都断了」「长条会去寻找并绑定最近的触控点」。
+* 两根按住的长条判定区（左右各 1.5 个键宽）碰到以后，手指松开或者离开时，长条改跟离它最近、按在它上面的手指，那根手指已经按着别的长条也可以；没有手指才断。氷点 Deep 468~475 拍交叉的两根，手跟着交叉或者不交叉都接得住。
+* 位置相同的长条只要一根手指。同一拍的几个头一次按下一起判，评级一样；已经按着其中一根，后面拍子的头到了自动接住，算共鸣，也有打击音。Devouring Loop Deep 96~104 拍的四根，一根手指放在中间就行，松开四根一起断。
+* 还是习惯用几根手指按的，多按的那一下归这几根长条，不会误判后面的键。
+* 单独一根长条照旧不能换手；相邻轨道的头、前一根刚好结束才来的头照旧要按；水滴等别的键没有变。相邻两轨同时按住的长条也算重合，松开一根手指后，另一根手指能接住两根。
+* 谱面文件没有改。
+
+English: STREAMs whose holding areas meet may change hands: one whose finger lifts or leaves goes to the nearest finger on it, even one that already holds others, and breaks only when there is none. STREAMs in one place need one finger: a press judges every head there of that beat, and a finger already holding one takes a later head at its beat as a RESONANCE. All of them break when that finger lifts. Extra fingers pressed for those heads belong to them and judge nothing else. A single STREAM still belongs to one finger, heads in the next lane still need a press, and taps are unchanged.
+
+### 8.153 版本 0.4.1：游戏包也带氷点 Deep（2026-12-29，Kelvin）
+
+* Kelvin：「打包一份游戏吧，把冰点deep也包括在其中」「版本调为0.4.1」。游戏版本 0.4.0 → **0.4.1**：`Params.VERSION`、`gradle.properties` 的 `projectVersion`、`android/build.gradle` 的 `versionName`（`versionCode` 8 → 9），README、ARCHITECTURE、DEVELOPER 里的版本号。
+* 游戏包自带六首歌的全部 Deep 和 Abyss，氷点 Deep 不再换成空谱（根目录 `build.gradle` 的 `unpackagedCharts` 空了）。以前从制谱器同步进游戏的氷点 Deep，更新后以游戏自带的为准。
+* 制谱器「同步到游戏」：「0.4.0及以上都认」。按版本号比较，以后游戏升版本不用再改制谱器。`GameSync.GAME_CHARTS` 加上氷点 Deep；游戏还是 0.4.0 时，这一张照旧可以同步进去。制谱器版本还是 4.2。
+
+English: Game 0.4.1 (versionCode 9). The package now carries 氷点 Deep too, so every Deep and Abyss of the six songs, and the packaged chart takes the place of a copy synced into the game before. The Charter (still 4.2) syncs to any game from 0.4.0 on, comparing version numbers, and lists 氷点 Deep as the game's own from 0.4.1 on.
+
+### 8.154 安卓：判定用系统记下的触摸时间（2026-12-29，Kelvin）
+
+* Kelvin 在 iPad 的虚拟机上打氷点 Deep，高速段落很多 LATE，怀疑点击和判定之间有延迟。原来 libGDX 给触摸记的是程序收到它的时刻，系统转交慢或主线程正忙时，点击就算晚了。
+* 新类 `android/TouchTimeInput`（`AndroidLauncher.createInput` 用它）：触摸按系统记下的时间（`MotionEvent.getEventTime`）报给游戏，按下、滑动、松开都一样。差值超过 250 毫秒或为负时不可信，照旧用收到的时刻。电脑版和键盘没有变，判定区间、谱面和偏移没有变。
+* 触摸传进虚拟机之前的延迟，系统的时间里没有，这个改动补不了。
+
+English: On Android a touch is judged at the time the system gave it (`MotionEvent.getEventTime`) rather than when libGDX's listener ran, so a busy UI thread or a slow hand-over no longer makes a press late (`android/TouchTimeInput`). A difference below 0 or above 250 ms keeps the old time. Desktop, keys, windows, charts and offsets are unchanged; delay before the touch reaches an emulator is not in the system's time and stays.
+
+### 8.155 制谱器 4.2.1（2026-12-29，Kelvin）
+
+* Kelvin：「制谱器版本改为4.2.1」。制谱器 4.2 → **4.2.1**（`CharterApp.VERSION`、`gradle.properties`、安卓 `versionCode` 8 → 9）。游戏还是 0.4.1，谱面格式还是 4.2。
+* 制谱器 `assets/shipped-charts.txt` 补上 12-27 以后发出去过的谱面和这次自带的氷点、Dash Deep。更新以后，手机上没人改过的旧谱会直接换成新的，不会被当成自己写的谱。
+
+English: The Charter is 4.2.1 (Android versionCode 9); the game stays 0.4.1 and chart files 4.2. Its list of released charts now has those sent out since 2026-12-27 and the two new Deeps, so an untouched old copy on a device is replaced by the update instead of being taken for somebody's own.
+
+### 8.156 游戏包也自带氷点 Shallow（2026-12-29，Kelvin）
+
+* Kelvin：「把冰点shallow也一并打进游戏里」。根目录 `build.gradle` 加了 `extraPackagedCharts`，里面是氷点的 Shallow；其他歌的 Shallow、Medium 在包里还是空谱（§8.149）。版本号不变，游戏 0.4.1，制谱器 4.2.1。
+* 制谱器「同步到游戏」把氷点 Shallow 也算作 0.4.1 自带的谱（`GameSync.GAME_CHARTS`）；游戏是 0.4.0 时，氷点的 Shallow 和 Deep 照旧可以同步。这一天早些时候打出的 0.4.1 里 Shallow 还是空的，版本号又一样，制谱器分不出来，所以提示里加了一句：游戏里是空的就先装最新的游戏包。
+* 制谱器 `assets/shipped-charts.txt` 补上这张谱。
+
+English: The game's packages also carry 氷点 Shallow with its notes (`extraPackagedCharts` in the root `build.gradle`); versions are unchanged. The Charter's sync counts it as the game's own from 0.4.1 on, while a 0.4.0 game still takes it. A 0.4.1 package built earlier that day has it empty and cannot be told apart by its version, so the refusal now says to install the newest package.
+
+### 8.157 制谱器 4.2.1 的包不带新手教程（2026-12-30，Kelvin）
+
+* Kelvin：「对了这次4.2.1的打包不要把introduction打进去」。制谱器 `gradle.properties` 加了开关 `packTutorial`，现在是 `false`：APK 不放 `Introduction`，电脑版 zip 也不放；改成 `true` 就带回来。版本号不变。
+* 没有教程文件夹时，曲库不显示「新手教程」那一行。以前装过制谱器的人，设备上的教程留着，不会删，也不再更新。
+* 游戏里的新手教程不变。
+
+English: The Charter 4.2.1 packages leave out the game's tutorial (`packTutorial=false` in the Charter's `gradle.properties`; `true` brings it back). Without the folder the library just has no tutorial row. A copy already on a device stays there and is no longer updated. The game keeps its tutorial.
+
+### 8.158 谱面库只收六首单曲（2026-12-30，Kelvin）
+
+* Kelvin：「不要任何的练习谱了」「数据库也要这样啊，只保留六首单曲」。谱面库（K & K Chart Server）只列、只收 Confusion、Dash from my eyes、Devouring Loop、Memoria Plūviæ、My Soul、氷点；别的歌上传、认领、留言都会被拒绝并写明原因。名单是 `ChartServer.SONGS`，重新启动谱面库后生效。
+* 制谱器「谱面库」的认领表以前会把本地所有的歌都列出来（练习谱、新手教程、自己加的歌），现在只列这六首。
+
+English: The chart library lists and takes only the six singles (`ChartServer.SONGS`) and refuses anything else with the reason. The Charter's 认领表 no longer offers the other local songs.
+
+### 8.159 教程开头的三句换新（2026-12-29，Kelvin）
+
+* 标题不变，下面三句换成「一片深海，一束微光 / 他和她携手潜入深渊 / 只为寻找这个世界的真相」，还是在第 8、16、24 拍出现，31 拍起一起淡出。
+
+English: The title stays; the three lines under it now read "A deep sea, a glimmer of light / Hand in hand, he and she dive into the abyss / Only to find the truth of this world", at beats 8, 16 and 24 as before.

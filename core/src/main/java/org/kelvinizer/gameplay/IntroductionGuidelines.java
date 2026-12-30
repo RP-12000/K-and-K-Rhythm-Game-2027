@@ -117,13 +117,13 @@ public final class IntroductionGuidelines {
         add("WELCOME TO", "欢迎来到", 0.5f, 31f, 1f, 1f, 960f, 889f, 40f, Style.HEADING, Anchor.WORLD);
         add("Kelvinizer and Kathlina",
             "Kelvinizer and Kathlina", 0.5f, 31f, 1f, 1f, 960f, 787f, 72f, Style.STORY, Anchor.WORLD);
-        add("Here lies the story of a boy and a girl, trapped in a dark world.",
-            "这是一个男孩和一个女孩的故事，他们被困在一个黑暗的世界里。", 8f, 31f, 1f, 1f, 960f, 656f, 32f,
+        add("A deep sea, a glimmer of light",
+            "一片深海，一束微光", 8f, 31f, 1f, 1f, 960f, 656f, 32f,
             Style.NARRATIVE, Anchor.WORLD);
-        add("The only way out is to descend deeper into the unknown.",
-            "唯一的出路，是向未知的更深处下潜。", 16f, 31f, 1f, 1f, 960f, 587f, 32f, Style.NARRATIVE, Anchor.WORLD);
-        add("And to uncover their darkest secrets and the tragic truth.",
-            "并揭开他们最深的秘密，和那个悲剧的真相。", 24f, 31f, 1f, 1f, 960f, 518f, 32f, Style.NARRATIVE,
+        add("Hand in hand, he and she dive into the abyss",
+            "他和她携手潜入深渊", 16f, 31f, 1f, 1f, 960f, 587f, 32f, Style.NARRATIVE, Anchor.WORLD);
+        add("Only to find the truth of this world",
+            "只为寻找这个世界的真相", 24f, 31f, 1f, 1f, 960f, 518f, 32f, Style.NARRATIVE,
             Anchor.WORLD);
 
         // 32-40.5: HUD tour, each label beside its corner (resolved by IntroductionScreen)
